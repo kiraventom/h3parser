@@ -221,7 +221,8 @@ def extract_day(path):
         "levels": levels,
         "terrain": res["terrain"],
         "towns": [{"owner": t["owner"], "type": t["type"], "x": t["x"],
-                   "y": t["y"], "z": t["z"], "name": t["name"]}
+                   "y": t["y"], "z": t["z"], "name": t["name"],
+                   "buildings_count": t.get("buildings_count", 0)}
                   for t in res["towns"]["list"]],
         "mines": [{"owner": m["owner"], "type": m["type"],
                    "resource": MINE_RESOURCES.get(m["type"]),
@@ -341,6 +342,30 @@ class Anim:
         def px(x, y):
             return (ox + x * s + s // 2, self.header_h + y * s + s // 2)
 
+        # Траектории движений за прошлый ход считаются ПЕРВЫМИ: строки, цифры и
+        # иконки рисуются поверх, иначе линия зачёркивает содержимое маркера.
+        arrow_w = 1 if s <= 5 else 2
+        dot_r = 1 if s <= 5 else 2
+        if idx > 0:
+            for player, x1, y1, x2, y2 in day["moves"]:
+                if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
+                    continue
+                if (x1, y1) == (x2, y2):
+                    continue
+                a = px(x1, y1)
+                b = px(x2, y2)
+                draw.line([a, b], fill=ARROW, width=arrow_w)
+                draw.ellipse([b[0] - dot_r, b[1] - dot_r,
+                              b[0] + dot_r, b[1] + dot_r], fill=ARROW)
+            for new_owner, town_idx, _old in day["captures"]:
+                if 0 <= town_idx < len(day["towns"]):
+                    t = day["towns"][town_idx]
+                    if t["z"] == lvl:
+                        cx, cy = px(t["x"], t["y"])
+                        r = max(6, 2 * s)
+                        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                                     outline=CAPTURE, width=max(2, s // 2))
+
         # шахты: круг цвета владельца + иконка ресурса внутри (если место есть)
         for m in day["mines"]:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
@@ -381,6 +406,7 @@ class Anim:
             else:
                 # мелко: цифра не читается — только ромб владельца, как раньше
                 draw.polygon(points, outline=player_color(d["owner"]))
+        # города: квадрат 3x3 цвета владельца + число построенных зданий
         for t in day["towns"]:
             if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                 continue
@@ -389,6 +415,12 @@ class Anim:
             draw.rectangle([x0, y0, x0 + 3 * s - 1, y0 + 3 * s - 1],
                            fill=player_color(t["owner"]),
                            outline=(20, 20, 20), width=max(1, s // 3))
+            built = t.get("buildings_count")
+            if built and s >= MARKER_MIN_R:
+                font = _font(max(8, int(s * 1.3)))
+                draw.text((x0 + 3 * s / 2, y0 + 3 * s / 2), str(built),
+                          fill=(255, 255, 255), font=font, anchor="mm",
+                          stroke_width=1, stroke_fill=(20, 20, 20))
         for h in day["heroes"]:
             if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                 continue
@@ -403,30 +435,6 @@ class Anim:
                 draw.text((cx, cy), str(h["level"]), fill=(255, 255, 255),
                           font=font, anchor="mm", stroke_width=1,
                           stroke_fill=(20, 20, 20))
-
-        # траектории движений за прошлый ход: 1–2 px, иначе на крупной карте
-        # они выглядят толще самих героев
-        arrow_w = 1 if s <= 5 else 2
-        dot_r = 1 if s <= 5 else 2
-        if idx > 0:
-            for player, x1, y1, x2, y2 in day["moves"]:
-                if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
-                    continue
-                if (x1, y1) == (x2, y2):
-                    continue
-                a = px(x1, y1)
-                b = px(x2, y2)
-                draw.line([a, b], fill=ARROW, width=arrow_w)
-                draw.ellipse([b[0] - dot_r, b[1] - dot_r,
-                              b[0] + dot_r, b[1] + dot_r], fill=ARROW)
-            for new_owner, town_idx, _old in day["captures"]:
-                if 0 <= town_idx < len(day["towns"]):
-                    t = day["towns"][town_idx]
-                    if t["z"] == lvl:
-                        cx, cy = px(t["x"], t["y"])
-                        r = max(6, 2 * s)
-                        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
-                                     outline=CAPTURE, width=max(2, s // 2))
 
         label = ("уровень 0 (поверхность)" if lvl == 0
                  else "уровень 1 (подземелье)") if len(self.shown) > 1 else "карта"

@@ -169,6 +169,17 @@ def test_data_rules():
               for d in days for x in d["dwellings"]),
           str(sorted({(x.get("creature_name"), x.get("creature_level"))
                       for d in days for x in d["dwellings"]})[:4]))
+    # города: маска построенных зданий (6 байт в хвосте записи)
+    check("данные: у каждого города есть число построенных зданий",
+          all(t.get("buildings_count", 0) > 0
+              for d in days for t in d["towns"]),
+          str([t.get("buildings_count") for t in days[0]["towns"]][:8]))
+    check("данные: на старте 3–7 зданий, к концу партии больше",
+          3 <= min(t["buildings_count"] for t in days[0]["towns"])
+          and max(t["buildings_count"] for t in days[0]["towns"]) <= 7
+          and max(t["buildings_count"] for t in days[-1]["towns"])
+          > max(t["buildings_count"] for t in days[0]["towns"]),
+          "день 1: %s…" % [t["buildings_count"] for t in days[0]["towns"]][:5])
     table = gm1anim.creature_table()
     check("данные: таблица существ покрывает все id из жилищ",
           all(x["creature"] in table for d in days for x in d["dwellings"]),
@@ -372,6 +383,30 @@ def test_corpus(label, folder):
           mine is not None and mine["text"].startswith("шахта:")
           and any(r in mine["text"] for r in gm1anim.MINE_RESOURCES.values()),
           (mine or {}).get("text", ""))
+    town = hover("town")
+    check("%s: у города в подсказке число зданий" % label,
+          town is not None and town["text"].startswith("город")
+          and "зданий:" in town["text"],
+          (town or {}).get("text", ""))
+
+    # --- геометрия подсветки --------------------------------------------
+    # прямоугольники хит-карты строятся ровно по тем же формулам, что и значки
+    # в gm1anim: центр и радиус должны совпадать, иначе обводка «уезжает»
+    scale = player.anim.scale
+    hero_item = [h for h in hot if h["kind"] == "hero"][0]
+    hero_center = hero_item["rect"].center()
+    lvl0 = player.anim.shown[0]
+    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
+    ox0 = 0
+    want = QPoint(ox0 + day_hero["x"] * scale + scale // 2,
+                  player.anim.header_h + day_hero["y"] * scale + scale // 2)
+    check("%s: обводка героя совпадает с центром значка" % label,
+          abs(hero_center.x() - want.x()) <= 1
+          and abs(hero_center.y() - want.y()) <= 1,
+          "подсветка %s, значок %s" % (hero_center, want))
+    check("%s: размер обводки героя = радиусу кружка" % label,
+          hero_item["rect"].width() == 2 * max(3, int(scale * 1.6)),
+          "%d px при scale %d" % (hero_item["rect"].width(), scale))
 
     # --- клавиши ---------------------------------------------------------
     player.pause()

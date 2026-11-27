@@ -52,6 +52,11 @@ TOWN_NAME_OFF = 70       # u16 длина имени от начала запи�
 TOWN_NAME_AT = 72        # сами байты имени
 TOWN_TAIL = TOWN_FIXED - TOWN_NAME_AT   # 495 байт после имени
 TOWN_NAME_MAX = 32      # у HotA имя города до 32 байт (в 1.8.1 есть 17-буквенные)
+# Маска построенных зданий: H3Bitfield<48> — 6 байт, бит на здание (0..43,
+# см. SAVE_FORMAT.md §9b). Смещение — от начала хвоста (после имени).
+TOWN_BUILT_AT = 97
+TOWN_BUILT_BYTES = 6
+TOWN_BUILDINGS_MAX = 44  # 0..43: гильдии 0-4, ратуши, форты, жилища и их апгрейды
 
 PLAYER_SIZE_SOD = 145    # Player по спеке 42.2
 PLAYER_SIZE_HOTA = 149   # Player HotA 44.9 (4 лишних байта; проверено: h3sed 149)
@@ -210,9 +215,14 @@ def town_forward(raw, start):
     name = raw[start + TOWN_NAME_AT:start + TOWN_NAME_AT + nlen]
     if not name or any(b < 0x20 for b in name):
         return None
+    built_at = start + TOWN_NAME_AT + nlen + TOWN_BUILT_AT
+    built = int.from_bytes(raw[built_at:built_at + TOWN_BUILT_BYTES], "little")
+    buildings = [i for i in range(TOWN_BUILDINGS_MAX) if built >> i & 1]
     return {"offset": start, "size": TOWN_FIXED + nlen, "nlen": nlen,
             "id": raw[start], "owner": owner, "type": typ,
-            "x": x, "y": y, "z": z,
+            "x": x, "y": y, "z": z, "built": built,
+            "buildings": buildings,
+            "buildings_count": len(buildings),
             "name": name.decode("cp1251", "replace")}
 
 
@@ -907,6 +917,10 @@ def diff_saves(pa, pb):
             line("  '%s' (%d,%d): owner %d->%d, type %d->%d, имя '%s'->'%s'"
                  % (x["name"], x["x"], x["y"], x["owner"], y["owner"],
                     x["type"], y["type"], x["name"], y["name"]))
+        if x.get("buildings_count") != y.get("buildings_count"):
+            line("  '%s' (%d,%d): зданий %d->%d"
+                 % (x["name"], x["x"], x["y"],
+                    x.get("buildings_count", 0), y.get("buildings_count", 0)))
 
     # игроки
     line("== players")

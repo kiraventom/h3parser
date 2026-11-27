@@ -34,9 +34,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
+                            QThread, QTimer, Signal)
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
-                           QPen, QShortcut)
+                           QPen, QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QProgressBar,
                                QPushButton, QStackedWidget, QToolTip,
@@ -162,6 +163,7 @@ class PlayerView(QWidget):
         # меньше кадра — тогда кадр показывается уменьшенным)
         self._frame_rect = QRect(0, 0, 0, 0)
         self._factor = 1.0
+        self._factor_y = 1.0
 
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -279,24 +281,38 @@ class PlayerView(QWidget):
         x = (avail_w - target_w) // 2
         y = (avail_h - target_h) // 2
         self._frame_rect = QRect(x, y, target_w, target_h)
-        self._factor = factor
+        # Настоящий коэффициент — из уже округлённого размера кадра: иначе
+        # подсветка уезжает от объекта на 1–2 px (было видно на мелких значках).
+        self._factor = target_w / float(img.width())
+        self._factor_y = target_h / float(img.height())
         if factor < 1.0:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.drawImage(self._frame_rect, img)
         if self._hover is not None:
+            # Подсветка рисуется в координатах кадра через трансформацию холста:
+            # никаких ручных пересчётов и усечений, поэтому она всегда сидит
+            # ровно на объекте (в т.ч. при уменьшенном кадре).
+            painter.save()
+            painter.translate(x, y)
+            painter.scale(self._factor, self._factor_y)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(QPen(QColor(255, 255, 255), 2))
+            pen = QPen(QColor(255, 255, 255), 2)
+            pen.setCosmetic(True)                 # толщина — в экранных px
+            painter.setPen(pen)
             painter.setBrush(QColor(255, 255, 255, 40))
-            rect = self._hover["rect"].translated(x, y)
-            if factor < 1.0:                       # в экранных координатах
-                rect = QRect(int(x + self._hover["rect"].x() * factor),
-                             int(y + self._hover["rect"].y() * factor),
-                             max(2, int(self._hover["rect"].width() * factor)),
-                             max(2, int(self._hover["rect"].height() * factor)))
-            if self._hover["round"]:
+            rect = QRectF(self._hover["rect"])
+            shape = self._hover.get("shape", "rect")
+            if shape == "circle":
                 painter.drawEllipse(rect)
+            elif shape == "diamond":
+                cx, cy = rect.center().x(), rect.center().y()
+                r = rect.width() / 2.0
+                painter.drawPolygon(QPolygonF([
+                    QPointF(cx, cy - r), QPointF(cx + r, cy),
+                    QPointF(cx, cy + r), QPointF(cx - r, cy)]))
             else:
                 painter.drawRoundedRect(rect, 3, 3)
+            painter.restore()
 
     # --- горячие зоны ------------------------------------------------------
     def _hotspots(self):
@@ -309,28 +325,29 @@ class PlayerView(QWidget):
         s = self.anim.scale
         w = self.anim.w
         hh = self.anim.header_h
-        pad = 2
         hot = []
 
         def cells_rect(ox, cx, cy, half_cells):
+            # ровно тот же прямоугольник, что рисует gm1anim (без своего pad):
+            # подсветка должна ложиться ровно на объект
             x0 = ox + (cx - half_cells) * s
             y0 = hh + (cy - half_cells) * s
             side = (2 * half_cells + 1) * s
-            return QRect(x0 - pad, y0 - pad, side + 2 * pad, side + 2 * pad)
+            return QRect(x0, y0, side, side)
 
         def dot_rect(ox, cx, cy, radius):
             cxx = ox + cx * s + s // 2
             cyy = hh + cy * s + s // 2
-            return QRect(cxx - radius - pad, cyy - radius - pad,
-                         2 * (radius + pad), 2 * (radius + pad))
+            return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
         for li, lvl in enumerate(self.anim.shown):
             ox = li * w * s
             for m in day["mines"]:
                 if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                     continue
-                hot.append({"kind": "mine", "round": True,
-                            "rect": dot_rect(ox, m["x"], m["y"], max(2, s - 1)),
+                hot.append({"kind": "mine", "shape": "circle",
+                            "rect": dot_rect(ox, m["x"], m["y"],
+                                             max(2, int(round(s * 1.15)))),
                             "text": "шахта: %s · владелец: %s"
                                     % (m.get("resource") or "?",
                                        owner_name(m["owner"]))})
@@ -347,8 +364,9 @@ class PlayerView(QWidget):
                         name, owner_name(d["owner"]))
                 else:
                     text = "жилище · владелец: %s" % owner_name(d["owner"])
-                hot.append({"kind": "dwelling", "round": False,
-                            "rect": dot_rect(ox, d["x"], d["y"], max(2, s)),
+                hot.append({"kind": "dwelling", "shape": "diamond",
+                            "rect": dot_rect(ox, d["x"], d["y"],
+                                             max(2, int(round(s * 1.15)))),
                             "text": text})
             for t in day["towns"]:
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
@@ -356,7 +374,9 @@ class PlayerView(QWidget):
                 name = (t["name"] or "").strip()
                 text = "город%s · владелец: %s" % (
                     (": " + name) if name else "", owner_name(t["owner"]))
-                hot.append({"kind": "town", "round": False,
+                if t.get("buildings_count"):
+                    text += " · зданий: %d" % t["buildings_count"]
+                hot.append({"kind": "town", "shape": "rect",
                             "rect": cells_rect(ox, t["x"], t["y"], 1),
                             "text": text})
             for h in day["heroes"]:
@@ -369,7 +389,7 @@ class PlayerView(QWidget):
                         % (name, h["hero_id"], owner_name(h["owner"]),
                            h["level"], h["army"], prim[0], prim[1], prim[2],
                            prim[3], sum(prim)))
-                hot.append({"kind": "hero", "round": True,
+                hot.append({"kind": "hero", "shape": "circle",
                             "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
                             "text": text})
         self._hot = hot
@@ -390,7 +410,9 @@ class PlayerView(QWidget):
         if not (0 <= point.x() < self.anim.width and 0 <= point.y() < self.anim.height):
             return None
         for item in reversed(self._hotspots()):         # герои поверх городов
-            if item["rect"].contains(point):
+            # допуск 2 px: прямоугольники ровно по значку, но тыкать в 6-пиксельный
+            # кружок мышью иначе слишком трудно
+            if item["rect"].adjusted(-2, -2, 2, 2).contains(point):
                 return item
         return None
 
