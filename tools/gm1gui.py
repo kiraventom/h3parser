@@ -48,13 +48,16 @@ TEXT = gm1anim.TEXT
 DIM = gm1anim.DIM_TEXT
 
 BAR_H = 28
-HINTS = "пробел — пауза · h / l — день назад / вперёд"
+HINTS = "пробел — пауза · h / l — день назад / вперёд · b — уровни"
+LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
+                "1": "подземелье"}
 
-# Панель кадра (дата, счётчики, три графика) рисуется фиксированными
+# Панель кадра (дата, счётчики, четыре графика) рисуется фиксированными
 # шрифтами, поэтому у неё есть минимальные разумные размеры: уже — и дата
 # с графиками перестают помещаться.
 PANEL_MIN_W = 430
-FRAME_MIN_H = 380
+FRAME_MIN_H = 420      # на четыре графика в панели
+MIN_FACTOR = 0.8       # насколько можно сжать кадр ради размера карты
 
 
 # ---------------------------------------------------------------------------
@@ -205,10 +208,13 @@ class PlayerView(QWidget):
         return fw, fh
 
     def _best_scale(self, box_w, box_h):
-        """Крупнейший масштаб, влезающий в рамку, но не мельче читаемого.
+        """Крупнейший масштаб, который заполняет окно.
 
-        Если окно меньше читаемого кадра, берём читаемый: кадр потом
-        показывается уменьшенным (см. paintEvent), а не ломается верстка.
+        Берём самый большой кадр, который либо влезает целиком, либо
+        сжимается не сильнее MIN_FACTOR: в полноэкранном окне лучше крупная
+        карта с лёгким сжатием, чем мелкая пиксель-в-пиксель с полями.
+        Мелче читаемого минимума (высота под четыре графика) не спускаемся:
+        тогда кадр просто показывается уменьшенным (см. paintEvent).
         """
         if self.forced_scale:
             return max(1, int(self.forced_scale))
@@ -217,17 +223,16 @@ class PlayerView(QWidget):
         box_w = max(160, box_w)
         box_h = max(140, box_h)
         readable = 1
-        while readable < 9 and self._frame_size(readable)[1] < FRAME_MIN_H:
+        while readable < 12 and self._frame_size(readable)[1] < FRAME_MIN_H:
             readable += 1
-        fit = None
-        for s in range(9, 0, -1):
-            fw, fh = self._frame_size(s)
-            if fw <= box_w and fh <= box_h:
-                fit = s
+        for s in range(12, 0, -1):
+            if s < readable:
                 break
-        if fit is None or fit < readable:
-            return readable
-        return fit
+            fw, fh = self._frame_size(s)
+            factor = min(1.0, box_w / float(fw), box_h / float(fh))
+            if factor >= MIN_FACTOR:
+                return s
+        return readable
 
     def _refit(self, force=False, box=None):
         """Пересобрать Anim под рамку (по умолчанию — размер самого холста)."""
@@ -346,9 +351,12 @@ class PlayerView(QWidget):
                 if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                     continue
                 name = (h["name"] or "").strip() or "без имени"
-                text = ("герой %s (id %d)\nвладелец: %s · уровень %d · армия %d"
+                prim = h.get("prim") or [0, 0, 0, 0]
+                text = ("герой %s (слот %d)\nвладелец: %s · уровень %d · армия %d\n"
+                        "статы A/D/P/K: %d/%d/%d/%d · мощь %d"
                         % (name, h["hero_id"], owner_name(h["owner"]),
-                           h["level"], h["army"]))
+                           h["level"], h["army"], prim[0], prim[1], prim[2],
+                           prim[3], sum(prim)))
                 hot.append({"kind": "hero", "round": True,
                             "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
                             "text": text})
@@ -431,6 +439,21 @@ class PlayerView(QWidget):
     def step(self, delta):
         self.pause()
         self.set_index(self.idx + delta)
+
+    def cycle_level(self):
+        """Режим карты по кругу: оба → поверхность → подземелье → оба.
+
+        Для одноуровневой карты переключать нечего — возвращаем False.
+        """
+        if not self.days or self.days[0]["levels"] == 1:
+            return False
+        order = ("both", "0", "1")
+        current = self.level_opt if self.level_opt in order else "both"
+        self.level_opt = order[(order.index(current) + 1) % len(order)]
+        self._refit(force=True)                 # кадр становится уже/шире
+        self.update()
+        self.indexChanged.emit()                # полоса перерисует режим
+        return True
 
     def _tick(self):
         if self.anim is None:
@@ -535,6 +558,9 @@ class BottomBar(QWidget):
             " border-radius: 2px; }"
             "QProgressBar::chunk { background: #5b8dd0; border-radius: 2px; }")
 
+        self.levels = QLabel("")
+        self.levels.setStyleSheet("color: #9a9aa8; font-size: 12px;")
+
         self.state = QLabel("")
         self.state.setStyleSheet("color: #9a9aa8; font-size: 12px;")
 
@@ -543,14 +569,17 @@ class BottomBar(QWidget):
 
         layout.addWidget(self.day)
         layout.addWidget(self.progress, 1)
+        layout.addWidget(self.levels)
         layout.addWidget(self.state)
         layout.addWidget(self.hints)
 
-    def set_state(self, idx, total, turn, playing):
+    def set_state(self, idx, total, turn, playing, levels=None):
         self.day.setText("день %d / %d · ход %d" % (idx, total, turn))
         self.progress.setMaximum(max(1, total))
         self.progress.setValue(idx)
         self.state.setText("играет" if playing else "пауза")
+        self.levels.setText(LEVEL_TITLES.get(levels, "") if levels else "")
+        self.levels.setVisible(bool(levels))
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +617,7 @@ class MainWindow(QMainWindow):
         self._shortcut("Space", self.player.toggle)
         self._shortcut("H", lambda: self.player.step(-1))
         self._shortcut("L", lambda: self.player.step(1))
+        self._shortcut("B", self.player.cycle_level)
         self._shortcut("Home", lambda: self.player.step(-10 ** 9))
         self._shortcut("End", lambda: self.player.step(10 ** 9))
         self._shortcut("Ctrl+O", self.pick_folder)
@@ -662,13 +692,13 @@ class MainWindow(QMainWindow):
         self.player.set_days(days)
         self.stack.setCurrentWidget(self.player)
         self.bar.show()
-        # пока холст не показан, его размер ничего не значит: подбираем
-        # масштаб сразу под экран и уже под него ставим окно
+        # пока холст не показан, его размер ничего не значит: считаем масштаб
+        # от всего экрана, а дальше окно максимизируется и кадр подстраивается
         screen = self.screen()
         if screen is not None:
             avail = screen.availableGeometry()
-            self.player._refit(force=True, box=(avail.width() - 24,
-                                               avail.height() - 60 - BAR_H))
+            self.player._refit(force=True, box=(avail.width(),
+                                               avail.height() - BAR_H))
         self._fit_once()
         self.player.setFocus()
         self.player.play()
@@ -678,31 +708,25 @@ class MainWindow(QMainWindow):
         self._sync_bar()
 
     def _fit_once(self):
-        """Окно по размеру кадра, не больше экрана; пропорции сохраняем.
+        """Открывать на весь экран: кадр сам подбирает масштаб под холст.
 
-        Если кадр в экран не влезает — уменьшаем окно вместе с ним (кадр
-        рисуется с коэффициентом), иначе остались бы чёрные поля по краям.
+        Размер окна больше не гоним под размер кадра — наоборот, масштаб карты
+        считается от окна (см. PlayerView._best_scale), поэтому максимизация
+        и есть «адаптивность»: чем больше окно, тем крупнее карта.
         """
-        size = self.player.frame_size()
-        if size.isEmpty():
+        if self.player.frame_size().isEmpty():
             return
-        width, height = size.width(), size.height()
-        screen = self.screen()
-        if screen is not None:
-            avail = screen.availableGeometry()
-            factor = min(1.0, (avail.width() - 24) / float(width),
-                         (avail.height() - 60 - BAR_H) / float(height))
-            width = max(200, int(round(width * factor)))
-            height = max(150, int(round(height * factor)))
-        self.resize(width, height + BAR_H)
+        if not self.isMaximized():
+            self.showMaximized()
 
     def _sync_bar(self):
-        if self.player.anim is None:
+        if self.player.anim is None or not self.player.days:
             return
         idx = self.player.idx
         day = self.player.days[idx]
+        levels = self.player.level_opt if day["levels"] > 1 else None
         self.bar.set_state(idx + 1, len(self.player.days), day["turn"],
-                           self.player.playing)
+                           self.player.playing, levels=levels)
 
     def _error(self, text):
         QMessageBox.critical(self, "Таймлапс HoMM3", text)

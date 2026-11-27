@@ -35,6 +35,7 @@ sys.path.insert(0, HERE)
 
 import gm1anim                                                       # noqa: E402
 import gm1gui                                                        # noqa: E402
+import gm1map                                                        # noqa: E402
 
 try:
     from PySide6.QtCore import QPoint, Qt
@@ -138,6 +139,27 @@ def test_empty_window():
     window.close()
 
 
+def test_data_rules():
+    """Правила данных кадра: без погибших героев и с «мощью» по статам."""
+    folder = CORPUS[1][1]
+    days = [gm1anim.extract_day(p) for p in gm1gui.list_saves(folder)]
+    check("данные: в кадр не попадают герои без живого игрока (0xFF)",
+          all(0 <= h["owner"] < gm1map.PLAYER_COUNT
+              for d in days for h in d["heroes"]),
+          "герои: %s" % [[h["owner"] for h in d["heroes"]] for d in days])
+    check("данные: у героя ровно 4 первичных стата",
+          all(len(h["prim"]) == 4 and min(h["prim"]) >= 0
+              for d in days for h in d["heroes"]))
+    recomputed = [[sum(h["power"] for h in d["heroes"] if h["owner"] == p)
+                   for p in range(gm1map.PLAYER_COUNT)] for d in days]
+    check("данные: power_per = сумма A+D+P+K по героям игрока",
+          [d["power_per"] for d in days] == recomputed,
+          str([d["power_per"] for d in days]))
+    check("данные: мощь растёт от дня к дню",
+          all(a["power_per"] != b["power_per"]
+              for a, b in zip(days, days[1:])))
+
+
 def test_cli():
     parser = gm1gui.build_parser()
     args = parser.parse_args(["/tmp/saves", "--fps", "10", "--level", "0"])
@@ -215,6 +237,37 @@ def test_corpus(label, folder):
           % (player._factor, window.width(), window.height(),
              player.width(), player.height(),
              player.anim.width, player.anim.height))
+
+    # --- уровни (только у двухуровневой карты) -------------------------
+    if player.days[0]["levels"] > 1:
+        wide = player.anim.width
+        QTest.keyClick(window, Qt.Key.Key_B)
+        APP.processEvents()
+        pump(0.3)
+        check("%s: b — только поверхность, кадр уже" % label,
+              player.level_opt == "0" and player.anim.width < wide
+              and window.bar.levels.text() == "поверхность",
+              "%s, кадр %dx%d, полоса %r" % (player.level_opt, player.anim.width,
+                                              player.anim.height,
+                                              window.bar.levels.text()))
+        QTest.keyClick(window, Qt.Key.Key_B)
+        APP.processEvents()
+        pump(0.3)
+        check("%s: b — подземелье" % label,
+              player.level_opt == "1" and window.bar.levels.text() == "подземелье",
+              "%s, полоса %r" % (player.level_opt, window.bar.levels.text()))
+        QTest.keyClick(window, Qt.Key.Key_B)
+        APP.processEvents()
+        pump(0.3)
+        check("%s: b — обратно оба уровня" % label,
+              player.level_opt == "both" and player.anim.width == wide
+              and window.bar.levels.text() == "оба уровня",
+              "%s, кадр %dx%d" % (player.level_opt, player.anim.width,
+                                  player.anim.height))
+    else:
+        check("%s: у одноуровневой карты переключать нечего" % label,
+              player.cycle_level() is False
+              and not window.bar.levels.isVisible())
 
     # --- кадр ------------------------------------------------------------
     player.set_index(0)
@@ -314,6 +367,7 @@ def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
     test_list_saves()
+    test_data_rules()
     test_cli()
     test_empty_window()
     test_errors()

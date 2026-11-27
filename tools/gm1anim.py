@@ -125,12 +125,18 @@ def extract_day(path):
 
     heroes = []
     for h in res["heroes"]["list"]:
-        if not h["on_map"]:
+        # `on_map` = координаты настоящие, но у побеждённого героя они остаются
+        # на месте гибели, а владелец становится 0xFF. Такой герой на карте не
+        # стоит (он в таверне/пуле), поэтому фильтруем ещё и по владельцу:
+        # иначе с дня смерти и до конца партии висит серый кружок.
+        if not h["on_map"] or not (0 <= h["owner"] < gm1map.PLAYER_COUNT):
             continue
         army = sum(s["count"] for s in h["army_filled"])
+        prim = list(h["primary_skills"])         # attack, defence, power, knowledge
         heroes.append({"slot": h["slot"], "hero_id": h["hero_id"],
                        "owner": h["owner"], "x": h["x"], "y": h["y"],
                        "z": h["z"], "level": h["level"], "army": army,
+                       "prim": prim, "power": sum(prim),
                        "name": h["name"]})
 
     players = []
@@ -176,8 +182,14 @@ def extract_day(path):
     for h in heroes:
         if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
             army_per[h["owner"]] += h["army"]
+    # мощь героев: сумма первичных статов (A+D+P+K) по живым героям игрока
+    power_per = [0] * gm1map.PLAYER_COUNT
+    for h in heroes:
+        if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
+            power_per[h["owner"]] += h["power"]
     day["towns_per"] = towns_per
     day["army_per"] = army_per
+    day["power_per"] = power_per
     day["gold_per"] = [p["resources"][6] for p in players]
     return day
 
@@ -214,7 +226,6 @@ class Anim:
         self.font_big = _font(24)
         self.font = _font(16)
         self.font_small = _font(12)
-        self.font_tiny = _font(max(9, min(14, int(scale * 1.8))))
         self.peak = self._peaks()
 
     def _levels_to_show(self):
@@ -238,7 +249,8 @@ class Anim:
         gold = max(max(d["gold_per"]) for d in self.days) or 1
         towns = max(max(d["towns_per"]) for d in self.days) or 1
         army = max(max(d["army_per"]) for d in self.days) or 1
-        return {"gold": gold, "towns": towns, "army": army}
+        power = max(max(d["power_per"]) for d in self.days) or 1
+        return {"gold": gold, "towns": towns, "army": army, "power": power}
 
     # --- вспомогательное ---------------------------------------------------
     def _visible(self, day, lvl):
@@ -298,10 +310,11 @@ class Anim:
             draw.ellipse([cx - r, cy - r, cx + r, cy + r],
                          fill=player_color(h["owner"]),
                          outline=(255, 255, 255), width=max(1, s // 3))
-            draw.text((cx + r, cy - r - int(s * 1.6)), str(h["hero_id"]),
-                      fill=(255, 255, 255), font=self.font_tiny)
 
-        # стрелки движений за прошлый ход
+        # траектории движений за прошлый ход: 1–2 px, иначе на крупной карте
+        # они выглядят толще самих героев
+        arrow_w = 1 if s <= 5 else 2
+        dot_r = 1 if s <= 5 else 2
         if idx > 0:
             for player, x1, y1, x2, y2 in day["moves"]:
                 if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
@@ -310,9 +323,9 @@ class Anim:
                     continue
                 a = px(x1, y1)
                 b = px(x2, y2)
-                draw.line([a, b], fill=ARROW, width=max(1, s // 2))
-                draw.ellipse([b[0] - 2, b[1] - 2, b[0] + 2, b[1] + 2],
-                             fill=ARROW)
+                draw.line([a, b], fill=ARROW, width=arrow_w)
+                draw.ellipse([b[0] - dot_r, b[1] - dot_r,
+                              b[0] + dot_r, b[1] + dot_r], fill=ARROW)
             for new_owner, town_idx, _old in day["captures"]:
                 if 0 <= town_idx < len(day["towns"]):
                     t = day["towns"][town_idx]
@@ -385,15 +398,23 @@ class Anim:
             cur_y += self.font_small.size + 3
 
         hist = self.days[:idx + 1]
-        # + подпись графика: она рисуется НАД его рамкой, иначе на низкой
-        # карте наезжает на счётчики игроков
-        cur_y = max(cur_y + 10 + self.font_small.size + 3,
-                    self.header_h + int(self.map_h * 0.42))
-        gap = self.font_small.size + 12
-        gh = max(34, (self.map_h + self.header_h - cur_y - 2 * gap) // 3)
         charts = (("золото по игрокам", "gold", "gold_per"),
                   ("городов у игрока", "towns", "towns_per"),
-                  ("армия (сумма существ)", "army", "army_per"))
+                  ("армия (сумма существ)", "army", "army_per"),
+                  ("мощь героев (сумма A+D+P+K)", "power", "power_per"))
+        # + подпись графика: она рисуется НАД его рамкой, иначе на низкой
+        # карте наезжает на счётчики игроков
+        label_h = self.font_small.size + 3
+        # графики начинаются сразу под счётчиками, но не выше 30 % карты:
+        # при четырёх графиках старый отступ 42 % оставлял в панели дырку
+        cur_y = max(cur_y + 10 + label_h,
+                    self.header_h + int(self.map_h * 0.30))
+        gap = self.font_small.size + 12
+        # высота графика — от реально оставшегося места: окно плеера
+        # подбирает масштаб карты, и число графиков не должно ломать кадр
+        avail = (self.map_h + self.header_h - cur_y
+                 - (len(charts) - 1) * gap - 6)      # 6 px — нижний отступ
+        gh = max(26, avail // len(charts))
         for label, key, field in charts:
             series = [(p, [d_[field][p] for d_ in hist])
                       for p in range(gm1map.PLAYER_COUNT)
