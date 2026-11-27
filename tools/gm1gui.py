@@ -299,8 +299,11 @@ class PlayerView(QWidget):
             pen = QPen(QColor(255, 255, 255), 2)
             pen.setCosmetic(True)                 # толщина — в экранных px
             painter.setPen(pen)
-            painter.setBrush(QColor(255, 255, 255, 40))
-            rect = QRectF(self._hover["rect"])
+            painter.setBrush(QColor(255, 255, 255, 20))   # только чтобы значок «вспыхнул», цифра остаётся читаемой
+            # обводка — на 2 экранных px наружу от значка: так видно и цвет
+            # владельца, и саму подсветку, а не белое кольцо поверх красного
+            pad = 2.0 / max(self._factor, 0.01)
+            rect = QRectF(self._hover["rect"]).adjusted(-pad, -pad, pad, pad)
             shape = self._hover.get("shape", "rect")
             if shape == "circle":
                 painter.drawEllipse(rect)
