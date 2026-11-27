@@ -14,9 +14,12 @@
   4. кадр нужного размера и меняется от дня к дню;
   5. геометрия окна совпадает с `gm1anim.Anim` (иначе хит-карта «съедет»);
   6. хит-карта: герои/города по данным дня, попадание в героя даёт подсказку;
-  7. клавиши: l/h — день вперёд/назад и пауза, space — играть/пауза,
-     на последнем дне space начинает сначала, за границы не выходит;
-  8. ошибки папки (нет папки, один сейв) показываются, окно остаётся пустым.
+  7. клавиши: l/h — день вперёд/назад и пауза, g/G — первый/последний
+     день, space — играть/пауза, на последнем дне space начинает сначала,
+     за границы не выходит;
+  8. ошибки папки (нет папки, один сейв) показываются, окно остаётся пустым;
+  9. шрифт кадра — встроенный Inter с живой кириллицей, а не квадратики;
+     таймлапс не стартует сам (только с `--play`).
 """
 import os
 import sys
@@ -203,6 +206,50 @@ def test_cli():
     args = parser.parse_args([])
     check("CLI: без аргументов папки нет (пустое окно)",
           args.folder is None and args.fps == 6)
+    check("CLI: автозапуск выключен по умолчанию", args.play is False)
+    check("CLI: --play включает автозапуск",
+          parser.parse_args(["/tmp/saves", "--play"]).play is True)
+
+
+def test_fonts():
+    """Шрифт кадра: встроенный Inter с кириллицей, а не квадратики tofu."""
+    from PIL import Image, ImageDraw
+
+    regular = gm1anim._font(12)
+    semibold = gm1anim._font(24, "semibold")
+    check("шрифты: начертания Inter лежат в tools/fonts/",
+          all(os.path.exists(p) for p in gm1anim.BUNDLED_FONTS.values()),
+          str(sorted(os.path.basename(p)
+                     for p in gm1anim.BUNDLED_FONTS.values())))
+    check("шрифты: подписи кадра — встроенный Inter-Regular",
+          os.path.basename(getattr(regular, "path", "")) == "Inter-Regular.ttf",
+          getattr(regular, "path", "?"))
+    check("шрифты: заголовок и дата — Inter-SemiBold",
+          os.path.basename(getattr(semibold, "path", "")) == "Inter-SemiBold.ttf",
+          getattr(semibold, "path", "?"))
+    check("шрифты: текст лицензии лежит рядом с начертаниями",
+          os.path.exists(os.path.join(gm1anim.FONT_DIR, "LICENSE-Inter.txt")))
+
+    def ink(ch, font=regular):
+        img = Image.new("L", (16, 20), 0)
+        ImageDraw.Draw(img).text((0, 0), ch, fill=255, font=font)
+        return img.tobytes()
+
+    # у tofu-квадратика все неизвестные буквы выглядят одинаково — у настоящих
+    # глифов рисунок у каждой буквы свой
+    glyphs = {ch: ink(ch) for ch in "ЖЫФДЁжы"}
+    check("шрифты: у кириллицы живые глифы (все буквы разные)",
+          len(set(glyphs.values())) == len(glyphs), "букв: %d" % len(glyphs))
+
+
+def test_autoplay():
+    """Старт без проигрывания; `--play` — единственный способ сразу играть."""
+    window = gm1gui.MainWindow()
+    check("автозапуск: по умолчанию выключен", window.autoplay is False)
+    window.close()
+    window = gm1gui.MainWindow(play=True)
+    check("автозапуск: ключ --play доходит до окна", window.autoplay is True)
+    window.close()
 
 
 def test_errors():
@@ -232,6 +279,10 @@ def test_corpus(label, folder):
           "дней %d" % len(player.days))
     check("%s: после загрузки виден холст и нижняя полоса" % label,
           window.stack.currentWidget() is player and window.bar.isVisible())
+    # таймлапс сам не поедет: после загрузки — пауза и первый день
+    check("%s: после загрузки стоим на первом дне с паузой" % label,
+          not player.playing and player.idx == 0,
+          "idx %d, playing %s" % (player.idx, player.playing))
     turns = [d["turn"] for d in player.days]
     check("%s: дни отсортированы по ходу" % label,
           turns == sorted(turns) and len(set(turns)) == len(turns), str(turns[:5]))
@@ -443,6 +494,21 @@ def test_corpus(label, folder):
           not player.playing and player.idx == 0,
           "idx %d, playing %s" % (player.idx, player.playing))
 
+    # --- g / G: перемотка на края партии ---------------------------------
+    player.set_index(len(player.days) // 2)
+    QTest.keyClick(window, Qt.Key.Key_G, Qt.KeyboardModifier.ShiftModifier)
+    APP.processEvents()
+    check("%s: G — последний день и пауза" % label,
+          player.idx == len(player.days) - 1 and not player.playing,
+          "idx %d из %d" % (player.idx, len(player.days)))
+    player.play()
+    pump(0.12)
+    QTest.keyClick(window, Qt.Key.Key_G)
+    APP.processEvents()
+    check("%s: g — первый день и пауза" % label,
+          player.idx == 0 and not player.playing,
+          "idx %d, playing %s" % (player.idx, player.playing))
+
     window.close()
     pump(0.1)
 
@@ -451,9 +517,11 @@ def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
     test_list_saves()
+    test_fonts()
     test_data_rules()
     test_cli()
     test_empty_window()
+    test_autoplay()
     test_errors()
     for label, folder in CORPUS:
         if not os.path.isdir(folder):

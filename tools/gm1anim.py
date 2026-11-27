@@ -286,7 +286,7 @@ class Anim:
         self.width += self.width % 2
         self.height += self.height % 2
         # размеры шрифтов — от размера панели, а не от масштаба карты
-        self.font_big = _font(24)
+        self.font_big = _font(24, "semibold")     # заголовок карты и дата
         self.font = _font(16)
         self.font_small = _font(12)
         self.peak = self._peaks()
@@ -569,7 +569,19 @@ class Anim:
         return paths
 
 
-# шрифты с кириллицей — из системы (детерминировано: первый найденный)
+# --- шрифты ----------------------------------------------------------------
+# Кириллица в кадре рисуется шрифтом из файла, потому что встроенный в Pillow
+# её не знает: вместо букв получались квадратики. В репозитории лежат свои
+# начертания Inter (SIL OFL 1.1 — свободная лицензия, включение в проект и
+# распространение разрешены; текст лицензии в tools/fonts/LICENSE-Inter.txt).
+# Они идут первыми и дают кириллицу на любой машине, а системные шрифты
+# остаются запасными — на случай, если папку fonts/ не скопировали целиком.
+FONT_DIR = os.path.join(HERE, "fonts")
+BUNDLED_FONTS = {
+    "regular": os.path.join(FONT_DIR, "Inter-Regular.ttf"),
+    "semibold": os.path.join(FONT_DIR, "Inter-SemiBold.ttf"),
+}
+# запасной вариант: системные шрифты с кириллицей (первый найденный)
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
@@ -581,24 +593,69 @@ FONT_CANDIDATES = (
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
 )
+# жёстких путей мало: дистрибутивы раскладывают шрифты по-своему (именно на
+# этом кириллица и пропадала). Поэтому второй проход — поиск по имени файла
+# в стандартных каталогах шрифтов.
+SYSTEM_FONT_DIRS = (
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    os.path.expanduser("~/.local/share/fonts"),
+    os.path.expanduser("~/.fonts"),
+)
+SYSTEM_FONT_NAMES = ("DejaVuSans.ttf", "NotoSans-Regular.ttf",
+                     "LiberationSans-Regular.ttf", "FreeSans.ttf",
+                     "Inter-Regular.ttf")
 _FONT_CACHE = {}
+_SYSTEM_FONT = []                  # кэш на один элемент: путь или None
 
 
-def _font(size):
-    """Шрифт с кириллицей: DejaVu/Noto/Liberation, иначе встроенный PIL."""
-    key = max(8, int(size))
-    if key in _FONT_CACHE:
-        return _FONT_CACHE[key]
+def _system_font_path():
+    """Путь к системному шрифту с кириллицей (None, если такого нет)."""
+    if _SYSTEM_FONT:
+        return _SYSTEM_FONT[0]
+    found = None
     for path in FONT_CANDIDATES:
         if os.path.exists(path):
+            found = path
+            break
+    if found is None:
+        for root in SYSTEM_FONT_DIRS:
+            if not os.path.isdir(root):
+                continue
+            for name in SYSTEM_FONT_NAMES:
+                hits = sorted(glob.glob(os.path.join(root, "**", name),
+                                        recursive=True))
+                if hits:
+                    found = hits[0]
+                    break
+            if found:
+                break
+    _SYSTEM_FONT.append(found)
+    return found
+
+
+def _font(size, weight="regular"):
+    """Шрифт с кириллицей: встроенный Inter → системный → встроенный в PIL.
+
+    `weight` — `regular` или `semibold` (полужирный есть только у Inter;
+    для системного запасного шрифта он не отличается от обычного).
+    """
+    key = (max(8, int(size)), weight)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    # порядок: своё начертание → своё обычное (если запрошенного веса нет)
+    # → системный шрифт с кириллицей
+    for path in (BUNDLED_FONTS.get(weight), BUNDLED_FONTS.get("regular"),
+                 _system_font_path()):
+        if path and os.path.exists(path):
             try:
-                f = ImageFont.truetype(path, key)
-                _FONT_CACHE[key] = f
-                return f
+                f = ImageFont.truetype(path, key[0])
             except OSError:
                 continue
+            _FONT_CACHE[key] = f
+            return f
     try:
-        f = ImageFont.load_default(size=key)
+        f = ImageFont.load_default(size=key[0])
     except TypeError:                     # Pillow < 10
         f = ImageFont.load_default()
     _FONT_CACHE[key] = f

@@ -10,8 +10,10 @@
 
   * пустое окно с единственной кнопкой **Import folder** — системный выбор
     папки; либо папка сразу из аргумента командной строки;
+  * таймлапс стартует **на паузе** на первом дне (автозапуск — флаг `--play`);
   * **пробел** — пауза/играть, **h** / **l** — день назад/вперёд (шаг всегда
-    ставит на паузу, как в плеере), **Home** / **End** — начало/конец партии;
+    ставит на паузу, как в плеере), **g** — первый день, **G** — последний
+    (`Home` / `End` делают то же самое);
   * снизу тонкая полоса: «день N / M», прогресс партии, состояние, клавиши;
   * наведение на героя, город, шахту или жилище подсвечивает объект и
     показывает подсказку. Горячие зоны строятся из тех же данных и той же
@@ -21,7 +23,7 @@
 Запуск:
 
     python3 tools/gm1gui.py [ПАПКА] [--fps 6] [--level both|0|1]
-                            [--player all|0..7] [--scale N]
+                            [--player all|0..7] [--scale N] [--play]
 
 Зависимости: Pillow + PySide6 (`pip install PySide6 pillow`).
 """
@@ -49,7 +51,8 @@ TEXT = gm1anim.TEXT
 DIM = gm1anim.DIM_TEXT
 
 BAR_H = 28
-HINTS = "пробел — пауза · h / l — день назад / вперёд · b — уровни"
+HINTS = ("пробел — пауза · h / l — день назад / вперёд · "
+         "g / G — первый / последний день · b — уровни")
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
 
@@ -477,6 +480,16 @@ class PlayerView(QWidget):
         self.pause()
         self.set_index(self.idx + delta)
 
+    def goto_first(self):
+        """Первый день партии."""
+        self.pause()
+        self.set_index(0)
+
+    def goto_last(self):
+        """Последний день партии (как `G` в vim)."""
+        self.pause()
+        self.set_index(len(self.days) - 1)
+
     def cycle_level(self):
         """Режим карты по кругу: оба → поверхность → подземелье → оба.
 
@@ -624,7 +637,7 @@ class BottomBar(QWidget):
 # ---------------------------------------------------------------------------
 class MainWindow(QMainWindow):
     def __init__(self, folder=None, fps=6, level="both", player="all",
-                 scale=None, parent=None):
+                 scale=None, play=False, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Таймлапс HoMM3")
         self.setStyleSheet("QMainWindow { background: #18181c; }")
@@ -647,6 +660,7 @@ class MainWindow(QMainWindow):
         self.bar.hide()
 
         self.loader = None
+        self.autoplay = bool(play)
         self.empty.importRequested.connect(self.pick_folder)
         self.player.indexChanged.connect(self._sync_bar)
         self.player.playStateChanged.connect(self._sync_bar)
@@ -655,8 +669,12 @@ class MainWindow(QMainWindow):
         self._shortcut("H", lambda: self.player.step(-1))
         self._shortcut("L", lambda: self.player.step(1))
         self._shortcut("B", self.player.cycle_level)
-        self._shortcut("Home", lambda: self.player.step(-10 ** 9))
-        self._shortcut("End", lambda: self.player.step(10 ** 9))
+        # именно "Shift+G", а не "G": Qt хранит обе буквы без Shift и
+        # последовательности становятся одинаковыми (шорткат не сработает вовсе)
+        self._shortcut("g", self.player.goto_first)
+        self._shortcut("Shift+G", self.player.goto_last)
+        self._shortcut("Home", self.player.goto_first)
+        self._shortcut("End", self.player.goto_last)
         self._shortcut("Ctrl+O", self.pick_folder)
 
         self.resize(900, 560)
@@ -738,7 +756,9 @@ class MainWindow(QMainWindow):
                                                avail.height() - BAR_H))
         self._fit_once()
         self.player.setFocus()
-        self.player.play()
+        # стартуем на паузе, на первом дне: таймлапс сам не поедет
+        if self.autoplay:
+            self.player.play()
         title = days[0]["map_name"] or "HoMM3"
         self.setWindowTitle("Таймлапс HoMM3 — %s · %d дней" %
                             (title, len(days)))
@@ -817,6 +837,9 @@ def build_parser():
                     help="all или номер игрока 0..7 (чей туман)")
     ap.add_argument("--scale", type=int, default=None,
                     help="пикселей на клетку (по умолчанию — по размеру окна)")
+    ap.add_argument("--play", action="store_true",
+                    help="начать проигрывание сразу (по умолчанию — пауза "
+                         "на первом дне)")
     return ap
 
 
@@ -826,7 +849,7 @@ def main(argv=None):
     app.setApplicationName("h3parser timelapse")
     apply_dark_theme(app)
     window = MainWindow(folder=args.folder, fps=args.fps, level=args.level,
-                        player=args.player, scale=args.scale)
+                        player=args.player, scale=args.scale, play=args.play)
     window.show()
     return app.exec()
 
