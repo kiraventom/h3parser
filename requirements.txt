@@ -2,5 +2,6 @@
 # Остальное (h3sed, заглушки polib/wx) уже лежит в vendor/.
 Pillow>=10
 
-# Только для окна-плеера tools/gm1gui.py (парсер, таймлапс и тесты без него):
-# PySide6>=6.5
+# Только для окна-плеера tools/gm1gui.py (парсер, таймлапс и тесты без него).
+# Хватает PySide6-Essentials: 281 МБ вместо 710 у полного PySide6 с WebEngine.
+#   PySide6-Essentials>=6.5
