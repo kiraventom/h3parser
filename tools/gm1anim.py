@@ -187,7 +187,7 @@ def extract_day(path):
 # ---------------------------------------------------------------------------
 class Anim:
     def __init__(self, days, scale=4, level="both", player="all", fps=6,
-                 title=None):
+                 title=None, panel_w=None):
         self.days = days
         self.scale = scale
         self.fps = fps
@@ -198,7 +198,11 @@ class Anim:
         self.levels = days[0]["levels"]
         self.shown = self._levels_to_show()
         self.base = {lvl: self._terrain_image(lvl) for lvl in self.shown}
-        self.panel_w = min(560, max(340, int(self.w * scale * 0.55)))
+        # ширина панели: по умолчанию от масштаба карты, но её содержимое
+        # (дата 24 px, счётчики, три графика) требует ~430 px — иначе дата
+        # обрезается, а графики наезжают на счётчики (интерактивное окно
+        # подбирает масштаб под размер окна и передаёт panel_w явно)
+        self.panel_w = panel_w or min(560, max(340, int(self.w * scale * 0.55)))
         self.header_h = 76
         self.map_w = self.w * scale * len(self.shown)
         self.map_h = self.w * scale
@@ -381,7 +385,10 @@ class Anim:
             cur_y += self.font_small.size + 3
 
         hist = self.days[:idx + 1]
-        cur_y = max(cur_y + 10, self.header_h + int(self.map_h * 0.42))
+        # + подпись графика: она рисуется НАД его рамкой, иначе на низкой
+        # карте наезжает на счётчики игроков
+        cur_y = max(cur_y + 10 + self.font_small.size + 3,
+                    self.header_h + int(self.map_h * 0.42))
         gap = self.font_small.size + 12
         gh = max(34, (self.map_h + self.header_h - cur_y - 2 * gap) // 3)
         charts = (("золото по игрокам", "gold", "gold_per"),
@@ -446,6 +453,11 @@ FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    # другие ОС: без DejaVu/Noto встроенный шрифт Pillow не знает кириллицы
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
 )
 _FONT_CACHE = {}
 

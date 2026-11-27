@@ -1,0 +1,774 @@
+#!/usr/bin/env python3
+"""gm1gui — окно-плеер таймлапса партии HoMM3/HotA по папке с сейвами `.GM1`.
+
+Вид окна — тот же кадр, что в ролике `tools/gm1anim.py`: шапка с названием
+карты, две карты уровней, справа панель с датой, счётчиками по игрокам и
+тремя графиками. Кадр по-прежнему рисует `gm1anim` (Pillow), а окно, клавиши,
+выбор папки и хит-карта — Qt (`PySide6`).
+
+Что умеет:
+
+  * пустое окно с единственной кнопкой **Import folder** — системный выбор
+    папки; либо папка сразу из аргумента командной строки;
+  * **пробел** — пауза/играть, **h** / **l** — день назад/вперёд (шаг всегда
+    ставит на паузу, как в плеере), **Home** / **End** — начало/конец партии;
+  * снизу тонкая полоса: «день N / M», прогресс партии, состояние, клавиши;
+  * наведение на героя, город, шахту или жилище подсвечивает объект и
+    показывает подсказку. Горячие зоны строятся из тех же данных и той же
+    геометрии, что и кадр, поэтому попадание точное и масштаб не важен, —
+    это заготовка под клики/выделение героев без переписывания рендера.
+
+Запуск:
+
+    python3 tools/gm1gui.py [ПАПКА] [--fps 6] [--level both|0|1]
+                            [--player all|0..7] [--scale N]
+
+Зависимости: Pillow + PySide6 (`pip install PySide6 pillow`).
+"""
+import argparse
+import os
+import sys
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gm1anim                                                    # noqa: E402
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
+                           QPen, QShortcut)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
+                               QMainWindow, QMessageBox, QProgressBar,
+                               QPushButton, QStackedWidget, QToolTip,
+                               QVBoxLayout, QWidget)
+
+BG = gm1anim.BG
+PANEL_BG = gm1anim.PANEL_BG
+TEXT = gm1anim.TEXT
+DIM = gm1anim.DIM_TEXT
+
+BAR_H = 28
+HINTS = "пробел — пауза · h / l — день назад / вперёд"
+
+# Панель кадра (дата, счётчики, три графика) рисуется фиксированными
+# шрифтами, поэтому у неё есть минимальные разумные размеры: уже — и дата
+# с графиками перестают помещаться.
+PANEL_MIN_W = 430
+FRAME_MIN_H = 380
+
+
+# ---------------------------------------------------------------------------
+# 1. Диск и разбор (то же, что в gm1anim, но расширение в любом регистре)
+# ---------------------------------------------------------------------------
+def list_saves(folder):
+    """Сейвы папки: `*.GM1` в любом регистре, порядок — по номеру в имени."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        if not name.lower().endswith(".gm1"):
+            continue
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        stem = os.path.splitext(name)[0]
+        out.append((int(stem) if stem.isdigit() else 10 ** 9, name, path))
+    out.sort()
+    return [path for _, _, path in out]
+
+
+class Loader(QThread):
+    """Разбор всех сейвов папки в фоне: 79 файлов — ~5 с, окно не должно встать."""
+
+    progress = Signal(int, int)
+    loaded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, folder, parent=None):
+        super().__init__(parent)
+        self.folder = folder
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        paths = list_saves(self.folder)
+        days = []
+        try:
+            for i, path in enumerate(paths):
+                if self._cancel:
+                    return
+                self.progress.emit(i, len(paths))
+                days.append(gm1anim.extract_day(path))
+        except Exception:                                    # noqa: BLE001
+            self.failed.emit(traceback.format_exc())
+            return
+        days.sort(key=lambda d: d["turn"])
+        self.loaded.emit(days)
+
+
+# ---------------------------------------------------------------------------
+# 2. Кадр: Pillow -> QImage
+# ---------------------------------------------------------------------------
+def pil_to_qimage(img):
+    """PIL RGB -> QImage с копированием (QImage не держит буфер Python)."""
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    data = img.tobytes("raw", "RGB")
+    qimg = QImage(data, img.width, img.height, img.width * 3,
+                  QImage.Format.Format_RGB888)
+    return qimg.copy()
+
+
+def owner_name(owner):
+    return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
+
+
+# ---------------------------------------------------------------------------
+# 3. Кадр и хит-карта
+# ---------------------------------------------------------------------------
+class PlayerView(QWidget):
+    """Холст: рисует кадр gm1anim, слушает клавиши, считает горячие зоны."""
+
+    indexChanged = Signal()
+    playStateChanged = Signal()
+
+    def __init__(self, fps=6, level="both", player="all", scale=None,
+                 parent=None):
+        super().__init__(parent)
+        self.fps = max(1, int(fps))
+        self.level_opt = level
+        self.player_opt = player
+        self.forced_scale = scale
+
+        self.days = []
+        self.anim = None
+        self.idx = 0
+        self.playing = False
+
+        self._qimg = None
+        self._qimg_idx = -1
+        self._hot = []
+        self._hot_idx = -1
+        self._hover = None
+        self._hover_text = None
+        # куда лёг кадр в холсте и с каким коэффициентом (окно может быть
+        # меньше кадра — тогда кадр показывается уменьшенным)
+        self._frame_rect = QRect(0, 0, 0, 0)
+        self._factor = 1.0
+
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumSize(320, 200)
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._refit_timer = QTimer(self)
+        self._refit_timer.setSingleShot(True)
+        self._refit_timer.setInterval(120)          # не пересобирать Anim на каждый пиксель drag
+        self._refit_timer.timeout.connect(self._refit)
+
+    # --- данные ------------------------------------------------------------
+    def set_days(self, days):
+        self.days = days
+        self.idx = 0
+        self.anim = None
+        self._hover = None
+        self._refit(force=True)
+        self.indexChanged.emit()
+
+    def frame_size(self):
+        if self.anim is None:
+            return QSize(0, 0)
+        return QSize(self.anim.width, self.anim.height)
+
+    # --- геометрия ---------------------------------------------------------
+    def _panel_w(self, scale):
+        w = self.days[0]["map_size"]
+        return max(PANEL_MIN_W, min(560, int(w * scale * 0.55)))
+
+    def _levels_shown(self):
+        if self.days[0]["levels"] == 1:
+            return 1
+        return 2 if self.level_opt == "both" else 1
+
+    def _frame_size(self, scale):
+        """Размер кадра для масштаба — та же арифметика, что в Anim."""
+        w = self.days[0]["map_size"]
+        fw = w * scale * self._levels_shown() + self._panel_w(scale)
+        fh = w * scale + 76
+        fw += fw % 2
+        fh += fh % 2
+        return fw, fh
+
+    def _best_scale(self, box_w, box_h):
+        """Крупнейший масштаб, влезающий в рамку, но не мельче читаемого.
+
+        Если окно меньше читаемого кадра, берём читаемый: кадр потом
+        показывается уменьшенным (см. paintEvent), а не ломается верстка.
+        """
+        if self.forced_scale:
+            return max(1, int(self.forced_scale))
+        if not self.days:
+            return 1
+        box_w = max(160, box_w)
+        box_h = max(140, box_h)
+        readable = 1
+        while readable < 9 and self._frame_size(readable)[1] < FRAME_MIN_H:
+            readable += 1
+        fit = None
+        for s in range(9, 0, -1):
+            fw, fh = self._frame_size(s)
+            if fw <= box_w and fh <= box_h:
+                fit = s
+                break
+        if fit is None or fit < readable:
+            return readable
+        return fit
+
+    def _refit(self, force=False, box=None):
+        """Пересобрать Anim под рамку (по умолчанию — размер самого холста)."""
+        if not self.days:
+            return
+        box_w, box_h = box if box else (self.width(), self.height())
+        scale = self._best_scale(box_w, box_h)
+        if self.anim is not None and not force and self.anim.scale == scale:
+            return
+        self.anim = gm1anim.Anim(self.days, scale=scale, level=self.level_opt,
+                                 player=self.player_opt, fps=self.fps,
+                                 panel_w=self._panel_w(scale))
+        self._qimg = None
+        self._qimg_idx = -1
+        self._hot = []
+        self._hot_idx = -1
+        self._hover = None
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refit_timer.start()
+
+    # --- кадр --------------------------------------------------------------
+    def _frame(self):
+        if self.anim is None:
+            return None
+        if self._qimg is None or self._qimg_idx != self.idx:
+            self._qimg = pil_to_qimage(self.anim.frame(self.idx))
+            self._qimg_idx = self.idx
+        return self._qimg
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(*BG))
+        img = self._frame()
+        if img is None:
+            return
+        avail_w, avail_h = self.width(), self.height()
+        factor = min(1.0, avail_w / float(img.width()),
+                     avail_h / float(img.height()))
+        target_w = max(1, int(round(img.width() * factor)))
+        target_h = max(1, int(round(img.height() * factor)))
+        x = (avail_w - target_w) // 2
+        y = (avail_h - target_h) // 2
+        self._frame_rect = QRect(x, y, target_w, target_h)
+        self._factor = factor
+        if factor < 1.0:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(self._frame_rect, img)
+        if self._hover is not None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(QColor(255, 255, 255), 2))
+            painter.setBrush(QColor(255, 255, 255, 40))
+            rect = self._hover["rect"].translated(x, y)
+            if factor < 1.0:                       # в экранных координатах
+                rect = QRect(int(x + self._hover["rect"].x() * factor),
+                             int(y + self._hover["rect"].y() * factor),
+                             max(2, int(self._hover["rect"].width() * factor)),
+                             max(2, int(self._hover["rect"].height() * factor)))
+            if self._hover["round"]:
+                painter.drawEllipse(rect)
+            else:
+                painter.drawRoundedRect(rect, 3, 3)
+
+    # --- горячие зоны ------------------------------------------------------
+    def _hotspots(self):
+        """Объекты текущего дня в координатах кадра: (rect, текст, кто)."""
+        if self.anim is None:
+            return []
+        if self._hot_idx == self.idx:
+            return self._hot
+        day = self.days[self.idx]
+        s = self.anim.scale
+        w = self.anim.w
+        hh = self.anim.header_h
+        pad = 2
+        hot = []
+
+        def cells_rect(ox, cx, cy, half_cells):
+            x0 = ox + (cx - half_cells) * s
+            y0 = hh + (cy - half_cells) * s
+            side = (2 * half_cells + 1) * s
+            return QRect(x0 - pad, y0 - pad, side + 2 * pad, side + 2 * pad)
+
+        def dot_rect(ox, cx, cy, radius):
+            cxx = ox + cx * s + s // 2
+            cyy = hh + cy * s + s // 2
+            return QRect(cxx - radius - pad, cyy - radius - pad,
+                         2 * (radius + pad), 2 * (radius + pad))
+
+        for li, lvl in enumerate(self.anim.shown):
+            ox = li * w * s
+            for m in day["mines"]:
+                if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
+                    continue
+                hot.append({"kind": "mine", "round": True,
+                            "rect": dot_rect(ox, m["x"], m["y"], max(2, s - 1)),
+                            "text": "шахта · владелец: %s" % owner_name(m["owner"])})
+            for d in day["dwellings"]:
+                if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
+                    continue
+                hot.append({"kind": "dwelling", "round": False,
+                            "rect": dot_rect(ox, d["x"], d["y"], max(2, s)),
+                            "text": "жилище · владелец: %s" % owner_name(d["owner"])})
+            for t in day["towns"]:
+                if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
+                    continue
+                name = (t["name"] or "").strip()
+                text = "город%s · владелец: %s" % (
+                    (": " + name) if name else "", owner_name(t["owner"]))
+                hot.append({"kind": "town", "round": False,
+                            "rect": cells_rect(ox, t["x"], t["y"], 1),
+                            "text": text})
+            for h in day["heroes"]:
+                if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
+                    continue
+                name = (h["name"] or "").strip() or "без имени"
+                text = ("герой %s (id %d)\nвладелец: %s · уровень %d · армия %d"
+                        % (name, h["hero_id"], owner_name(h["owner"]),
+                           h["level"], h["army"]))
+                hot.append({"kind": "hero", "round": True,
+                            "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
+                            "text": text})
+        self._hot = hot
+        self._hot_idx = self.idx
+        return hot
+
+    def _hit(self, pt):
+        """Точка холста -> объект кадра (учитывая уменьшение кадра в окне)."""
+        if self.anim is None:
+            return None
+        rect = self._frame_rect
+        if not rect.contains(pt):
+            return None
+        factor = self._factor or 1.0
+        fx = (pt.x() - rect.x()) / factor
+        fy = (pt.y() - rect.y()) / factor
+        point = QPoint(int(fx), int(fy))
+        if not (0 <= point.x() < self.anim.width and 0 <= point.y() < self.anim.height):
+            return None
+        for item in reversed(self._hotspots()):         # герои поверх городов
+            if item["rect"].contains(point):
+                return item
+        return None
+
+    def mouseMoveEvent(self, event):
+        pt = event.position().toPoint()
+        item = self._hit(pt)
+        if item is not self._hover:
+            self._hover = item
+            self.update()
+        text = item["text"] if item else None
+        if text != self._hover_text:
+            self._hover_text = text
+            if text:
+                QToolTip.showText(event.globalPosition().toPoint(), text, self)
+            else:
+                QToolTip.hideText()
+        event.accept()
+
+    def leaveEvent(self, event):
+        self._hover = None
+        self._hover_text = None
+        self.update()
+        super().leaveEvent(event)
+
+    # --- проигрывание ------------------------------------------------------
+    def set_index(self, idx):
+        if self.anim is None:
+            return
+        idx = max(0, min(len(self.days) - 1, int(idx)))
+        if idx != self.idx:
+            self.idx = idx
+            self._hover = None
+            self.update()
+        self.indexChanged.emit()
+
+    def play(self):
+        if self.anim is None or self.playing:
+            return
+        self.playing = True
+        self._timer.start(max(1, 1000 // self.fps))
+        self.playStateChanged.emit()
+
+    def pause(self):
+        if not self.playing:
+            return
+        self.playing = False
+        self._timer.stop()
+        self.playStateChanged.emit()
+
+    def toggle(self):
+        if self.playing:
+            self.pause()
+            return
+        if self.idx + 1 >= len(self.days):          # доиграли — начинаем сначала
+            self.set_index(0)
+        self.play()
+
+    def step(self, delta):
+        self.pause()
+        self.set_index(self.idx + delta)
+
+    def _tick(self):
+        if self.anim is None:
+            return
+        if self.idx + 1 >= len(self.days):
+            self.pause()
+            return
+        self.set_index(self.idx + 1)
+
+
+# ---------------------------------------------------------------------------
+# 4. Пустое окно и нижняя полоса
+# ---------------------------------------------------------------------------
+class EmptyView(QWidget):
+    importRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: #18181c;")
+        self.setMinimumSize(0, 0)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.addStretch(1)
+        layout.setSpacing(10)
+
+        title = QLabel("Таймлапс партии HoMM3")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("color: #ebebf0; font-size: 22px;")
+
+        subtitle = QLabel("нужна папка с сейвами .GM1 — по файлу на день")
+        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet("color: #9696a4; font-size: 13px;")
+
+        self.button = QPushButton("Import folder")
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button.setFixedSize(220, 42)
+        self.button.setStyleSheet(
+            "QPushButton { background: #2f4f7a; color: #f0f0f5;"
+            " border: 1px solid #4b74a8; border-radius: 6px;"
+            " font-size: 14px; }"
+            "QPushButton:hover { background: #3a5f92; }"
+            "QPushButton:disabled { background: #2a2a33; color: #7c7c88;"
+            " border-color: #3a3a45; }")
+        self.button.clicked.connect(self.importRequested.emit)
+
+        self.status = QLabel("")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet("color: #9696a4; font-size: 12px;")
+        self.status.hide()
+
+        hint = QLabel("…или запусти с путём к папке: "
+                      "python3 tools/gm1gui.py /путь/к/сейвам")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #6f6f7c; font-size: 11px;")
+
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addSpacing(6)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.button)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addWidget(self.status)
+        layout.addSpacing(4)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+    def set_busy(self, text):
+        """Текст вместо подсказки: пока разбираются сейвы, кнопка погашена."""
+        if text:
+            self.status.setText(text)
+            self.status.show()
+            self.button.setEnabled(False)
+        else:
+            self.status.hide()
+            self.button.setEnabled(True)
+
+
+class BottomBar(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(BAR_H)
+        self.setStyleSheet("background: #202026;")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(12)
+
+        self.day = QLabel("")
+        self.day.setStyleSheet("color: #ebebf0; font-size: 12px;")
+
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        self.progress.setStyleSheet(
+            "QProgressBar { border: none; background: #33333c;"
+            " border-radius: 2px; }"
+            "QProgressBar::chunk { background: #5b8dd0; border-radius: 2px; }")
+
+        self.state = QLabel("")
+        self.state.setStyleSheet("color: #9a9aa8; font-size: 12px;")
+
+        self.hints = QLabel(HINTS)
+        self.hints.setStyleSheet("color: #6f6f7c; font-size: 11px;")
+
+        layout.addWidget(self.day)
+        layout.addWidget(self.progress, 1)
+        layout.addWidget(self.state)
+        layout.addWidget(self.hints)
+
+    def set_state(self, idx, total, turn, playing):
+        self.day.setText("день %d / %d · ход %d" % (idx, total, turn))
+        self.progress.setMaximum(max(1, total))
+        self.progress.setValue(idx)
+        self.state.setText("играет" if playing else "пауза")
+
+
+# ---------------------------------------------------------------------------
+# 5. Главное окно
+# ---------------------------------------------------------------------------
+class MainWindow(QMainWindow):
+    def __init__(self, folder=None, fps=6, level="both", player="all",
+                 scale=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Таймлапс HoMM3")
+        self.setStyleSheet("QMainWindow { background: #18181c; }")
+
+        self.player = PlayerView(fps=fps, level=level, player=player,
+                                 scale=scale)
+        self.empty = EmptyView()
+        self.bar = BottomBar()
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.empty)
+        self.stack.addWidget(self.player)
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.stack, 1)
+        layout.addWidget(self.bar, 0)
+        self.setCentralWidget(central)
+        self.bar.hide()
+
+        self.loader = None
+        self.empty.importRequested.connect(self.pick_folder)
+        self.player.indexChanged.connect(self._sync_bar)
+        self.player.playStateChanged.connect(self._sync_bar)
+
+        self._shortcut("Space", self.player.toggle)
+        self._shortcut("H", lambda: self.player.step(-1))
+        self._shortcut("L", lambda: self.player.step(1))
+        self._shortcut("Home", lambda: self.player.step(-10 ** 9))
+        self._shortcut("End", lambda: self.player.step(10 ** 9))
+        self._shortcut("Ctrl+O", self.pick_folder)
+
+        self.resize(900, 560)
+        if folder:
+            QTimer.singleShot(0, lambda: self.load_folder(folder))
+
+    def _shortcut(self, key, slot):
+        sc = QShortcut(QKeySequence(key), self)
+        sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        sc.activated.connect(slot)
+        return sc
+
+    # --- загрузка ----------------------------------------------------------
+    def pick_folder(self):
+        start = os.path.expanduser("~")
+        if self.player.days:
+            start = os.path.dirname(self.player.days[0]["file"])
+        folder = QFileDialog.getExistingDirectory(
+            self, "Папка с сейвами .GM1", start,
+            QFileDialog.Option.ShowDirsOnly)
+        if folder:
+            self.load_folder(folder)
+
+    def load_folder(self, folder):
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if not os.path.isdir(folder):
+            self._error("Папки нет:\n%s" % folder)
+            return False
+        paths = list_saves(folder)
+        if len(paths) < 2:
+            self._error("В папке %s меньше двух сейвов .GM1 — таймлапс "
+                        "строить не из чего." % folder)
+            return False
+
+        if self.loader is not None and self.loader.isRunning():
+            self.loader.cancel()
+            self.loader.wait(5000)
+
+        self.empty.set_busy("Читаю сейвы 0 / %d" % len(paths))
+        self.stack.setCurrentWidget(self.empty)
+        self.bar.hide()
+
+        self.loader = Loader(folder, self)
+        self.loader.progress.connect(self._on_progress)
+        self.loader.loaded.connect(self._on_loaded)
+        self.loader.failed.connect(self._on_failed)
+        self.loader.start()
+        return True
+
+    def _on_progress(self, done, total):
+        self.empty.set_busy("Читаю сейвы %d / %d" % (done, total))
+
+    def _on_failed(self, text):
+        self.empty.set_busy(None)
+        self._error("Не удалось разобрать сейвы:\n\n%s" % text.strip()[-800:])
+
+    def _on_loaded(self, days):
+        self.empty.set_busy(None)
+        if len(days) < 2:
+            self._error("Прочитано меньше двух дней — таймлапса не будет.")
+            return
+        shapes = {(d["map_size"], d["levels"]) for d in days}
+        if len(shapes) > 1:
+            self._error("В папке сейвы с разных карт (%s) — положи сейвы "
+                        "одной партии." % ", ".join(
+                            "%d×%d/уровней %d" % (w, w, lv)
+                            for w, lv in sorted(shapes)))
+            return
+
+        self.player.set_days(days)
+        self.stack.setCurrentWidget(self.player)
+        self.bar.show()
+        # пока холст не показан, его размер ничего не значит: подбираем
+        # масштаб сразу под экран и уже под него ставим окно
+        screen = self.screen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.player._refit(force=True, box=(avail.width() - 24,
+                                               avail.height() - 60 - BAR_H))
+        self._fit_once()
+        self.player.setFocus()
+        self.player.play()
+        title = days[0]["map_name"] or "HoMM3"
+        self.setWindowTitle("Таймлапс HoMM3 — %s · %d дней" %
+                            (title, len(days)))
+        self._sync_bar()
+
+    def _fit_once(self):
+        """Окно по размеру кадра, не больше экрана; пропорции сохраняем.
+
+        Если кадр в экран не влезает — уменьшаем окно вместе с ним (кадр
+        рисуется с коэффициентом), иначе остались бы чёрные поля по краям.
+        """
+        size = self.player.frame_size()
+        if size.isEmpty():
+            return
+        width, height = size.width(), size.height()
+        screen = self.screen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            factor = min(1.0, (avail.width() - 24) / float(width),
+                         (avail.height() - 60 - BAR_H) / float(height))
+            width = max(200, int(round(width * factor)))
+            height = max(150, int(round(height * factor)))
+        self.resize(width, height + BAR_H)
+
+    def _sync_bar(self):
+        if self.player.anim is None:
+            return
+        idx = self.player.idx
+        day = self.player.days[idx]
+        self.bar.set_state(idx + 1, len(self.player.days), day["turn"],
+                           self.player.playing)
+
+    def _error(self, text):
+        QMessageBox.critical(self, "Таймлапс HoMM3", text)
+
+    def closeEvent(self, event):
+        if self.loader is not None and self.loader.isRunning():
+            self.loader.cancel()
+            self.loader.wait(5000)
+        super().closeEvent(event)
+
+
+# ---------------------------------------------------------------------------
+# 6. CLI
+# ---------------------------------------------------------------------------
+def dark_palette():
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor(*BG))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(*TEXT))
+    palette.setColor(QPalette.ColorRole.Base, QColor(*PANEL_BG))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(*BG))
+    palette.setColor(QPalette.ColorRole.Text, QColor(*TEXT))
+    palette.setColor(QPalette.ColorRole.Button, QColor(*PANEL_BG))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(*TEXT))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(*PANEL_BG))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(*TEXT))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(47, 79, 122))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(240, 240, 245))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(*DIM))
+    return palette
+
+
+def apply_dark_theme(app):
+    """Тёмная тема окна и подсказок (системная по умолчанию светлая)."""
+    app.setStyle("Fusion")
+    app.setPalette(dark_palette())
+    app.setStyleSheet(
+        "QToolTip { background: #202026; color: #ebebf0;"
+        " border: 1px solid #4a4a58; padding: 4px 6px; }")
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(
+        description="Плеер таймлапса партии HoMM3/HotA по папке с .GM1")
+    ap.add_argument("folder", nargs="?",
+                    help="папка с сейвами .GM1 (если не указана — пустое окно)")
+    ap.add_argument("--fps", type=int, default=6,
+                    help="дней в секунду при проигрывании (по умолчанию 6)")
+    ap.add_argument("--level", default="both", choices=["0", "1", "both"],
+                    help="какие уровни карты показывать")
+    ap.add_argument("--player", default="all",
+                    help="all или номер игрока 0..7 (чей туман)")
+    ap.add_argument("--scale", type=int, default=None,
+                    help="пикселей на клетку (по умолчанию — по размеру окна)")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("h3parser timelapse")
+    apply_dark_theme(app)
+    window = MainWindow(folder=args.folder, fps=args.fps, level=args.level,
+                        player=args.player, scale=args.scale)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

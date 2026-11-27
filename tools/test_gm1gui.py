@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Проверка `tools/gm1gui.py` — окна-плеера таймлапса.
+
+Запуск: python3 tools/test_gm1gui.py     (код 0 — всё PASS)
+
+Окно поднимается **без экрана** (`QT_QPA_PLATFORM=offscreen`), поэтому тест
+годится и для контейнера без X, и для CI. Проверяется то, что легко
+сломать незаметно:
+
+  1. `list_saves`: порядок по номеру в имени, `*.gm1` в любом регистре;
+  2. папка из аргумента реально загружается, дни идут по номеру хода;
+  3. пустое окно — одна кнопка `Import folder`; после загрузки — холст и
+     нижняя полоса;
+  4. кадр нужного размера и меняется от дня к дню;
+  5. геометрия окна совпадает с `gm1anim.Anim` (иначе хит-карта «съедет»);
+  6. хит-карта: герои/города по данным дня, попадание в героя даёт подсказку;
+  7. клавиши: l/h — день вперёд/назад и пауза, space — играть/пауза,
+     на последнем дне space начинает сначала, за границы не выходит;
+  8. ошибки папки (нет папки, один сейв) показываются, окно остаётся пустым.
+"""
+import os
+import sys
+import time
+import shutil
+import tempfile
+
+# Тест проверяет окно, а не экран: платформа offscreen жёстко. Иначе при
+# живом DISPLAY поднимется настоящее окно, и тест начнёт зависеть от стола
+# (в частности от того, успеет ли X доставить мышиные события).
+os.environ["QT_QPA_PLATFORM"] = os.environ.get("GM1_GUI_TEST_PLATFORM",
+                                              "offscreen")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import gm1anim                                                       # noqa: E402
+import gm1gui                                                        # noqa: E402
+
+try:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QPushButton
+except ImportError:
+    print("SKIP  PySide6 не установлен (pip install PySide6)")
+    sys.exit(0)
+
+CORPUS = (
+    ("old 1.7.3 (180x180, один уровень)",
+     os.environ.get("GM1_SAVES_OLD")
+     or os.path.join(os.path.dirname(HERE), "examples", "saves", "old")),
+    ("new 1.8.1 (108x108, два уровня)",
+     os.environ.get("GM1_SAVES_NEW")
+     or os.path.join(os.path.dirname(HERE), "examples", "saves", "new")),
+)
+FAILS = []
+
+APP = QApplication.instance() or QApplication([])
+gm1gui.apply_dark_theme(APP)
+
+
+def check(name, ok, detail=""):
+    print("%-5s %-64s %s" % ("PASS" if ok else "FAIL", name, detail))
+    if not ok:
+        FAILS.append(name)
+
+
+def pump(seconds):
+    """Прокрутить цикл событий: таймеры, раскладка, отрисовка."""
+    end = time.time() + seconds
+    while time.time() < end:
+        APP.processEvents()
+        time.sleep(0.01)
+
+
+def wait_for(predicate, timeout=40.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        APP.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def load_window(folder):
+    window = gm1gui.MainWindow(folder=folder)
+    window.show()
+    loaded = wait_for(lambda: window.player.anim is not None)
+    pump(0.4)                      # таймер refit после resize окна
+    return window, loaded
+
+
+def image_bytes(image):
+    return bytes(image.bits())
+
+
+# ---------------------------------------------------------------------------
+def test_list_saves():
+    corpus = CORPUS[1][1]
+    source = os.path.join(corpus, sorted(os.listdir(corpus))[0])
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("10.GM1", "2.gm1", "abc.GM1", "3.txt"):
+            shutil.copy(source, os.path.join(tmp, name))
+        got = [os.path.basename(p) for p in gm1gui.list_saves(tmp)]
+        check("list_saves: номер по возрастанию, *.gm1 в любом регистре",
+              got == ["2.gm1", "10.GM1", "abc.GM1"], str(got))
+    check("list_saves: не-папка даёт пустой список",
+          gm1gui.list_saves("/нет/такой/папки") == [])
+
+
+def test_empty_window():
+    window = gm1gui.MainWindow()
+    window.show()
+    pump(0.2)
+    buttons = [b for b in window.empty.findChildren(QPushButton) if b.isVisible()]
+    labels = [b.text() for b in buttons]
+    check("пустое окно: показано пустое состояние, а не холст",
+          window.stack.currentWidget() is window.empty, )
+    check("пустое окно: ровно одна кнопка и она Import folder",
+          labels == ["Import folder"], str(labels))
+    check("пустое окно: нижняя полоса скрыта до загрузки", not window.bar.isVisible())
+
+    # кнопка ведёт в системный выбор папки: подменяем диалог и проверяем,
+    # что выбранная папка действительно загружается
+    folder = CORPUS[1][1]
+    original = gm1gui.QFileDialog.getExistingDirectory
+    gm1gui.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: folder)
+    try:
+        buttons[0].click()
+        loaded = wait_for(lambda: window.player.anim is not None)
+    finally:
+        gm1gui.QFileDialog.getExistingDirectory = original
+    check("пустое окно: Import folder грузит выбранную папку",
+          loaded and len(window.player.days) == len(gm1gui.list_saves(folder)),
+          "дней %d" % len(window.player.days))
+    check("пустое окно: после Import folder показан холст",
+          window.stack.currentWidget() is window.player and window.bar.isVisible())
+    window.close()
+
+
+def test_cli():
+    parser = gm1gui.build_parser()
+    args = parser.parse_args(["/tmp/saves", "--fps", "10", "--level", "0"])
+    check("CLI: позиционный путь и --fps/--level разбираются",
+          args.folder == "/tmp/saves" and args.fps == 10 and args.level == "0")
+    args = parser.parse_args([])
+    check("CLI: без аргументов папки нет (пустое окно)",
+          args.folder is None and args.fps == 6)
+
+
+def test_errors():
+    window = gm1gui.MainWindow()
+    window.show()
+    pump(0.1)
+    errors = []
+    window._error = errors.append
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(os.path.join(CORPUS[1][1], os.listdir(CORPUS[1][1])[0]),
+                    os.path.join(tmp, "111.GM1"))
+        ok = window.load_folder(tmp)
+        check("ошибка: папка с одним сейвом не грузится", ok is False)
+        check("ошибка: пользователю сказали, что сейвов мало",
+              len(errors) == 1 and "двух" in errors[0].lower(), str(errors[:1]))
+        check("ошибка: окно осталось пустым", window.player.days == [])
+        ok = window.load_folder(os.path.join(tmp, "нет-такой"))
+        check("ошибка: несуществующая папка не грузится", ok is False and len(errors) == 2)
+    window.close()
+
+
+def test_corpus(label, folder):
+    window, loaded = load_window(folder)
+    player = window.player
+    check("%s: папка из аргумента загружена" % label,
+          loaded and len(player.days) == len(gm1gui.list_saves(folder)),
+          "дней %d" % len(player.days))
+    check("%s: после загрузки виден холст и нижняя полоса" % label,
+          window.stack.currentWidget() is player and window.bar.isVisible())
+    turns = [d["turn"] for d in player.days]
+    check("%s: дни отсортированы по ходу" % label,
+          turns == sorted(turns) and len(set(turns)) == len(turns), str(turns[:5]))
+    expected = "день %d / %d " % (player.idx + 1, len(player.days))
+    check("%s: подпись в нижней полосе показывает день и ход" % label,
+          window.bar.day.text().startswith(expected)
+          and "ход %d" % player.days[player.idx]["turn"] in window.bar.day.text(),
+          window.bar.day.text())
+
+    # --- геометрия окна = геометрии кадра --------------------------------
+    player.pause()
+    geometry_ok = True
+    details = []
+    for scale in (1, 2, 3, 5):
+        want = (player.anim.width, player.anim.height) if scale == player.anim.scale \
+            else (None, None)
+        anim = gm1anim.Anim(player.days, scale=scale, level="both", player="all",
+                            panel_w=player._panel_w(scale))
+        got = player._frame_size(scale)
+        # ширина панели в Anim по умолчанию другая, поэтому сверяем карту и
+        # полную ширину с явным panel_w
+        if (anim.width, anim.height) != (got[0], got[1]):
+            geometry_ok = False
+            details.append("scale %d: Anim %s vs окно %s"
+                           % (scale, (anim.width, anim.height), got))
+        if want[0] is not None and (want[0], want[1]) != (anim.width, anim.height):
+            geometry_ok = False
+            details.append("текущий масштаб: %s vs %s"
+                           % (want, (anim.width, anim.height)))
+    check("%s: размер кадра в окне совпадает с Anim" % label, geometry_ok,
+          "; ".join(details))
+    check("%s: кадр не меньше читаемого минимума" % label,
+          player.anim.height >= gm1gui.FRAME_MIN_H or player.forced_scale,
+          "height %d" % player.anim.height)
+    check("%s: кадр показывается целиком (коэффициент не больше 1)" % label,
+          0 < player._factor <= 1.0,
+          "factor %.3f, окно %dx%d, холст %dx%d, кадр %dx%d"
+          % (player._factor, window.width(), window.height(),
+             player.width(), player.height(),
+             player.anim.width, player.anim.height))
+
+    # --- кадр ------------------------------------------------------------
+    player.set_index(0)
+    pump(0.05)
+    first = player._frame()
+    check("%s: кадр размером с Anim" % label,
+          (first.width(), first.height()) == (player.anim.width, player.anim.height),
+          "%dx%d" % (first.width(), first.height()))
+    player.set_index(1)
+    pump(0.05)
+    second = player._frame()
+    check("%s: соседние дни различаются" % label,
+          image_bytes(first) != image_bytes(second))
+
+    # --- хит-карта -------------------------------------------------------
+    day = player.days[player.idx]
+    shown = player.anim.shown
+    size = player.anim.w
+    hot = player._hotspots()
+    kinds = {}
+    for item in hot:
+        kinds[item["kind"]] = kinds.get(item["kind"], 0) + 1
+    want_heroes = sum(1 for h in day["heroes"]
+                      if h["z"] in shown and h["x"] < size and h["y"] < size)
+    want_towns = sum(1 for t in day["towns"]
+                     if t["z"] in shown and t["x"] < size and t["y"] < size)
+    check("%s: хит-карта — герои и города как в данных дня" % label,
+          kinds.get("hero", 0) >= want_heroes and kinds.get("town", 0) == want_towns,
+          "героев %d/%d, городов %d/%d"
+          % (kinds.get("hero", 0), want_heroes, kinds.get("town", 0), want_towns))
+    check("%s: шахты и жилища тоже попадают в хит-карту" % label,
+          kinds.get("mine", 0) == sum(1 for m in day["mines"] if m["z"] in shown)
+          and kinds.get("dwelling", 0) == sum(1 for d in day["dwellings"]
+                                              if d["z"] in shown),
+          "шахт %d, жилищ %d" % (kinds.get("mine", 0), kinds.get("dwelling", 0)))
+
+    heroes = [h for h in hot if h["kind"] == "hero"]
+    if heroes:
+        hero = heroes[0]
+        point = hero["rect"].center()
+        screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
+                              int(player._frame_rect.y() + point.y() * player._factor))
+        QTest.mouseMove(player, screen_point)
+        wait_for(lambda: player._hover is not None, timeout=2.0)
+        hit = player._hover
+        check("%s: наведение на героя даёт подсказку" % label,
+              hit is not None and hit["kind"] == "hero"
+              and "герой" in hit["text"] and "владелец" in hit["text"],
+              (hit or {}).get("text", "").replace("\n", " / ")[:70])
+        QTest.mouseMove(player, QPoint(1, 1))
+        wait_for(lambda: player._hover is None, timeout=2.0)
+        check("%s: наведение вне объектов снимает подсказку" % label,
+              player._hover is None)
+    else:
+        check("%s: хит-карта — герои есть в кадре" % label, False, "героев нет")
+
+    # --- клавиши ---------------------------------------------------------
+    player.pause()
+    player.set_index(0)
+    pump(0.05)
+    QTest.keyClick(window, Qt.Key.Key_L)
+    APP.processEvents()
+    check("%s: l — день вперёд" % label, player.idx == 1, "idx %d" % player.idx)
+    QTest.keyClick(window, Qt.Key.Key_H)
+    APP.processEvents()
+    check("%s: h — день назад" % label, player.idx == 0, "idx %d" % player.idx)
+    QTest.keyClick(window, Qt.Key.Key_H)
+    APP.processEvents()
+    check("%s: h на первом дне не уходит в минус" % label, player.idx == 0)
+    QTest.keyClick(window, Qt.Key.Key_End)
+    APP.processEvents()
+    check("%s: End — последний день и пауза" % label,
+          player.idx == len(player.days) - 1 and not player.playing,
+          "idx %d из %d" % (player.idx, len(player.days)))
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    APP.processEvents()
+    check("%s: space на последнем дне начинает сначала и играет" % label,
+          player.playing and player.idx == 0,
+          "idx %d, playing %s" % (player.idx, player.playing))
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    APP.processEvents()
+    check("%s: space ставит на паузу" % label, not player.playing)
+    player.set_index(1)
+    player.play()
+    pump(0.05)
+    QTest.keyClick(window, Qt.Key.Key_H)
+    APP.processEvents()
+    check("%s: h во время проигрывания ставит на паузу" % label,
+          not player.playing and player.idx == 0,
+          "idx %d, playing %s" % (player.idx, player.playing))
+
+    window.close()
+    pump(0.1)
+
+
+def main():
+    print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
+                                    os.environ.get("QT_QPA_PLATFORM")))
+    test_list_saves()
+    test_cli()
+    test_empty_window()
+    test_errors()
+    for label, folder in CORPUS:
+        if not os.path.isdir(folder):
+            print("FAIL  %s: нет корпуса %s" % (label, folder))
+            FAILS.append(label)
+            continue
+        test_corpus(label, folder)
+    print()
+    if FAILS:
+        print("ПРОВАЛЕНО: %d" % len(FAILS))
+        for name in FAILS:
+            print("  - %s" % name)
+        return 1
+    print("всё PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
