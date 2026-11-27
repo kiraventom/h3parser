@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Проверка `tools/gm1anim.py` — таймлапс-генератора.
+
+Запуск: python3 tools/test_gm1anim.py     (~1 мин; код 0 — всё PASS)
+
+Собирает короткий ролик (4–6 кадров) на **обоих** наборах сейвов
+(1.7.3: 180×180, один уровень; 1.8.1: 108×108, два уровня) и проверяет:
+
+  1. кадры создаются, все одного размера и непустые;
+  2. кадры различаются между днями (и по содержимому, и по хешу файла);
+  3. на кадре есть маркеры игроков (цвета владельцев) и дата/плашка;
+  4. mp4 создаётся, длительность ≈ кадрам / fps;
+  5. туман: `--player N` скрывает больше клеток, чем «объединение всех»;
+  6. детерминированность: два прогона дают побайтово те же PNG;
+  7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`).
+"""
+import glob
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gm1anim                                                    # noqa: E402
+
+# каталоги можно переопределить окружением (GM1_SAVES_OLD / GM1_SAVES_NEW),
+# иначе берутся рабочие пути автора
+WORK = (os.environ.get("GM1_ANIM_WORK")
+        or os.path.join(os.path.dirname(HERE), ".anim-test"))
+REPO = os.path.dirname(HERE)
+CORPUS = (
+    ("old 1.7.3 (180x180, 1 уровень)",
+     os.environ.get("GM1_SAVES_OLD")
+     or os.path.join(REPO, "examples", "saves", "old")),
+    ("new 1.8.1 (108x108, 2 уровня)",
+     os.environ.get("GM1_SAVES_NEW")
+     or os.path.join(REPO, "examples", "saves", "new")),
+)
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    print("%-5s %-60s %s" % ("PASS" if ok else "FAIL", name, detail))
+    if not ok:
+        FAILS.append(name)
+
+
+def md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ffmpeg_duration(path):
+    """Длительность из вывода `ffmpeg -i` (ffprobe в контейнере нет)."""
+    res = subprocess.run(["ffmpeg", "-i", path], capture_output=True, text=True)
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", res.stderr)
+    if not m:
+        return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+
+
+def run_corpus(label, saves_dir):
+    saves = gm1anim.list_saves(saves_dir, None, None)[:6]
+    tag = label.split()[0]
+    print("=== %s: %s, первые %d сейвов" % (tag, label, len(saves)))
+
+    # --- данные и рендер через API
+    t0 = time.time()
+    days = [gm1anim.extract_day(p) for p in saves]
+    t_parse = time.time() - t0
+    anim = gm1anim.Anim(days, scale=4, level="both", player="all")
+    t0 = time.time()
+    frames = [anim.frame(i) for i in range(len(days))]
+    per_frame = (time.time() - t0) / len(days)
+
+    check("[%s] 1. кадры создаются и одного размера" % tag,
+          len(frames) == len(days)
+          and len({f.size for f in frames}) == 1,
+          "%d кадров по %dx%d, %.3f с/кадр (разбор %.2f с)"
+          % (len(frames), frames[0].width, frames[0].height, per_frame, t_parse))
+    check("[%s] 7. рендер кадра быстрее 0.3 с" % tag, per_frame <= 0.3,
+          "%.3f с/кадр при --scale 4" % per_frame)
+
+    # --- различия между днями
+    hashes = [hashlib.md5(f.tobytes()).hexdigest() for f in frames]
+    check("[%s] 2. кадры различаются между днями" % tag,
+          len(set(hashes)) >= min(3, len(frames)),
+          "%d разных из %d" % (len(set(hashes)), len(frames)))
+
+    # --- маркеры игроков и плашка на кадре
+    last = frames[-1]
+    colors = {gm1anim.player_color(p) for p in gm1anim.PLAYER_COLORS}
+    found = 0
+    px = last.load()
+    for y in range(0, last.height, 3):
+        for x in range(0, last.width, 3):
+            if px[x, y] in colors:
+                found += 1
+    check("[%s] 3. на кадре есть маркеры игроков (цвета владельцев)" % tag,
+          found > 50, "пикселей цвета игроков: %d" % found)
+
+    # --- туман одного игрока строже, чем объединение всех
+    one = gm1anim.Anim(days, scale=4, level="both", player="0")
+    v_all = sum(1 for b in anim._visible(days[-1], 0) if b)
+    v_one = sum(1 for b in one._visible(days[-1], 0) if b)
+    check("[%s] 5. туман одного игрока не шире объединения" % tag,
+          0 < v_one <= v_all, "игрок 0: %d клеток, все: %d" % (v_one, v_all))
+
+    # --- mp4 + сохранение кадров + детерминированность (через CLI)
+    out_dir = os.path.join(WORK, tag + "-cli")
+    shutil.rmtree(out_dir, ignore_errors=True)
+    os.makedirs(out_dir, exist_ok=True)
+    mp4 = os.path.join(out_dir, "clip.mp4")
+    frames_dir = os.path.join(out_dir, "frames")
+    def cli(mp4_path, frames_path):
+        return [sys.executable, os.path.join(HERE, "gm1anim.py"), saves_dir,
+                "--from", os.path.basename(saves[0])[:-4],
+                "--to", os.path.basename(saves[-1])[:-4],
+                "--out", mp4_path, "--frames", frames_path,
+                "--fps", "6", "--scale", "4", "--quiet"]
+
+    r1 = subprocess.run(cli(mp4, frames_dir), capture_output=True, text=True)
+    ok = r1.returncode == 0 and os.path.exists(mp4)
+    dur = ffmpeg_duration(mp4) if ok else None
+    want = len(days) / 6.0
+    check("[%s] 4. mp4 создан, длительность ≈ кадрам/fps" % tag,
+          ok and dur is not None and abs(dur - want) <= 0.25,
+          "код %d, %.2f c (ожидалось %.2f)" % (r1.returncode, dur or -1, want))
+    if not ok:
+        print(r1.stderr[-600:])
+
+    # детерминированность: второй прогон в другие файлы
+    frames_dir2 = os.path.join(out_dir, "frames2")
+    r2 = subprocess.run(cli(os.path.join(out_dir, "clip2.mp4"), frames_dir2),
+                        capture_output=True, text=True)
+    same = True
+    detail = ""
+    if r2.returncode != 0:
+        same, detail = False, "второй прогон упал: %s" % r2.stderr[-200:]
+    else:
+        a = sorted(glob.glob(os.path.join(frames_dir, "*.png")))
+        b = sorted(glob.glob(os.path.join(frames_dir2, "*.png")))
+        if len(a) != len(b) or not a:
+            same, detail = False, "кадров %d и %d" % (len(a), len(b))
+        else:
+            diff = [os.path.basename(x) for x, y in zip(a, b) if md5(x) != md5(y)]
+            same = not diff
+            detail = "побайтово те же %d PNG" % len(a) if same else \
+                "различаются: %s" % diff[:3]
+    check("[%s] 6. детерминированность (два прогона = одни кадры)" % tag,
+          same, detail)
+    print()
+
+
+def main():
+    if not os.path.isdir(WORK):
+        os.makedirs(WORK)
+    for label, saves_dir in CORPUS:
+        if not glob.glob(os.path.join(saves_dir, "*.GM1")):
+            check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
+            continue
+        run_corpus(label, saves_dir)
+    if FAILS:
+        print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("ИТОГ: все проверки PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

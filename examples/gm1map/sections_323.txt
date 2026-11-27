@@ -1,0 +1,34 @@
+# 323.GM1: 1433428 байт после распаковки, карта — 32400 клеток
+offset            end       size  секция                     уверен.  назначение
+0x00000000       0x40         64  header                     high     сигнатура H3SVG/H3SVC, format_version 0x2C + sub_version 9, HotA-блок версии (1,7,3,2), 32 байта reserved
+0x00000040      0xb42       2818  map_settings               high     настройки карты: версия карты 0x20 + HotA-поля, размер/два уровня, String16 имя и описание, PlayerSpecs[8], победа/поражение, команды, доступные герои, ScenarioStartingInfo (.h3m-файл + каталог), campaign/путь сохранения/seed, блок флагов карты, текущая сплетня, хвост (1.7.3: 904 байта хвоста (?), ArtifactMerchants[3] × 28, u32 count)
+0x00000b42    0xdcb42     901120  tiles                      high     Tile[32400]: terrain_type u8, terrain_sprite u8, river_type u8, river_sprite u8, road_type u8, road_sprite u8, flags u8[2], object_class u16, object_subclass u16, object_idx u16, object_properties u8[4], num_objects_to_render u32, objects_to_render[n] (4 байта на объект)
+0x000dcb42    0xedd08      70086  object_templates           high     u32 count + ObjectTemplate[count]: [u16 len][имя .def][тело 33]
+0x000edd08    0xf8ae5      44509  objects                    high     u32 count + Object[count]: [x u8][y u8][z u8][template_idx u16]
+0x000f8ae5   0x100b92      32941  object_properties          high     13 таблиц: events/Pandora (93), treasures 0, monsters 0, seers_huts 1 (миссии HotA: u32 inner_count + полиморфное тело + 56/61 байт хвоста), quest_guards 0, global_events 0, town_events 0, signs 0, mines 88 (счётчик u32), dwellings 296 (75 байт), garrisons 0, boats 0, obelisks 1
+0x00100b92   0x10103a       1192  players                    high     Player[8] по 149 байт: цвет, герои, таверна, личность, догадка о Граале, дни без города, список городов (i8[72]), ресурсы i32[7] (+98), битмаски посещений
+0x0010103a   0x106373      21305  towns                      high     u8 num_towns + Town[37] по 567+len(name) байт: id, owner, type, координаты, гарнизон, имя (cp1251), найм, постройки, заклинания
+0x00106373   0x13e3dd     229482  heroes                     high     Hero[198] по 1159 байт: координаты, владелец, характеристики, армия, имя, навыки, заклинания, артефакты
+0x0013e3dd   0x13e4a3        198  hero_owner                 high     uint8 slots: владелец каждого слота героя (0x40 = выключен/в таверне)
+0x0013e4a3   0x13e569        198  hero_can_be_hired_by       high     uint8 slots: битмаска игроков, которые могут нанять героя
+0x0013e569   0x13e5eb        130  game_tail                  medium   u8[2], Грааль (x i16, y i16, z i8), u8[3], is_cheater, day/week/month u16, u8[32], рынок артефактов (28), visited_objects u8[32], шатры u8[8], картографы (6+3), u8[4]
+0x0013e5eb   0x14e30b      64800  fog_of_war                 high     TileVisibility[32400]: visibility u8 (битмаска игроков) + has_adjacent_monster u8
+0x0014e30b   0x14e363         88  portals                    high     u32 monolith_channels (=25), u32 faction_count (=12) и TransportVector[40]: u16 count + count*4 (CoordinatesPacked) — монолиты, воронки, подземные врата
+0x0014e363   0x14e535        466  universities               high     u16 count + count × 4 × u32 (id навыков 0..28); на этой карте 29
+0x0014e535   0x154db3      26750  creature_banks             high     u16 count + count записей: Troops-охрана (56) + ресурсы i32[7] (28) + существо-награда i32 + u8 + u16 num_artifacts + num_artifacts × u32; на этой карте 288 банков
+0x00154db3   0x15cf2c      33145  hota_state                 high     журнал прошлого хода: u32 count + события (теги 0x00..0x0C), u32 coords + count*12, u32, u32 pandora + count*13, u32 monsters + count*33, u32 resources + count*18, StatePlayer[8] (3+u32+векторы), финальный блок 39 байт
+0x0015cf2c   0x15df54       4136  hd_trailer                 high     трейлер HD+ (HotA HD-mod): маркер 'HD3\0' + u32 + нули; 4136 байт в этом сейве (4108…4136 в 1.7.3, 4108 — в начале 1.8.1)
+# сумма секций: 1433428 = размер файла 1433428: OK
+# доля секций с низкой уверенностью: 0.00 % (0 байт)
+# не идентифицировано по полям: 0.085 % (1214 байт)
+файл:      examples/saves/old/323.GM1
+распакован:1433428 байт
+версия:    44.9  карта: Jebus Outcast, 180x180
+дата:      день 3 неделя 2 месяц 3 (номер хода 66)
+секции:    18 (1433428 байт, покрытие 100 %)
+террейн:   32400 клеток из секции tiles (offset 0xb42), значения [0, 1, 2, 4, 5, 7, 10, 11]
+           dirt=2495, sand=11053, grass=5655, swamp=2860, rough=2695, lava=2637, highlands=2534, wasteland=2471
+шаблоны:   1502
+объекты:   8901
+города:    37
+герои:     198 слотов по 1159 байт

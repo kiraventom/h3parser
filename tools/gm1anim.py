@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""gm1anim — таймлапс партии HoMM3/HotA по набору сейвов `.GM1`.
+
+Инструмент работает **поверх** готового парсера (`tools/gm1map.py`) и ничего
+не переразбирает сам: берёт террейн, города, шахты/жилища, героев, туман войны,
+ресурсы игроков, дату и журнал прошлого хода.
+
+Что на кадре:
+
+  * подложка  — террейн из `Tile.terrain_type`; для двухуровневой карты два
+    ряда (уровень 0 и уровень 1) либо один выбранный уровень;
+  * города    — квадрат цвета владельца (3×3 клетки, как спрайт замка) + обводка;
+  * шахты/жилища — точки и ромбы цвета владельца (`object_properties`);
+  * герои     — кружки цвета игрока с номером героя (id);
+  * туман     — затемнение клеток, невидимых выбранному игроку (или никому);
+  * плашка    — месяц/неделя/день и номер хода;
+  * сбоку     — графики по дням: золото, число городов, суммарная армия;
+  * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
+    плюс вспышка захвата города.
+
+Использование:
+
+    python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
+            [--scale 4] [--level 0|1|both] [--player all|3] \\
+            [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p]
+
+Зависимости: только `Pillow` и `ffmpeg`.
+
+Детерминированность: один и тот же вход даёт побайтово тот же набор кадров
+(нет случайности, нет времени в тексте, фиксированный порядок рисования).
+"""
+import argparse
+import glob
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gm1map                                                   # noqa: E402
+import gm1props                                                 # noqa: E402
+
+from PIL import Image, ImageDraw, ImageFont                     # noqa: E402
+
+# --- палитры ---------------------------------------------------------------
+PLAYER_COLORS = {
+    0: (198, 40, 40),        # Red
+    1: (60, 96, 200),        # Blue
+    2: (216, 176, 120),      # Tan
+    3: (60, 156, 72),        # Green
+    4: (232, 144, 40),       # Orange
+    5: (152, 72, 184),       # Purple
+    6: (64, 184, 184),       # Teal
+    7: (232, 120, 190),      # Pink
+}
+NEUTRAL_COLOR = (170, 170, 170)
+PLAYER_NAMES = {0: "Красный", 1: "Синий", 2: "Жёлтый", 3: "Зелёный",
+                4: "Оранжевый", 5: "Фиолетовый", 6: "Бирюзовый", 7: "Розовый"}
+BG = (24, 24, 28)
+PANEL_BG = (32, 32, 38)
+TEXT = (235, 235, 240)
+DIM_TEXT = (150, 150, 160)
+ARROW = (255, 255, 255)
+CAPTURE = (255, 80, 80)
+
+TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
+
+
+def player_color(owner):
+    return PLAYER_COLORS.get(owner, NEUTRAL_COLOR)
+
+
+# ---------------------------------------------------------------------------
+# 1. Чтение набора сейвов
+# ---------------------------------------------------------------------------
+def list_saves(saves_dir, from_, to_):
+    paths = sorted(glob.glob(os.path.join(saves_dir, "*.GM1")))
+    out = []
+    for p in paths:
+        stem = os.path.splitext(os.path.basename(p))[0]
+        if not stem.isdigit():
+            out.append((10 ** 9, p))
+            continue
+        v = int(stem)
+        if from_ is not None and v < from_:
+            continue
+        if to_ is not None and v > to_:
+            continue
+        out.append((v, p))
+    out.sort()
+    return [p for _, p in out]
+
+
+def _moves_from_state(raw, state):
+    """Стрелки за прошлый ход: события `move` (0x01) и захваты города (0x04)."""
+    moves = []
+    caps = []
+    pos = state["replay_events"]["offset"] + 4
+    for _ in range(state["replay_events"]["count"]):
+        tag = raw[pos]
+        size, _sub = gm1props._event_size(raw, pos, len(raw))
+        if tag == 0x01 or tag == 0x02:            # движение/телепорт героя
+            # tag u8 + player u8 + hero u32 + dir u8 + 4 × u16 (x1,y1,x2,y2)
+            player = raw[pos + 1]
+            x1, y1, x2, y2 = struct.unpack_from("<4H", raw, pos + 7)
+            moves.append((player, x1, y1, x2, y2))
+        elif tag == 0x04:                          # город захвачен
+            new_owner, town_idx, old_owner = struct.unpack_from("<BIB",
+                                                                raw, pos + 1)
+            caps.append((new_owner, town_idx, old_owner))
+        pos += size
+    return moves, caps
+
+
+def extract_day(path):
+    """Всё, что нужно кадру, из одного сейва (сырые байты дальше не держим)."""
+    res = gm1map.parse_save(path)
+    raw = res["raw"]
+    w = res["map_size"]
+    levels = res["levels"]
+    op = res["object_properties"]
+
+    heroes = []
+    for h in res["heroes"]["list"]:
+        if not h["on_map"]:
+            continue
+        army = sum(s["count"] for s in h["army_filled"])
+        heroes.append({"slot": h["slot"], "hero_id": h["hero_id"],
+                       "owner": h["owner"], "x": h["x"], "y": h["y"],
+                       "z": h["z"], "level": h["level"], "army": army,
+                       "name": h["name"]})
+
+    players = []
+    for i in range(gm1map.PLAYER_COUNT):
+        off = res["players"]["offset"] + i * res["players"]["size"]
+        players.append({
+            "color": raw[off],
+            "resources": list(struct.unpack_from("<7i", raw, off + 98)),
+            "num_towns": raw[off + 24],
+        })
+
+    moves, caps = _moves_from_state(raw, res["tail"]["state"])
+
+    day = {
+        "file": path,
+        "stem": os.path.splitext(os.path.basename(path))[0],
+        "turn": res["turn"]["number"],
+        "date": (res["turn"]["month"], res["turn"]["week"], res["turn"]["day"]),
+        "map_size": w,
+        "levels": levels,
+        "terrain": res["terrain"],
+        "towns": [{"owner": t["owner"], "type": t["type"], "x": t["x"],
+                   "y": t["y"], "z": t["z"], "name": t["name"]}
+                  for t in res["towns"]["list"]],
+        "mines": [{"owner": m["owner"], "type": m["type"], "x": m["x"],
+                   "y": m["y"], "z": m["z"]}
+                  for m in op["mines"]["entries"]],
+        "dwellings": [{"owner": d["owner"], "x": d["x"], "y": d["y"],
+                       "z": d["z"]} for d in op["dwellings"]["entries"]],
+        "heroes": heroes,
+        "fog": raw[res["fog"]["offset"]:res["fog"]["offset"] + 2 * res["cells"]:2],
+        "players": players,
+        "moves": moves,
+        "captures": caps,
+        "map_name": (res["map_settings"].get("name") or "").split("\x02")[-1],
+    }
+    # статистика по игрокам для графиков
+    towns_per = [0] * gm1map.PLAYER_COUNT
+    for t in day["towns"]:
+        if 0 <= t["owner"] < gm1map.PLAYER_COUNT:
+            towns_per[t["owner"]] += 1
+    army_per = [0] * gm1map.PLAYER_COUNT
+    for h in heroes:
+        if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
+            army_per[h["owner"]] += h["army"]
+    day["towns_per"] = towns_per
+    day["army_per"] = army_per
+    day["gold_per"] = [p["resources"][6] for p in players]
+    return day
+
+
+# ---------------------------------------------------------------------------
+# 2. Рендер кадра
+# ---------------------------------------------------------------------------
+class Anim:
+    def __init__(self, days, scale=4, level="both", player="all", fps=6,
+                 title=None):
+        self.days = days
+        self.scale = scale
+        self.fps = fps
+        self.level_opt = level
+        self.player = player
+        self.title = title or (days[0]["map_name"] or "HoMM3")
+        self.w = days[0]["map_size"]
+        self.levels = days[0]["levels"]
+        self.shown = self._levels_to_show()
+        self.base = {lvl: self._terrain_image(lvl) for lvl in self.shown}
+        self.panel_w = min(560, max(340, int(self.w * scale * 0.55)))
+        self.header_h = 76
+        self.map_w = self.w * scale * len(self.shown)
+        self.map_h = self.w * scale
+        self.width = self.map_w + self.panel_w
+        self.height = self.map_h + self.header_h
+        self.width += self.width % 2
+        self.height += self.height % 2
+        # размеры шрифтов — от размера панели, а не от масштаба карты
+        self.font_big = _font(24)
+        self.font = _font(16)
+        self.font_small = _font(12)
+        self.font_tiny = _font(max(9, min(14, int(scale * 1.8))))
+        self.peak = self._peaks()
+
+    def _levels_to_show(self):
+        if self.levels == 1:
+            return [0]
+        if self.level_opt == "both":
+            return [0, 1]
+        return [int(self.level_opt)]
+
+    def _terrain_image(self, lvl):
+        w = self.w
+        per = w * w
+        cells = self.days[0]["terrain"][lvl * per:(lvl + 1) * per]
+        buf = bytearray()
+        for v in cells:
+            buf.extend(TERRAIN_COLORS.get(v, (255, 0, 255)))
+        img = Image.frombytes("RGB", (w, w), bytes(buf))
+        return img.resize((w * self.scale, w * self.scale), Image.NEAREST)
+
+    def _peaks(self):
+        gold = max(max(d["gold_per"]) for d in self.days) or 1
+        towns = max(max(d["towns_per"]) for d in self.days) or 1
+        army = max(max(d["army_per"]) for d in self.days) or 1
+        return {"gold": gold, "towns": towns, "army": army}
+
+    # --- вспомогательное ---------------------------------------------------
+    def _visible(self, day, lvl):
+        per = self.w * self.w
+        fog = day["fog"][lvl * per:(lvl + 1) * per]
+        if self.player == "all":
+            return bytes(255 if b else 0 for b in fog)
+        bit = 1 << int(self.player)
+        return bytes(255 if (b & bit) else 0 for b in fog)
+
+    def _draw_map(self, frame, day, lvl, ox, idx):
+        s = self.scale
+        w = self.w
+        base = self.base[lvl]
+        mask_small = Image.frombytes("L", (w, w), self._visible(day, lvl))
+        mask = mask_small.resize((w * s, w * s), Image.NEAREST)
+        dark = base.copy()
+        dark = Image.blend(dark, Image.new("RGB", dark.size, (0, 0, 0)), 0.62)
+        panel = Image.composite(base, dark, mask)
+        frame.paste(panel, (ox, self.header_h))
+
+        draw = ImageDraw.Draw(frame)
+        per = w * w
+        base_idx = lvl * per
+
+        def px(x, y):
+            return (ox + x * s + s // 2, self.header_h + y * s + s // 2)
+
+        # шахты и жилища: сначала они, города и герои — поверх
+        for m in day["mines"]:
+            if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
+                continue
+            cx, cy = px(m["x"], m["y"])
+            r = max(2, s - 1)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=player_color(m["owner"]), outline=(10, 10, 10))
+        for d in day["dwellings"]:
+            if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
+                continue
+            cx, cy = px(d["x"], d["y"])
+            r = max(2, s)
+            draw.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)],
+                         outline=player_color(d["owner"]))
+        for t in day["towns"]:
+            if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
+                continue
+            x0 = ox + (t["x"] - 1) * s
+            y0 = self.header_h + (t["y"] - 1) * s
+            draw.rectangle([x0, y0, x0 + 3 * s - 1, y0 + 3 * s - 1],
+                           fill=player_color(t["owner"]),
+                           outline=(20, 20, 20), width=max(1, s // 3))
+        for h in day["heroes"]:
+            if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
+                continue
+            cx, cy = px(h["x"], h["y"])
+            r = max(3, int(s * 1.6))
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=player_color(h["owner"]),
+                         outline=(255, 255, 255), width=max(1, s // 3))
+            draw.text((cx + r, cy - r - int(s * 1.6)), str(h["hero_id"]),
+                      fill=(255, 255, 255), font=self.font_tiny)
+
+        # стрелки движений за прошлый ход
+        if idx > 0:
+            for player, x1, y1, x2, y2 in day["moves"]:
+                if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
+                    continue
+                if (x1, y1) == (x2, y2):
+                    continue
+                a = px(x1, y1)
+                b = px(x2, y2)
+                draw.line([a, b], fill=ARROW, width=max(1, s // 2))
+                draw.ellipse([b[0] - 2, b[1] - 2, b[0] + 2, b[1] + 2],
+                             fill=ARROW)
+            for new_owner, town_idx, _old in day["captures"]:
+                if 0 <= town_idx < len(day["towns"]):
+                    t = day["towns"][town_idx]
+                    if t["z"] == lvl:
+                        cx, cy = px(t["x"], t["y"])
+                        r = max(6, 2 * s)
+                        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                                     outline=CAPTURE, width=max(2, s // 2))
+
+        label = ("уровень 0 (поверхность)" if lvl == 0
+                 else "уровень 1 (подземелье)") if len(self.shown) > 1 else "карта"
+        # подпись — в шапке над своей колонкой, чтобы не закрывать карту
+        draw.text((ox + 8, self.header_h - self.font.size - 6), label,
+                  fill=DIM_TEXT, font=self.font)
+
+    def _draw_graph(self, draw, x, y, w, h, series, peak, label):
+        """Мини-график: несколько линий (по игрокам) в одном поле."""
+        draw.rectangle([x, y, x + w, y + h], outline=(70, 70, 80))
+        draw.text((x + 4, y - self.font_small.size - 3), label, fill=DIM_TEXT,
+                  font=self.font_small)
+        txt = str(peak)
+        tw = int(draw.textlength(txt, font=self.font_small))
+        draw.text((x + w - 6 - tw, y + 2), txt, fill=DIM_TEXT,
+                  font=self.font_small)
+        for k in (1, 2):
+            gy = y + h * k // 3
+            draw.line([(x + 1, gy), (x + w - 1, gy)], fill=(52, 52, 62))
+        for p, values in series:
+            n = len(values)
+            if n < 2 or not any(values):
+                continue
+            pts = []
+            for i, v in enumerate(values):
+                px = x + 2 + (w - 4) * i // (n - 1)
+                py = y + h - 2 - int((h - 4) * min(1.0, v / peak))
+                pts.append((px, py))
+            draw.line(pts, fill=player_color(p), width=2)
+            draw.ellipse([pts[-1][0] - 2, pts[-1][1] - 2,
+                          pts[-1][0] + 2, pts[-1][1] + 2],
+                         fill=player_color(p))
+
+    def _draw_panel(self, frame, day, idx):
+        draw = ImageDraw.Draw(frame)
+        x0 = self.map_w + 8
+        width = self.width - self.map_w - 16
+        cur_y = self.header_h + 4
+        m, wk, d = day["date"]
+        draw.text((x0, cur_y), "Месяц %d, неделя %d, день %d" % (m, wk, d),
+                  fill=TEXT, font=self.font_big)
+        cur_y += self.font_big.size + 4
+        draw.text((x0, cur_y), "ход %d · %s.GM1" % (day["turn"], day["stem"]),
+                  fill=DIM_TEXT, font=self.font)
+        cur_y += self.font.size + 8
+
+        draw.text((x0, cur_y), "города / шахты / герои:", fill=DIM_TEXT,
+                  font=self.font_small)
+        cur_y += self.font_small.size + 2
+        for p in range(gm1map.PLAYER_COUNT):
+            towns = sum(1 for t in day["towns"] if t["owner"] == p)
+            mines = sum(1 for t in day["mines"] if t["owner"] == p)
+            heroes = sum(1 for h in day["heroes"] if h["owner"] == p)
+            if not (towns or mines or heroes):
+                continue
+            draw.rectangle([x0, cur_y + 2, x0 + 10, cur_y + 12],
+                           fill=player_color(p), outline=(0, 0, 0))
+            draw.text((x0 + 16, cur_y),
+                      "%-11s %2d / %2d / %d" % (PLAYER_NAMES[p], towns, mines,
+                                                heroes),
+                      fill=TEXT, font=self.font_small)
+            cur_y += self.font_small.size + 3
+
+        hist = self.days[:idx + 1]
+        cur_y = max(cur_y + 10, self.header_h + int(self.map_h * 0.42))
+        gap = self.font_small.size + 12
+        gh = max(34, (self.map_h + self.header_h - cur_y - 2 * gap) // 3)
+        charts = (("золото по игрокам", "gold", "gold_per"),
+                  ("городов у игрока", "towns", "towns_per"),
+                  ("армия (сумма существ)", "army", "army_per"))
+        for label, key, field in charts:
+            series = [(p, [d_[field][p] for d_ in hist])
+                      for p in range(gm1map.PLAYER_COUNT)
+                      if any(d_[field][p] for d_ in self.days)]
+            self._draw_graph(draw, x0, cur_y, width - 4, gh, series,
+                             self.peak[key], label)
+            cur_y += gh + gap
+
+    def frame(self, idx):
+        day = self.days[idx]
+        img = Image.new("RGB", (self.width, self.height), BG)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 0, self.width, self.header_h - 1], fill=PANEL_BG)
+        draw.text((8, 4), self.title, fill=TEXT, font=self.font_big)
+        draw.text((self.map_w + 8, self.header_h - self.font_small.size - 6),
+                  "%d клеток · %s · туман: %s"
+                  % (day["map_size"] ** 2 * day["levels"],
+                     "2 уровня" if day["levels"] == 2 else "1 уровень",
+                     "все игроки" if self.player == "all"
+                     else PLAYER_NAMES.get(int(self.player), self.player)),
+                  fill=DIM_TEXT, font=self.font_small)
+        for i, lvl in enumerate(self.shown):
+            self._draw_map(img, day, lvl, i * self.w * self.scale, idx)
+        draw.rectangle([self.map_w, self.header_h, self.width, self.height],
+                       fill=PANEL_BG)
+        self._draw_panel(img, day, idx)
+        return img
+
+    # --- сборка ------------------------------------------------------------
+    def render(self, out_path, frames_dir=None, verbose=True):
+        tmp = None
+        if frames_dir:
+            os.makedirs(frames_dir, exist_ok=True)
+            png_dir = frames_dir
+        else:
+            tmp = tempfile.mkdtemp(prefix="gm1anim-")
+            png_dir = tmp
+        paths = []
+        for i in range(len(self.days)):
+            img = self.frame(i)
+            p = os.path.join(png_dir, "frame_%04d.png" % i)
+            img.save(p, optimize=False)
+            paths.append(p)
+            if verbose and (i % 10 == 0 or i == len(self.days) - 1):
+                print("кадр %d/%d %s" % (i + 1, len(self.days),
+                                         os.path.basename(p)), flush=True)
+        if out_path:
+            _encode(png_dir, out_path, self.fps)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return paths
+
+
+# шрифты с кириллицей — из системы (детерминировано: первый найденный)
+FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+)
+_FONT_CACHE = {}
+
+
+def _font(size):
+    """Шрифт с кириллицей: DejaVu/Noto/Liberation, иначе встроенный PIL."""
+    key = max(8, int(size))
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    for path in FONT_CANDIDATES:
+        if os.path.exists(path):
+            try:
+                f = ImageFont.truetype(path, key)
+                _FONT_CACHE[key] = f
+                return f
+            except OSError:
+                continue
+    try:
+        f = ImageFont.load_default(size=key)
+    except TypeError:                     # Pillow < 10
+        f = ImageFont.load_default()
+    _FONT_CACHE[key] = f
+    return f
+
+
+def _encode(png_dir, out_path, fps):
+    """PNG-кадры -> mp4 (yuv420p, чтобы открывалось везде)."""
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error",
+           "-framerate", str(fps), "-i", os.path.join(png_dir, "frame_%04d.png"),
+           "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError("ffmpeg: %s" % res.stderr.strip()[-600:])
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 3. CLI
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Таймлапс партии по сейвам .GM1 (поверх tools/gm1map.py)")
+    ap.add_argument("saves_dir")
+    ap.add_argument("--out", help="mp4 (если не указан — только кадры)")
+    ap.add_argument("--fps", type=int, default=6)
+    ap.add_argument("--scale", type=int, default=None,
+                    help="пикселей на клетку (по умолчанию из --preset)")
+    ap.add_argument("--level", default="both", choices=["0", "1", "both"])
+    ap.add_argument("--player", default="all",
+                    help="all или номер игрока 0..7 (чей туман показывать)")
+    ap.add_argument("--from", dest="from_", type=int, default=None)
+    ap.add_argument("--to", dest="to_", type=int, default=None)
+    ap.add_argument("--frames", metavar="DIR", help="сохранить PNG-кадры")
+    ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
+    ap.add_argument("--title", default=None)
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args(argv)
+
+    saves = list_saves(args.saves_dir, args.from_, args.to_)
+    if len(saves) < 2:
+        print("нужно хотя бы два сейва, найдено %d" % len(saves),
+              file=sys.stderr)
+        return 2
+    days = [extract_day(p) for p in saves]
+    days.sort(key=lambda d: d["turn"])
+    w = days[0]["map_size"]
+
+    scale = args.scale
+    if scale is None:
+        target = 1080 if args.preset == "1080p" else (720 if args.preset == "720p" else 0)
+        if target:
+            scale = max(2, min(8, int((target * 0.78) // w)))
+        else:
+            scale = max(2, min(6, 720 // w))
+
+    anim = Anim(days, scale=scale, level=args.level, player=args.player,
+                fps=args.fps, title=args.title)
+    if not args.quiet:
+        print("сейвов: %d, карта %dx%d, уровней %d (показаны %s), масштаб %d, "
+              "кадр %dx%d → %.1f c при %d fps"
+              % (len(days), w, w, days[0]["levels"], anim.shown, scale,
+                 anim.width, anim.height, len(days) / float(args.fps), args.fps))
+    anim.render(args.out, args.frames, verbose=not args.quiet)
+    if args.out and not args.quiet:
+        print("ролик: %s (%.1f c)" % (args.out, len(days) / float(args.fps)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

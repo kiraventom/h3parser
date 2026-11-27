@@ -1,0 +1,10 @@
+# кэш Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# временные файлы тестов и разовые выгрузки
+.anim-test/
+frames/
+out/
+*.tmp

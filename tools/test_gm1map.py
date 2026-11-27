@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""Проверка `tools/gm1map.py` на двух наборах сейвов (двух корпусах).
+
+Запуск: python3 tools/test_gm1map.py            (~2 мин; код возврата 0 — всё PASS)
+        python3 tools/test_gm1map.py old        только 1.7.3 (66 сейвов)
+        python3 tools/test_gm1map.py new        только 1.8.1 (79 сейвов)
+
+Корпуса:
+  * **old** — HotA 1.7.3 (`sub_version` 9): 66 сейвов партии Jebus Outcast 8p,
+    180×180, один уровень, 198 слотов героев, деревня 1 433 428…1 464 785 байт;
+  * **new** — HotA 1.8.1 (`sub_version` 11): 79 сейвов партии Jebus Outcast
+    [1 hero] L+U, 108×108, **два уровня**, 215 слотов героев, ~990 КБ.
+
+Проверки (нумерованы одинаково для обоих корпусов, ожидания — из CORPUS):
+  1. все сейвы разобраны без падений, < 3 c на сейв
+  2. карта секций покрывает 100 % файла, дыр/нахлёстов/`unknown` нет
+  3. дата в файле (game_tail) совпадает с именем сейва (месяц/неделя/день)
+  4. террейн: cells значений 0..11, каждое трассируется до байта в секции tiles
+  5. террейн одинаков во всех сейвах корпуса (карта не меняется)
+  6. согласие с декором: барханы/кактусы/юкка на песке, трава на траве
+  7. города: число из имени корпуса, есть объект-замок, стоят на суше
+  8. герои: слотов из корпуса, целый размер записи, блок владельцев
+  9. --diff двух дней объясняет разницу на уровне полей
+ 10. согласие с уже сданным gm1parse: те же шаблоны/объекты и та же маска
+ 11. «пятна» (map_settings / object_properties / хвост) упираются в стык
+ 11b. шахты и жилища стоят на своих объектах (>= 95 %)
+ 12. поля записи героя: hero_id/owner/опыт-уровень (+h3sed там, где он умеет)
+ 13. два уровня: cells = levels×size², уровни не смешиваются по террейну
+ 14. под-версия: страйд пандоры, хвост хижины, размер записи героя, флаги карты
+ 15. туман: 2 байта на клетку, второй байт — 0/1, первый — битмаска игроков
+"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gm1parse                                    # noqa: E402
+import gm1map                                      # noqa: E402
+
+
+def _env(name, default):
+    return os.environ.get(name) or default
+
+
+# Каталоги корпусов: по умолчанию — рабочие пути автора, но их можно
+# переопределить окружением (GM1_SAVES_OLD / GM1_SAVES_NEW и *_COUNT).
+REPO = os.path.dirname(HERE)
+SAVES_OLD = _env("GM1_SAVES_OLD", os.path.join(REPO, "examples", "saves", "old"))
+SAVES_NEW = _env("GM1_SAVES_NEW", os.path.join(REPO, "examples", "saves", "new"))
+# GM1_STRICT_CORPUS=1 — требовать полный корпус (66 / 79 сейвов).
+# По умолчанию корпус берётся какой есть (например, примеры в examples/saves).
+STRICT = _env("GM1_STRICT_CORPUS", "").lower() in ("1", "true", "yes")
+
+CORPUS = {
+    "old": {
+        "label": "HotA 1.7.3",
+        "dir": SAVES_OLD,
+        "glob": os.path.join(SAVES_OLD, "*.GM1"),
+        "count": int(_env("GM1_COUNT_OLD", 66)),
+        "cells": 32400,
+        "levels": 1,
+        "slots": 198,
+        "hero_size": 1159,
+        "towns": 37,
+        "sub_version": 9,
+        "flags_block": 464,
+        "pandora_stride": 13,
+        "seer_trailer": 56,
+        "final_block": 39,
+        "diff": ("111", "323"),
+        "h3sed": True,
+        # уровни террейна: для одного уровня ограничений нет
+        "terrain_levels": None,
+    },
+    "new": {
+        "label": "HotA 1.8.1",
+        "dir": SAVES_NEW,
+        "glob": os.path.join(SAVES_NEW, "*.GM1"),
+        "count": int(_env("GM1_COUNT_NEW", 79)),
+        "cells": 23328,
+        "levels": 2,
+        "slots": 215,
+        "hero_size": 1160,
+        "towns": 21,
+        "sub_version": 11,
+        "flags_block": 465,
+        "pandora_stride": 21,
+        "seer_trailer": 61,
+        "final_block": 80,
+        "diff": ("111", "342"),
+        "h3sed": False,
+        # уровень 0 — наземный (dirt/sand/grass/lava), уровень 1 — подземный
+        "terrain_levels": (frozenset({0, 1, 2, 7}), frozenset({6, 9})),
+    },
+}
+
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    print("%-5s %-62s %s" % ("PASS" if ok else "FAIL", name, detail))
+    if not ok:
+        FAILS.append(name)
+
+
+def run_corpus(tag):
+    cfg = CORPUS[tag]
+    saves = sorted(glob.glob(cfg["glob"]))
+    print("=== корпус %s: %s, %d сейвов" % (tag, cfg["label"], len(saves)))
+    if not saves:
+        check("[%s] 0. найдены сейвы" % tag, False, "пусто: %s" % cfg["glob"])
+        return
+    if len(saves) != cfg["count"] and STRICT:
+        check("[%s] 0. найдены %d сейвов" % (tag, cfg["count"]), False,
+              "найдено %d в %s" % (len(saves), cfg["dir"]))
+        return
+    check("[%s] 0. найдены сейвы" % tag, True,
+          "%d файлов в %s%s"
+          % (len(saves), cfg["dir"],
+             "" if len(saves) == cfg["count"]
+             else " (в полном корпусе %d)" % cfg["count"]))
+
+    parsed = {}
+    times = []
+    errors = []
+    for path in saves:
+        name = os.path.basename(path)
+        t = time.time()
+        try:
+            parsed[name] = gm1map.parse_save(path)
+        except Exception as exc:                    # noqa: BLE001
+            errors.append("%s: %s: %s" % (name, type(exc).__name__, exc))
+            continue
+        times.append(time.time() - t)
+    times.sort()
+    check("[%s] 1. все сейвы разобраны без падений" % tag, not errors,
+          "" if errors else "медиана %.2f c, максимум %.2f c"
+          % (times[len(times) // 2], times[-1]))
+    for e in errors[:5]:
+        print("      ", e)
+    check("[%s] 1b. разбор быстрее 3 c на сейв" % tag,
+          not times or times[-1] < 3.0,
+          "максимум %.2f c" % (times[-1] if times else 0))
+    if errors:
+        return
+
+    first = parsed[os.path.basename(saves[0])]
+
+    # 2. покрытие
+    bad = []
+    for name, res in parsed.items():
+        secs = sorted(res["sections"], key=lambda s: s["offset"])
+        pos = 0
+        for s in secs:
+            if s["offset"] != pos or s["size"] <= 0:
+                bad.append("%s: дыра/нахлёст у %s" % (name, s["name"]))
+                break
+            pos += s["size"]
+        if pos != res["raw_size"]:
+            bad.append("%s: сумма %d != %d" % (name, pos, res["raw_size"]))
+        if any(s["name"] == "unknown" for s in secs):
+            bad.append("%s: есть секция unknown" % name)
+        if any(s["confidence"] == "low" for s in secs):
+            bad.append("%s: есть секция с низкой уверенностью" % name)
+    check("[%s] 2. карта секций покрывает 100 %% файла" % tag, not bad,
+          "" if bad else "сумма размеров = размер файла, unknown = 0")
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 3. дата в файле == имя сейва
+    bad = []
+    for name, res in parsed.items():
+        stem = os.path.splitext(name)[0]
+        t = res["turn"]
+        if stem != "%d%d%d" % (t["month"], t["week"], t["day"]):
+            bad.append("%s: в файле %d/%d/%d"
+                       % (stem, t["month"], t["week"], t["day"]))
+    check("[%s] 3. дата из game_tail совпадает с именем сейва" % tag, not bad,
+          "" if bad else "%d/%d" % (len(parsed), cfg["count"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 4. террейн из файла, с трассировкой до байта
+    bad = []
+    for name, res in parsed.items():
+        terr = res["terrain"]
+        offs = res["tiles"]["offsets"]
+        if len(terr) != cfg["cells"] or len(offs) != cfg["cells"]:
+            bad.append("%s: клеток %d" % (name, len(terr)))
+            continue
+        inv = [v for v in terr if v not in gm1map.TERRAIN_NAMES]
+        if inv:
+            bad.append("%s: значения вне 0..11: %s" % (name, sorted(set(inv))[:5]))
+        tiles = [s for s in res["sections"] if s["name"] == "tiles"][0]
+        if any(not (tiles["offset"] <= o < tiles["offset"] + tiles["size"])
+               for o in offs):
+            bad.append("%s: offset клетки вне секции tiles" % name)
+        if any(res["raw"][o] != terr[i] for i, o in enumerate(offs[:5000])):
+            bad.append("%s: значение не совпадает с байтом по offset" % name)
+    check("[%s] 4. террейн: %d значений с трассировкой до offset" % (tag, cfg["cells"]),
+          not bad, "" if bad else "значения и offset'ы согласованы")
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 5. террейн инвариантен между сейвами
+    base = first["terrain"]
+    worst = 1.0
+    for name, res in parsed.items():
+        same = sum(1 for i in range(len(base)) if base[i] == res["terrain"][i])
+        worst = min(worst, same / len(base))
+    check("[%s] 5. террейн одинаков во всех сейвах (>= 99.9 %%)" % tag,
+          worst >= 0.999, "минимум %.4f %%" % (100 * worst))
+
+    # 6. согласие с декором
+    bad = []
+    stat = {"sand": [0, 0], "grass": [0, 0]}
+    for name, res in parsed.items():
+        w = res["map_size"]
+        terr = res["terrain"]
+        names = [n.lower() for n in res["templates"]["names"]]
+        for o in res["objects"]["list"]:
+            if o["x"] >= w or o["y"] >= w:
+                continue
+            b = names[o["def"]].split(".")[0]
+            cluster = o["z"] * w * w
+            t = terr[cluster + o["y"] * w + o["x"]]
+            if b.startswith(("avldun", "avcact", "avlyuc")):
+                stat["sand"][0] += 1
+                stat["sand"][1] += (t == 1)
+                if t != 1 and len(bad) < 5:
+                    bad.append("%s: %s на %s" % (name, b, gm1map.TERRAIN_NAMES.get(t)))
+            elif b.startswith("avlxgr"):
+                stat["grass"][0] += 1
+                stat["grass"][1] += (t == 2)
+                if t != 2 and len(bad) < 5:
+                    bad.append("%s: %s на %s" % (name, b, gm1map.TERRAIN_NAMES.get(t)))
+    ratio_s = stat["sand"][1] / stat["sand"][0]
+    ratio_g = stat["grass"][1] / stat["grass"][0]
+    check("[%s] 6. песочный декор на песке, травяной — на траве" % tag,
+          ratio_s >= 0.99 and ratio_g >= 0.99,
+          "песок %d/%d (%.2f %%), трава %d/%d (%.2f %%)"
+          % (stat["sand"][1], stat["sand"][0], 100 * ratio_s,
+             stat["grass"][1], stat["grass"][0], 100 * ratio_g))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 7. города
+    bad = []
+    for name, res in parsed.items():
+        w = res["map_size"]
+        terr = res["terrain"]
+        towns = res["towns"]["list"]
+        if len(towns) != cfg["towns"]:
+            bad.append("%s: городов %d" % (name, len(towns)))
+        names = [n.lower() for n in res["templates"]["names"]]
+        anchors = set()
+        for o in res["objects"]["list"]:
+            if names[o["def"]].startswith("avc"):
+                anchors.add((o["x"] - 2, o["y"]))     # спрайт замка 3x3
+                anchors.add((o["x"], o["y"]))
+        for t in towns:
+            if (t["x"], t["y"]) not in anchors:
+                bad.append("%s: город %s(%d,%d) без объекта-замка"
+                           % (name, t["name"], t["x"], t["y"]))
+            idx = t["z"] * w * w + t["y"] * w + t["x"]
+            if idx < len(terr) and terr[idx] in (8, 9):
+                bad.append("%s: город %s стоит на %s"
+                           % (name, t["name"], gm1map.TERRAIN_NAMES[terr[idx]]))
+            if not t["name"]:
+                bad.append("%s: пустое имя города" % name)
+    check("[%s] 7. города: %d на сейв, есть объект-замок, стоят на суше"
+          % (tag, cfg["towns"]), not bad,
+          "" if bad else "%d сейвов x %d городов" % (len(parsed), cfg["towns"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 8. герои
+    bad = []
+    for name, res in parsed.items():
+        h = res["heroes"]
+        if h["count"] != cfg["slots"]:
+            bad.append("%s: слотов %d" % (name, h["count"]))
+        if h["size"] != cfg["hero_size"]:
+            bad.append("%s: размер записи %r" % (name, h["size"]))
+        oo = res["owners_offset"]
+        owners = res["raw"][oo:oo + h["count"]]
+        if any(b not in gm1map.HERO_OWNER_ALLOWED for b in owners):
+            bad.append("%s: в блоке владельцев посторонние байты" % name)
+    check("[%s] 8. герои: %d слотов по %d байт, блок владельцев"
+          % (tag, cfg["slots"], cfg["hero_size"]), not bad,
+          "" if bad else "%d x %d байт" % (cfg["slots"], cfg["hero_size"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 9. --diff двух дней
+    a, b = cfg["diff"]
+    pa = [p for p in saves if p.endswith("/%s.GM1" % a)][0]
+    pb = [p for p in saves if p.endswith("/%s.GM1" % b)][0]
+    out = subprocess.run([sys.executable, os.path.join(HERE, "gm1map.py"),
+                          pa, "--diff", pb], capture_output=True, text=True)
+    txt = out.stdout
+    ok = (out.returncode == 0
+          and "== terrain: %d клеток, расхождений 0" % cfg["cells"] in txt
+          and "== object_templates" in txt
+          and "== towns: %d -> %d" % (cfg["towns"], cfg["towns"]) in txt
+          and "сменило деф:" in txt)
+    check("[%s] 9. --diff объясняет разницу двух дней по полям" % tag, ok,
+          "код %d, %d строк" % (out.returncode, len(txt.splitlines())))
+    if not ok:
+        print(txt[-800:])
+
+    # 10. согласие с уже сданным gm1parse
+    bad = []
+    for name, res in parsed.items():
+        raw = res["raw"]
+        start, names, bodies, tend = gm1parse.find_def_table(raw)
+        if (start - 4 != res["templates"]["offset"]
+                or len(names) != res["templates"]["count"]):
+            bad.append("%s: шаблоны расходятся" % name)
+        ostart, objs = gm1parse.find_objects(raw, tend, len(names))
+        if len(objs) != res["objects"]["count"]:
+            bad.append("%s: объекты расходятся (%d vs %d)"
+                       % (name, len(objs), res["objects"]["count"]))
+        # gm1parse ищет только «регион мелких байт» (и без проверки хвоста),
+        # поэтому сверяем регион, а не точное смещение: наш туман должен лежать
+        # внутри одного из его регионов-кандидатов.
+        cands = gm1parse.find_tile_state_candidates(raw, cfg["cells"])
+        span = 2 * cfg["cells"]
+        inside = any(i["region_start"] <= res["fog"]["offset"]
+                     <= i["region_end"] - span for _, _, i in cands)
+        if not inside:
+            bad.append("%s: маска клеток вне регионов-кандидатов gm1parse" % name)
+    check("[%s] 10. gm1parse и gm1map дают одни и те же якоря" % tag, not bad,
+          "" if bad else "шаблоны, объекты и маска клеток совпадают")
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 11. «пятна» упираются ровно в следующий раздел
+    bad = []
+    for name, res in parsed.items():
+        for key, nxt in (("map_settings", "tiles"),
+                         ("object_properties", "players"),
+                         ("tail", None)):
+            doc = res[key]
+            want = ([s for s in res["sections"] if s["name"] == nxt][0]["offset"]
+                    if nxt else res["raw_size"])
+            if doc["offset"] + doc["size"] != want:
+                bad.append("%s: %s кончается в %#x, %s в %#x"
+                           % (name, key, doc["offset"] + doc["size"],
+                              nxt or "файл", want))
+    op = first["object_properties"]
+    check("[%s] 11. пятна: map_settings / object_properties / хвост в стык" % tag,
+          not bad,
+          "" if bad else "все %d сейвов; шахт %d, жилищ %d, банков %d"
+          % (len(parsed), op["mines"]["count"], op["dwellings"]["count"],
+             first["tail"]["creature_banks"]["count"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 11b. шахты и жилища стоят на своих объектах
+    bad = []
+    mine_hits = dwell_hits = 0
+    mines_total = dwell_total = 0
+    for name, res in parsed.items():
+        names = [n.lower() for n in res["templates"]["names"]]
+        grid = {}
+        for o in res["objects"]["list"]:
+            grid.setdefault((o["x"], o["y"], o["z"]), []).append(names[o["def"]])
+        for m in res["object_properties"]["mines"]["entries"]:
+            mines_total += 1
+            hit = any(n.startswith("avm")
+                      for dx in range(-2, 3) for dy in range(-2, 3)
+                      for n in grid.get((m["x"] + dx, m["y"] + dy, m["z"]), []))
+            mine_hits += hit
+        for d in res["object_properties"]["dwellings"]["entries"]:
+            dwell_total += 1
+            hit = any(n.startswith(("avg", "avx", "avh", "avw", "avn", "avc"))
+                      for dx in range(-2, 3) for dy in range(-2, 3)
+                      for n in grid.get((d["x"] + dx, d["y"] + dy, d["z"]), []))
+            dwell_hits += hit
+    check("[%s] 11b. шахты и жилища стоят на своих объектах (>= 95 %%)" % tag,
+          mine_hits >= 0.95 * mines_total and dwell_hits >= 0.95 * dwell_total,
+          "шахты %d/%d (%.1f %%), жилища %d/%d (%.1f %%)"
+          % (mine_hits, mines_total, 100.0 * mine_hits / mines_total,
+             dwell_hits, dwell_total, 100.0 * dwell_hits / dwell_total))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 12. поля записи героя
+    bad = []
+    slots_checked = 0
+    army_checked = 0
+    exp_levels = {}
+    exp_conflicts = 0
+    for path in saves:
+        name = os.path.basename(path)
+        res = parsed[name]
+        lst = res["heroes"]["list"]
+        for slot, h in enumerate(lst):
+            slots_checked += 1
+            if h["hero_id"] != slot:
+                bad.append("%s: слот %d, hero_id %d" % (name, slot, h["hero_id"]))
+            if h["on_map"]:
+                if not h["name"] or h["level"] < 1 or h["move_points_max"] <= 0:
+                    bad.append("%s: слот %d герой на карте без имени/уровня/хода"
+                               % (name, slot))
+                if not (0 <= h["x"] < res["map_size"]) or not (0 <= h["y"] < res["map_size"]):
+                    bad.append("%s: слот %d координаты (%d,%d) вне карты"
+                               % (name, slot, h["x"], h["y"]))
+                if h["owner"] not in gm1map.HERO_OWNER_ALLOWED:
+                    bad.append("%s: слот %d owner %d" % (name, slot, h["owner"]))
+                prev = exp_levels.get(h["experience"])
+                if prev is not None and prev != h["level"]:
+                    exp_conflicts += 1
+                exp_levels[h["experience"]] = h["level"]
+        if cfg["h3sed"]:
+            heroes, err = gm1parse.parse_heroes(path)
+            if err:
+                bad.append("%s: h3sed: %s" % (name, err))
+                continue
+            by_coord = {(h["x"], h["y"], h["z"]): h for h in lst if h["on_map"]}
+            for h in heroes:
+                if not (h["on_map"] and h["name"]):
+                    continue
+                d = by_coord.get((h["x"], h["y"], h["z"]))
+                if d is None:
+                    bad.append("%s: герой (%d,%d) из h3sed не найден по координатам"
+                               % (name, h["x"], h["y"]))
+                    continue
+                if [a["count"] for a in h["army"]] != [s["count"] for s in d["army_filled"]]:
+                    bad.append("%s: армия %s расходится с h3sed" % (name, d["name"]))
+                army_checked += 1
+    check("[%s] 12. герои: hero_id/координаты/опыт-уровень%s"
+          % (tag, " (+армия против h3sed)" if cfg["h3sed"] else ""),
+          not bad and exp_conflicts == 0,
+          "" if bad else "%d слотов, армий сверено %d, опыт→уровень без "
+          "противоречий (%d значений)"
+          % (slots_checked, army_checked, len(exp_levels)))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 13. два уровня
+    bad = []
+    limits = cfg["terrain_levels"]
+    for name, res in parsed.items():
+        if res["levels"] != cfg["levels"]:
+            bad.append("%s: уровней %d" % (name, res["levels"]))
+            continue
+        if res["cells"] != cfg["levels"] * res["map_size"] ** 2:
+            bad.append("%s: клеток %d при size %d и %d уровнях"
+                       % (name, res["cells"], res["map_size"], res["levels"]))
+        if res["fog"]["count"] != res["cells"]:
+            bad.append("%s: туман на %d клеток" % (name, res["fog"]["count"]))
+        if limits:
+            per = res["map_size"] ** 2
+            for lvl in range(res["levels"]):
+                chunk = set(res["terrain"][lvl * per:(lvl + 1) * per])
+                if not chunk <= limits[lvl]:
+                    bad.append("%s: уровень %d содержит террейн %s"
+                               % (name, lvl, sorted(chunk - limits[lvl])))
+        # записи Tile двух уровней не должны пересекаться по offset
+        offs = res["tiles"]["offsets"]
+        if offs != sorted(offs):
+            bad.append("%s: записи Tile идут не подряд" % name)
+    check("[%s] 13. два уровня: cells = levels×size², уровни не смешаны" % tag,
+          not bad, "" if bad else "%d уровней, %d клеток"
+          % (cfg["levels"], cfg["cells"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 14. под-версия: страйды и размеры, которые меняются между 1.7.3 и 1.8.1
+    bad = []
+    for name, res in parsed.items():
+        ms = res["map_settings"]
+        st = res["tail"]["state"]
+        if res["header_doc"]["sub_version"] != cfg["sub_version"]:
+            bad.append("%s: sub_version %s"
+                       % (name, res["header_doc"]["sub_version"]))
+        if ms["flags_block_size"] != cfg["flags_block"]:
+            bad.append("%s: блок флагов карты %d" % (name, ms["flags_block_size"]))
+        if st["pandora_stride"] != cfg["pandora_stride"]:
+            bad.append("%s: страйд пандоры %d" % (name, st["pandora_stride"]))
+        if st["final_block"]["size"] != cfg["final_block"]:
+            bad.append("%s: финальный блок %d" % (name, st["final_block"]["size"]))
+        sh = res["object_properties"]["seers_huts"]["entries"]
+        for e in sh:
+            if len(e.get("trailer", [])) != cfg["seer_trailer"]:
+                bad.append("%s: хвост хижины %d" % (name, len(e.get("trailer", []))))
+        if res["heroes"]["size"] != cfg["hero_size"]:
+            bad.append("%s: запись героя %d" % (name, res["heroes"]["size"]))
+    check("[%s] 14. под-версия %d: страйды пандоры/хижины/героя и флаги карты"
+          % (tag, cfg["sub_version"]), not bad,
+          "" if bad else "пандоры %d, хвост хижины %d, герой %d, флаги %d"
+          % (cfg["pandora_stride"], cfg["seer_trailer"], cfg["hero_size"],
+             cfg["flags_block"]))
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 15b. записи игроков
+    bad = []
+    for name, res in parsed.items():
+        for p in res["players"]["list"]:
+            if p["color"] != p["index"]:
+                bad.append("%s: у записи %d цвет %d"
+                           % (name, p["index"], p["color"]))
+            if p["num_heroes"] > 8 or len(p["towns"]) != p["num_towns"]:
+                bad.append("%s: игрок %d: героев %d, городов %d != %d"
+                           % (name, p["index"], p["num_heroes"],
+                              len(p["towns"]), p["num_towns"]))
+            if any(r < 0 for r in p["resources"]):
+                bad.append("%s: игрок %d: отрицательные ресурсы %s"
+                           % (name, p["index"], p["resources"]))
+            if any(t >= cfg["towns"] for t in p["towns"]):
+                bad.append("%s: игрок %d: id города вне карты"
+                           % (name, p["index"]))
+    check("[%s] 15b. записи игроков: цвет/герои/города/ресурсы" % tag, not bad,
+          "" if bad else "8 записей на сейв, num_towns = длине списка городов")
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 15. туман
+    bad = []
+    for name, res in parsed.items():
+        raw = res["raw"]
+        off = res["fog"]["offset"]
+        span = 2 * res["cells"]
+        vis = raw[off:off + span:2]
+        nb = raw[off + 1:off + span:2]
+        if len(vis) != res["cells"] or len(nb) != res["cells"]:
+            bad.append("%s: туман короткий" % name)
+            continue
+        if any(b not in (0, 1) for b in nb):
+            bad.append("%s: второй байт тумана вне 0/1" % name)
+        if max(vis) > 0xFF:
+            bad.append("%s: видимость вне байта" % name)
+    check("[%s] 15. туман: 2 байта на клетку, флаг монстра 0/1" % tag, not bad,
+          "" if bad else "%d клеток x 2 байта, битмаска видимости %s"
+          % (cfg["cells"], first["fog"]["info"].get("distinct")))
+    for b in bad[:5]:
+        print("      ", b)
+
+
+def main(argv):
+    tags = [a for a in argv[1:] if not a.startswith("-")] or ["old", "new"]
+    for tag in tags:
+        if tag not in CORPUS:
+            print("неизвестный корпус %r (есть: %s)" % (tag, ", ".join(CORPUS)),
+                  file=sys.stderr)
+            return 2
+        run_corpus(tag)
+        print()
+    if FAILS:
+        print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("ИТОГ: все проверки PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
