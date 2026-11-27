@@ -31,6 +31,7 @@
 """
 import argparse
 import glob
+import json
 import os
 import shutil
 import struct
@@ -61,12 +62,65 @@ PLAYER_NAMES = {0: "Красный", 1: "Синий", 2: "Жёлтый", 3: "З�
                 4: "Оранжевый", 5: "Фиолетовый", 6: "Бирюзовый", 7: "Розовый"}
 BG = (24, 24, 28)
 PANEL_BG = (32, 32, 38)
+DARK_MARKER = (26, 26, 30)      # подложка значков на карте: иконка/цифра читается
+MARKER_MIN_R = 5                # меньше этого радиуса цифра/иконка не читается
 TEXT = (235, 235, 240)
 DIM_TEXT = (150, 150, 160)
 ARROW = (255, 255, 255)
 CAPTURE = (255, 80, 80)
 
 TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
+
+# --- ресурсы и существа из data/ -------------------------------------------
+DATA_DIR = os.path.join(os.path.dirname(HERE), "data")
+CREATURES_PATH = os.path.join(DATA_DIR, "creatures.json")
+RES_ICON_DIR = os.path.join(DATA_DIR, "res_icons")
+
+# тип шахты в сейве (u8) -> ресурс; проверено составом: 12 дерева/12 руды,
+# по 4 ртути-серы-кристалла-самоцветов и 8 золотых на стартовом дне
+MINE_RESOURCES = {0: "wood", 1: "mercury", 2: "ore", 3: "sulfur",
+                  4: "crystal", 5: "gem", 6: "gold"}
+
+_CREATURES = None
+_ICONS = {}
+
+
+def creature_table():
+    """id существа из сейва -> {name, level, town}; пусто, если файла нет."""
+    global _CREATURES
+    if _CREATURES is None:
+        try:
+            with open(CREATURES_PATH, encoding="utf-8") as fh:
+                _CREATURES = {int(k): v for k, v in json.load(fh).items()}
+        except (OSError, ValueError):
+            _CREATURES = {}
+    return _CREATURES
+
+
+def resource_icon(name, size):
+    """Иконка ресурса, отмасштабированная под размер (кеш по паре имя+размер)."""
+    key = (name, size)
+    if key in _ICONS:
+        return _ICONS[key]
+    icon = None
+    if name:
+        try:
+            icon = Image.open(os.path.join(RES_ICON_DIR, "%s.png" % name))
+            icon = icon.convert("RGBA").resize((size, size), Image.LANCZOS)
+        except OSError:
+            icon = None
+    _ICONS[key] = icon
+    return icon
+
+
+def dwelling_creature(rec):
+    """Жилище -> (id существа, имя, уровень); в сейве id лежат в creature_types."""
+    for cid in rec.get("creature_types") or ():
+        if cid == 255:
+            continue
+        info = creature_table().get(cid) or {}
+        return cid, info.get("name"), info.get("level")
+    return None, None, None
 
 
 def player_color(owner):
@@ -150,6 +204,14 @@ def extract_day(path):
 
     moves, caps = _moves_from_state(raw, res["tail"]["state"])
 
+    dwelling_rows = []
+    for d in op["dwellings"]["entries"]:
+        cid, cname, clevel = dwelling_creature(d)
+        dwelling_rows.append({"owner": d["owner"], "x": d["x"], "y": d["y"],
+                              "z": d["z"], "creature": cid,
+                              "creature_name": cname,
+                              "creature_level": clevel})
+
     day = {
         "file": path,
         "stem": os.path.splitext(os.path.basename(path))[0],
@@ -161,11 +223,11 @@ def extract_day(path):
         "towns": [{"owner": t["owner"], "type": t["type"], "x": t["x"],
                    "y": t["y"], "z": t["z"], "name": t["name"]}
                   for t in res["towns"]["list"]],
-        "mines": [{"owner": m["owner"], "type": m["type"], "x": m["x"],
-                   "y": m["y"], "z": m["z"]}
+        "mines": [{"owner": m["owner"], "type": m["type"],
+                   "resource": MINE_RESOURCES.get(m["type"]),
+                   "x": m["x"], "y": m["y"], "z": m["z"]}
                   for m in op["mines"]["entries"]],
-        "dwellings": [{"owner": d["owner"], "x": d["x"], "y": d["y"],
-                       "z": d["z"]} for d in op["dwellings"]["entries"]],
+        "dwellings": dwelling_rows,
         "heroes": heroes,
         "fog": raw[res["fog"]["offset"]:res["fog"]["offset"] + 2 * res["cells"]:2],
         "players": players,
@@ -279,21 +341,46 @@ class Anim:
         def px(x, y):
             return (ox + x * s + s // 2, self.header_h + y * s + s // 2)
 
-        # шахты и жилища: сначала они, города и герои — поверх
+        # шахты: круг цвета владельца + иконка ресурса внутри (если место есть)
         for m in day["mines"]:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                 continue
             cx, cy = px(m["x"], m["y"])
-            r = max(2, s - 1)
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
-                         fill=player_color(m["owner"]), outline=(10, 10, 10))
+            r = max(2, int(round(s * 1.15)))
+            box = [cx - r, cy - r, cx + r, cy + r]
+            if r >= MARKER_MIN_R:
+                # тёмная подложка под иконку, владелец — обводкой
+                draw.ellipse(box, fill=DARK_MARKER, outline=(10, 10, 10))
+                draw.ellipse(box, outline=player_color(m["owner"]), width=2)
+                icon = resource_icon(m.get("resource"), max(4, int(r * 1.7)))
+                if icon is not None:
+                    frame.paste(icon,
+                                (cx - icon.width // 2, cy - icon.height // 2),
+                                icon)
+            else:
+                # мелко: иконка не читается — остаётся цветная точка владельца
+                draw.ellipse(box, fill=player_color(m["owner"]),
+                             outline=(10, 10, 10))
+        # жилища: ромб цвета владельца + цифра уровня существа внутри
         for d in day["dwellings"]:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                 continue
             cx, cy = px(d["x"], d["y"])
-            r = max(2, s)
-            draw.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)],
-                         outline=player_color(d["owner"]))
+            r = max(2, int(round(s * 1.15)))
+            points = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+            if r >= MARKER_MIN_R:
+                draw.polygon(points, fill=DARK_MARKER,
+                             outline=player_color(d["owner"]))
+                draw.line(points + [points[0]],
+                          fill=player_color(d["owner"]), width=2)
+                level = d.get("creature_level")
+                if level:
+                    font = _font(max(8, int(r * 1.4)))
+                    draw.text((cx, cy), str(level), fill=TEXT, font=font,
+                              anchor="mm")
+            else:
+                # мелко: цифра не читается — только ромб владельца, как раньше
+                draw.polygon(points, outline=player_color(d["owner"]))
         for t in day["towns"]:
             if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                 continue
@@ -310,6 +397,12 @@ class Anim:
             draw.ellipse([cx - r, cy - r, cx + r, cy + r],
                          fill=player_color(h["owner"]),
                          outline=(255, 255, 255), width=max(1, s // 3))
+            # уровень героя прямо в кружке (на малом масштабе не влезает)
+            if r >= MARKER_MIN_R + 1:
+                font = _font(max(7, int(r * 1.15)))
+                draw.text((cx, cy), str(h["level"]), fill=(255, 255, 255),
+                          font=font, anchor="mm", stroke_width=1,
+                          stroke_fill=(20, 20, 20))
 
         # траектории движений за прошлый ход: 1–2 px, иначе на крупной карте
         # они выглядят толще самих героев

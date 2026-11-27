@@ -62,3 +62,51 @@ EOF
 (Список `hota.CREATURES` в h3sed неполный — в сейвах встречаются существа,
 которых там нет, например Monk и Efreet Sultan. Поэтому проверять ещё и по
 выводу самого пайплайна.)
+
+# `creatures.json` — id существа → имя, уровень, город
+
+Зачем: в записи жилища в сейве лежит только числовой id существа
+(`creature_types`), а на карте таймлапса нужно нарисовать цифру уровня и
+написать имя в подсказке.
+
+Откуда: метаданные вендорного `vendor/h3sed` (MIT) — `version/hota.py`,
+словари `IDS`, `CREATURES`, `CREATURE_LEVELS`. Ничего не дописано руками,
+файл пересобирается скриптом:
+
+```bash
+python3 tools/gen_creatures.py
+```
+
+189 существ; у 171 есть уровень, у 18 нейтралов (Azure Dragon, Peasant,
+Satyr и т.п.) `level: null` — в игре у них нет «уровня города». У Factory в
+HotA **восемь** уровней, поэтому Dreadnought — 8-й, и его недельный рост в
+сейвах действительно 1.
+
+Проверка уровней — по росту жилищ в наших корпусах (`creature_counts`):
+1-й уровень 12–18 в неделю, 2-й 8–9, 3-й 7, 4-й 4–5, 5-й 3, 6-й 2, 7-й 1.
+Все id, которые встречаются в сейвах, сходятся; исключений нет.
+
+# `res_icons/` — иконки ресурсов для шахт
+
+Семь PNG 32×32 с прозрачным фоном: `wood`, `ore`, `mercury`, `sulfur`,
+`crystal`, `gem`, `gold`. `gm1anim` рисует их внутри кружка шахты (иконка
+не рисуется, когда на клетку приходится меньше 5 px — там остаётся цветная
+точка владельца).
+
+Скачаны с вики Heroes 3, страница `https://heroes.thelazy.net/index.php/Resource`,
+исходники — WebP, приведены к PNG 32×32 (обрезка по альфе + LANCZOS):
+
+| файл | исходник |
+|---|---|
+| `wood.png` | `images/3/39/Resource_wood.webp` |
+| `ore.png` | `images/3/33/Resource_ore.webp` |
+| `mercury.png` | `images/3/35/Resource_mercury.webp` |
+| `sulfur.png` | `images/d/d9/Resource_sulfur.webp` |
+| `crystal.png` | `images/5/56/Resource_crystal.webp` |
+| `gem.png` | `images/f/f0/Resource_gem.webp` |
+| `gold.png` | `images/6/61/Resource_gold.webp` |
+
+**Лицензия:** это игровая графика Heroes of Might and Magic III
+(3DO / Ubisoft), на вики она выложена для иллюстрации статей. В репозитории
+лежит как маленький ассет для карты; заменить своими картинками можно без
+правки кода — достаточно положить PNG 32×32 с теми же именами.

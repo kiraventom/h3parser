@@ -159,6 +159,30 @@ def test_data_rules():
           all(a["power_per"] != b["power_per"]
               for a, b in zip(days, days[1:])))
 
+    # шахты — ресурс, жилища — существо с уровнем (иконки и цифры на карте)
+    check("данные: у каждой шахты есть ресурс",
+          all(m.get("resource") in gm1anim.MINE_RESOURCES.values()
+              for d in days for m in d["mines"]),
+          str(sorted({m.get("resource") for d in days for m in d["mines"]})))
+    check("данные: у каждого жилища есть имя существа и уровень",
+          all(x.get("creature_name") and x.get("creature_level")
+              for d in days for x in d["dwellings"]),
+          str(sorted({(x.get("creature_name"), x.get("creature_level"))
+                      for d in days for x in d["dwellings"]})[:4]))
+    table = gm1anim.creature_table()
+    check("данные: таблица существ покрывает все id из жилищ",
+          all(x["creature"] in table for d in days for x in d["dwellings"]),
+          "существ в таблице: %d" % len(table))
+    check("данные: уровни существ 1..8 (у Factory в HotA восемь)",
+          table.get(184, {}).get("level") == 8
+          and table.get(184, {}).get("name") == "Dreadnought"
+          and table.get(0, {}).get("level") == 1,
+          "184 = %s ур.%s" % (table.get(184, {}).get("name"),
+                              table.get(184, {}).get("level")))
+    missing = [r for r in gm1anim.MINE_RESOURCES.values()
+               if gm1anim.resource_icon(r, 16) is None]
+    check("данные: иконки всех семи ресурсов на месте", not missing, str(missing))
+
 
 def test_cli():
     parser = gm1gui.build_parser()
@@ -323,6 +347,31 @@ def test_corpus(label, folder):
               player._hover is None)
     else:
         check("%s: хит-карта — герои есть в кадре" % label, False, "героев нет")
+
+    def hover(kind):
+        items = [h for h in hot if h["kind"] == kind]
+        if not items:
+            return None
+        point = items[0]["rect"].center()
+        screen = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
+                        int(player._frame_rect.y() + point.y() * player._factor))
+        QTest.mouseMove(player, screen)
+        wait_for(lambda: player._hover is not None, timeout=2.0)
+        got = player._hover
+        QTest.mouseMove(player, QPoint(1, 1))
+        wait_for(lambda: player._hover is None, timeout=2.0)
+        return got
+
+    dwell = hover("dwelling")
+    check("%s: у жилища в подсказке имя существа и уровень" % label,
+          dwell is not None and dwell["text"].startswith("жилище:")
+          and "уровень" in dwell["text"],
+          (dwell or {}).get("text", ""))
+    mine = hover("mine")
+    check("%s: у шахты в подсказке ресурс" % label,
+          mine is not None and mine["text"].startswith("шахта:")
+          and any(r in mine["text"] for r in gm1anim.MINE_RESOURCES.values()),
+          (mine or {}).get("text", ""))
 
     # --- клавиши ---------------------------------------------------------
     player.pause()

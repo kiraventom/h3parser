@@ -331,13 +331,25 @@ class PlayerView(QWidget):
                     continue
                 hot.append({"kind": "mine", "round": True,
                             "rect": dot_rect(ox, m["x"], m["y"], max(2, s - 1)),
-                            "text": "шахта · владелец: %s" % owner_name(m["owner"])})
+                            "text": "шахта: %s · владелец: %s"
+                                    % (m.get("resource") or "?",
+                                       owner_name(m["owner"]))})
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue
+                name = d.get("creature_name")
+                level = d.get("creature_level")
+                if name and level:
+                    text = "жилище: %s (уровень %d) · владелец: %s" % (
+                        name, level, owner_name(d["owner"]))
+                elif name:
+                    text = "жилище: %s · владелец: %s" % (
+                        name, owner_name(d["owner"]))
+                else:
+                    text = "жилище · владелец: %s" % owner_name(d["owner"])
                 hot.append({"kind": "dwelling", "round": False,
                             "rect": dot_rect(ox, d["x"], d["y"], max(2, s)),
-                            "text": "жилище · владелец: %s" % owner_name(d["owner"])})
+                            "text": text})
             for t in day["towns"]:
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                     continue
