@@ -123,6 +123,19 @@ def dwelling_creature(rec):
     return None, None, None
 
 
+# тип города (байт `type` в записи города) -> фракция; те же имена, что
+# в data/creatures.json, источник — h3sed `version/hota.py` (TOWN_TYPES)
+TOWN_TYPES = {0: "Castle", 1: "Rampart", 2: "Tower", 3: "Inferno",
+              4: "Necropolis", 5: "Dungeon", 6: "Stronghold",
+              7: "Fortress", 8: "Conflux", 9: "Cove", 10: "Factory",
+              11: "Bulwark"}
+
+
+def town_faction(typ):
+    """Фракция города по типу (None, если тип незнакомый)."""
+    return TOWN_TYPES.get(typ)
+
+
 def player_color(owner):
     return PLAYER_COLORS.get(owner, NEUTRAL_COLOR)
 
@@ -130,22 +143,56 @@ def player_color(owner):
 # ---------------------------------------------------------------------------
 # 1. Чтение набора сейвов
 # ---------------------------------------------------------------------------
+def save_code(stem):
+    """Номер сейва по схеме имени «месяц-неделя-день» → (месяц, неделя, день).
+
+    Так автозейвы и называют сами: `111.GM1` — месяц 1, неделя 1, день 1,
+    `342.GM1` — месяц 3, неделя 4, день 2 (= ход 79). Месяцы 10–12 дают
+    четыре цифры (`1011.GM1` — месяц 10, неделя 1, день 1): одну цифру на
+    месяц без неоднозначности не уложить.
+
+    Всё остальное (`AutoSave.GM1`, `111 (2).GM1`, `999.GM1` — недели 9 не
+    бывает, `1234.GM1` — дня 34 тоже) считается не сейвом партии и молча
+    выкидывается: в папке рядом с сейвами обычно лежит еще куча хлама.
+    Возвращает None для не-сейвов.
+    """
+    digits = "0123456789"
+    if len(stem) not in (3, 4) or any(c not in digits for c in stem):
+        return None
+    month, week, day = int(stem[:-2]), int(stem[-2]), int(stem[-1])
+    if not (1 <= month <= 12 and 1 <= week <= 4 and 1 <= day <= 7):
+        return None
+    return month, week, day
+
+
 def list_saves(saves_dir, from_, to_):
-    paths = sorted(glob.glob(os.path.join(saves_dir, "*.GM1")))
+    """Сейвы партии в порядке дней: только файлы по схеме «месяц-неделя-день».
+
+    `from_`/`to_` — границы по номеру сейва (`111`…`342`, т.е. тот же код
+    в виде числа); посторонние имена в диапазон не попадают вовсе.
+    """
+    try:
+        names = sorted(os.listdir(saves_dir))
+    except OSError:
+        return []
     out = []
-    for p in paths:
-        stem = os.path.splitext(os.path.basename(p))[0]
-        if not stem.isdigit():
-            out.append((10 ** 9, p))
+    for name in names:
+        if not name.lower().endswith(".gm1"):
             continue
-        v = int(stem)
+        path = os.path.join(saves_dir, name)
+        if not os.path.isfile(path):
+            continue
+        code = save_code(os.path.splitext(name)[0])
+        if code is None:
+            continue
+        v = code[0] * 100 + code[1] * 10 + code[2]
         if from_ is not None and v < from_:
             continue
         if to_ is not None and v > to_:
             continue
-        out.append((v, p))
+        out.append((code, name, path))
     out.sort()
-    return [p for _, p in out]
+    return [path for _, _, path in out]
 
 
 def _moves_from_state(raw, state):
@@ -689,8 +736,11 @@ def main(argv=None):
     ap.add_argument("--level", default="both", choices=["0", "1", "both"])
     ap.add_argument("--player", default="all",
                     help="all или номер игрока 0..7 (чей туман показывать)")
-    ap.add_argument("--from", dest="from_", type=int, default=None)
-    ap.add_argument("--to", dest="to_", type=int, default=None)
+    ap.add_argument("--from", dest="from_", type=int, default=None,
+                    help="первый сейв по номеру имени (111 = месяц 1, "
+                         "неделя 1, день 1)")
+    ap.add_argument("--to", dest="to_", type=int, default=None,
+                    help="последний сейв по номеру имени")
     ap.add_argument("--frames", metavar="DIR", help="сохранить PNG-кадры")
     ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
     ap.add_argument("--title", default=None)

@@ -7,13 +7,15 @@
 годится и для контейнера без X, и для CI. Проверяется то, что легко
 сломать незаметно:
 
-  1. `list_saves`: порядок по номеру в имени, `*.gm1` в любом регистре;
+  1. `list_saves`: только имена «месяц-неделя-день», порядок по дню, `*.gm1`
+     в любом регистре, посторонние имена (копии, `AutoSave`) отсеиваются;
   2. папка из аргумента реально загружается, дни идут по номеру хода;
   3. пустое окно — одна кнопка `Import folder`; после загрузки — холст и
      нижняя полоса;
   4. кадр нужного размера и меняется от дня к дню;
   5. геометрия окна совпадает с `gm1anim.Anim` (иначе хит-карта «съедет»);
   6. хит-карта: герои/города по данным дня, попадание в героя даёт подсказку;
+     у города в подсказке имя, фракция, владелец и число зданий;
   7. клавиши: l/h — день вперёд/назад и пауза, g/G — первый/последний
      день, space — играть/пауза, на последнем дне space начинает сначала,
      за границы не выходит;
@@ -103,13 +105,31 @@ def test_list_saves():
     corpus = CORPUS[1][1]
     source = os.path.join(corpus, sorted(os.listdir(corpus))[0])
     with tempfile.TemporaryDirectory() as tmp:
-        for name in ("10.GM1", "2.gm1", "abc.GM1", "3.txt"):
+        names = ("342.GM1", "111.gm1", "1011.GM1",      # по схеме
+                 "abc.GM1", "10.GM1", "2.gm1",         # не тот формат
+                 "999.GM1", "120.GM1", "1119.GM1",     # недели 9 / дня 0 нет
+                 "111 (2).GM1", "AutoSave.GM1", "3.txt")
+        for name in names:
             shutil.copy(source, os.path.join(tmp, name))
         got = [os.path.basename(p) for p in gm1gui.list_saves(tmp)]
-        check("list_saves: номер по возрастанию, *.gm1 в любом регистре",
-              got == ["2.gm1", "10.GM1", "abc.GM1"], str(got))
+        check("list_saves: только имена «месяц-неделя-день», по порядку",
+              got == ["111.gm1", "342.GM1", "1011.GM1"], str(got))
+        # границы --from/--to работают по тому же коду
+        paths = gm1anim.list_saves(tmp, 112, 342)
+        check("list_saves: --from/--to отсекают по номеру сейва",
+              [os.path.basename(p) for p in paths] == ["342.GM1"],
+              str([os.path.basename(p) for p in paths]))
     check("list_saves: не-папка даёт пустой список",
           gm1gui.list_saves("/нет/такой/папки") == [])
+    check("save_code: 111/342/1011 разбираются, 100/125/1000 — нет",
+          gm1anim.save_code("111") == (1, 1, 1)
+          and gm1anim.save_code("342") == (3, 4, 2)
+          and gm1anim.save_code("1011") == (10, 1, 1)
+          and gm1anim.save_code("125") == (1, 2, 5)
+          and gm1anim.save_code("1112") == (11, 1, 2)
+          and gm1anim.save_code("100") is None    # дня 0 не бывает
+          and gm1anim.save_code("1000") is None   # месяца 10, недели 0 — нет
+          and gm1anim.save_code("1311") is None)  # 13 месяцев не бывает
 
 
 def test_empty_window():
@@ -196,6 +216,16 @@ def test_data_rules():
     missing = [r for r in gm1anim.MINE_RESOURCES.values()
                if gm1anim.resource_icon(r, 16) is None]
     check("данные: иконки всех семи ресурсов на месте", not missing, str(missing))
+
+    # фракция города — из байта type записи города (как в h3sed и creatures.json)
+    types = {t["type"] for d in days for t in d["towns"]}
+    unknown = sorted(t for t in types if gm1anim.town_faction(t) is None)
+    check("данные: у всех типов городов есть фракция", not unknown,
+          "типы %s, без имени: %s" % (sorted(types), unknown))
+    check("данные: 12 фракций совпадают с таблицей существ",
+          set(gm1anim.TOWN_TYPES.values())
+          <= {v.get("town") for v in table.values()},
+          str(sorted(set(gm1anim.TOWN_TYPES.values()))))
 
 
 def test_cli():
@@ -438,6 +468,12 @@ def test_corpus(label, folder):
     check("%s: у города в подсказке число зданий" % label,
           town is not None and town["text"].startswith("город")
           and "зданий:" in town["text"],
+          (town or {}).get("text", ""))
+    towns_of_day = [t for t in day["towns"] if t["z"] in shown
+                    and t["x"] < size and t["y"] < size]
+    want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
+    check("%s: у города в подсказке есть фракция" % label,
+          town is not None and "фракция: %s" % want_faction in town["text"],
           (town or {}).get("text", ""))
 
     # --- геометрия подсветки --------------------------------------------

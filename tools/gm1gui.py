@@ -65,25 +65,17 @@ MIN_FACTOR = 0.8       # насколько можно сжать кадр ра�
 
 
 # ---------------------------------------------------------------------------
-# 1. Диск и разбор (то же, что в gm1anim, но расширение в любом регистре)
+# 1. Диск и разбор (правило отбора файлов — то же, что в gm1anim)
 # ---------------------------------------------------------------------------
 def list_saves(folder):
-    """Сейвы папки: `*.GM1` в любом регистре, порядок — по номеру в имени."""
-    try:
-        names = sorted(os.listdir(folder))
-    except OSError:
-        return []
-    out = []
-    for name in names:
-        if not name.lower().endswith(".gm1"):
-            continue
-        path = os.path.join(folder, name)
-        if not os.path.isfile(path):
-            continue
-        stem = os.path.splitext(name)[0]
-        out.append((int(stem) if stem.isdigit() else 10 ** 9, name, path))
-    out.sort()
-    return [path for _, _, path in out]
+    """Сейвы папки в порядке дней.
+
+    Берутся только файлы, названные по схеме «месяц-неделя-день» (`111.GM1`,
+    `342.gm1`, `1011.GM1`); всё остальное (`AutoSave.GM1`, копии `111 (2)`,
+    сейвы мультиплеера и пр.) молча пропускается — правило одно с
+    `gm1anim.list_saves`, поэтому здесь просто делегируем.
+    """
+    return gm1anim.list_saves(folder, None, None)
 
 
 class Loader(QThread):
@@ -378,8 +370,11 @@ class PlayerView(QWidget):
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                     continue
                 name = (t["name"] or "").strip()
-                text = "город%s · владелец: %s" % (
-                    (": " + name) if name else "", owner_name(t["owner"]))
+                text = "город%s" % ((": " + name) if name else "")
+                faction = gm1anim.town_faction(t.get("type"))
+                if faction:
+                    text += " · фракция: %s" % faction
+                text += " · владелец: %s" % owner_name(t["owner"])
                 if t.get("buildings_count"):
                     text += " · зданий: %d" % t["buildings_count"]
                 hot.append({"kind": "town", "shape": "rect",
@@ -706,7 +701,10 @@ class MainWindow(QMainWindow):
         paths = list_saves(folder)
         if len(paths) < 2:
             self._error("В папке %s меньше двух сейвов .GM1 — таймлапс "
-                        "строить не из чего." % folder)
+                        "строить не из чего.\n\nБерутся только файлы по схеме "
+                        "«месяц-неделя-день»: 111.GM1 (месяц 1, неделя 1, "
+                        "день 1), 342.GM1, а для 10–12-го месяца — "
+                        "1011.GM1; остальные имена пропускаются." % folder)
             return False
 
         if self.loader is not None and self.loader.isRunning():
