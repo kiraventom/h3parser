@@ -932,15 +932,18 @@ def main(argv=None):
     anim = Anim(days, scale=scale, level=args.level, player=args.player,
                 fps=args.fps, title=args.title, speed=args.speed,
                 hold=args.hold)
+    # кадров не «по одному на день»: с --frames-per-day на день приходится N
+    frames = len(anim.positions(args.frames_per_day))
+    seconds = frames / float(args.fps)
     if not args.quiet:
         print("сейвов: %d, карта %dx%d, уровней %d (показаны %s), масштаб %d, "
-              "кадр %dx%d → %.1f c при %d fps"
+              "кадр %dx%d, кадров %d → %.1f c при %d fps"
               % (len(days), w, w, days[0]["levels"], anim.shown, scale,
-                 anim.width, anim.height, len(days) / float(args.fps), args.fps))
+                 anim.width, anim.height, frames, seconds, args.fps))
     anim.render(args.out, args.frames, verbose=not args.quiet,
                 frames_per_day=args.frames_per_day)
     if args.out and not args.quiet:
-        print("ролик: %s (%.1f c)" % (args.out, len(days) / float(args.fps)))
+        print("ролик: %s (%.1f c)" % (args.out, seconds))
     return 0
 
 
