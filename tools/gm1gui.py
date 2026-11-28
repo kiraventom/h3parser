@@ -547,7 +547,9 @@ class PlayerView(QWidget):
         if delta >= 1:
             self.set_index(math.floor(self.pos + 1e-9) + 1)
         else:
-            self.set_index(math.floor(self.pos - 1e-9) - 1)
+            # ceil, а не floor: на целом шаге (pos = 2.0, обычная пауза)
+            # floor(pos - 1e-9) даёт 1, и «день назад» уводил на два дня
+            self.set_index(math.ceil(self.pos - 1e-9) - 1)
 
     def advance(self, seconds):
         """Прокрутить ленту на `seconds` секунд реального времени.

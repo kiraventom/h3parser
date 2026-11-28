@@ -521,6 +521,23 @@ def test_corpus(label, folder):
     QTest.keyClick(window, Qt.Key.Key_H)
     APP.processEvents()
     check("%s: h на первом дне не уходит в минус" % label, player.idx == 0)
+    # h не вплотную к первому дню — ровно на день назад, а не на два:
+    # на целом шаге (pos = 2.0) floor(pos - 1e-9) давал лишний день
+    last = len(player.days) - 1
+    player.set_index(last)
+    QTest.keyClick(window, Qt.Key.Key_H)
+    APP.processEvents()
+    check("%s: h с последнего дня — ровно день назад" % label,
+          player.idx == last - 1, "idx %d, ждали %d" % (player.idx, last - 1))
+    # на дробной позиции (идёт переход) — на день, откуда начался переход,
+    # т.е. тоже ровно на день назад от показанного в полосе
+    half = last // 2
+    player.seek(half + 0.5)
+    QTest.keyClick(window, Qt.Key.Key_H)
+    APP.processEvents()
+    check("%s: h в середине перехода — на день начала перехода" % label,
+          player.idx == half and player.pos == float(half),
+          "idx %d, pos %.3f" % (player.idx, player.pos))
     QTest.keyClick(window, Qt.Key.Key_End)
     APP.processEvents()
     check("%s: End — последний день и пауза" % label,
@@ -540,7 +557,7 @@ def test_corpus(label, folder):
     QTest.keyClick(window, Qt.Key.Key_H)
     APP.processEvents()
     check("%s: h во время проигрывания ставит на паузу" % label,
-          not player.playing and player.idx == 0,
+          not player.playing and player.idx == 1,
           "idx %d, playing %s" % (player.idx, player.playing))
 
     # --- g / G: перемотка на края партии ---------------------------------
