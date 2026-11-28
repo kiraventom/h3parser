@@ -11,6 +11,12 @@
   * пустое окно с единственной кнопкой **Import folder** — системный выбор
     папки; либо папка сразу из аргумента командной строки;
   * таймлапс стартует **на паузе** на первом дне (автозапуск — флаг `--play`);
+  * день **проигрывается**, а не просто переключается: герои едут между
+    точками траектории по прямой (`gm1timeline`), по очереди хода —
+    красный → синий → коричневый → зелёный; значки городов, шахт и жилищ
+    перекрашиваются и побеждённые герои исчезают в тот момент, когда кружок
+    героя приезжает в их точку, а выбывший игрок теряет шахты и жилища
+    только после потери последнего города и гибели героев;
   * **пробел** — пауза/играть, **h** / **l** — день назад/вперёд (шаг всегда
     ставит на паузу, как в плеере), **g** — первый день, **G** — последний
     (`Home` / `End` делают то же самое);
@@ -28,13 +34,16 @@
 Зависимости: Pillow + PySide6 (`pip install PySide6 pillow`).
 """
 import argparse
+import math
 import os
 import sys
+import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
+import gm1timeline                                                # noqa: E402
 
 from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             QThread, QTimer, Signal)
@@ -53,6 +62,12 @@ DIM = gm1anim.DIM_TEXT
 BAR_H = 28
 HINTS = ("пробел — пауза · h / l — день назад / вперёд · "
          "g / G — первый / последний день · b — уровни")
+
+# Сколько кадров в секунду перерисовывать и с какой скоростью едут герои.
+# `--fps` теперь именно кадры: день состоит из шагов, а не из одного кадра.
+ANIM_FPS = 25
+DAY_SPEED = gm1timeline.SPEED_DEFAULT      # клеток в секунду
+DAY_HOLD = gm1timeline.HOLD_SEC            # пауза на итоговом кадре дня
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
 
@@ -135,23 +150,27 @@ class PlayerView(QWidget):
     indexChanged = Signal()
     playStateChanged = Signal()
 
-    def __init__(self, fps=6, level="both", player="all", scale=None,
-                 parent=None):
+    def __init__(self, fps=ANIM_FPS, level="both", player="all", scale=None,
+                 speed=DAY_SPEED, hold=DAY_HOLD, parent=None):
         super().__init__(parent)
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.player_opt = player
         self.forced_scale = scale
+        self.speed = float(speed)
+        self.hold = float(hold)
 
         self.days = []
         self.anim = None
-        self.idx = 0
+        # позиция ленты: дробная — внутри дня (2.5 = половина пути в день 2)
+        self.pos = 0.0
         self.playing = False
+        self._last_tick = 0.0
 
         self._qimg = None
-        self._qimg_idx = -1
+        self._qimg_pos = None
         self._hot = []
-        self._hot_idx = -1
+        self._hot_pos = None
         self._hover = None
         self._hover_text = None
         # куда лёг кадр в холсте и с каким коэффициентом (окно может быть
@@ -174,11 +193,33 @@ class PlayerView(QWidget):
     # --- данные ------------------------------------------------------------
     def set_days(self, days):
         self.days = days
-        self.idx = 0
+        self.pos = 0.0
         self.anim = None
         self._hover = None
         self._refit(force=True)
         self.indexChanged.emit()
+
+    @property
+    def idx(self):
+        """День, с которого идёт проигрывание (целая часть позиции)."""
+        if not self.days:
+            return 0
+        last = len(self.days) - 1
+        return max(0, min(last, int(math.floor(self.pos + 1e-9))))
+
+    @property
+    def display_day(self):
+        """День, данные которого видны на кадре (панель показывает именно его)."""
+        if not self.days:
+            return 0
+        last = len(self.days) - 1
+        return max(0, min(last, int(math.ceil(self.pos - 1e-9))))
+
+    def scene(self):
+        """Сцена текущей позиции — то, что попадает в кадр."""
+        if self.anim is None:
+            return None
+        return self.anim.scene_at(self.pos)
 
     def frame_size(self):
         if self.anim is None:
@@ -241,11 +282,12 @@ class PlayerView(QWidget):
             return
         self.anim = gm1anim.Anim(self.days, scale=scale, level=self.level_opt,
                                  player=self.player_opt, fps=self.fps,
-                                 panel_w=self._panel_w(scale))
+                                 panel_w=self._panel_w(scale),
+                                 speed=self.speed, hold=self.hold)
         self._qimg = None
-        self._qimg_idx = -1
+        self._qimg_pos = None
         self._hot = []
-        self._hot_idx = -1
+        self._hot_pos = None
         self._hover = None
         self.update()
 
@@ -255,11 +297,12 @@ class PlayerView(QWidget):
 
     # --- кадр --------------------------------------------------------------
     def _frame(self):
+        """Кадр текущей позиции: на целой — день целиком, на дробной — анимация."""
         if self.anim is None:
             return None
-        if self._qimg is None or self._qimg_idx != self.idx:
-            self._qimg = pil_to_qimage(self.anim.frame(self.idx))
-            self._qimg_idx = self.idx
+        if self._qimg is None or self._qimg_pos != self.pos:
+            self._qimg = pil_to_qimage(self.anim.frame_at(self.pos))
+            self._qimg_pos = self.pos
         return self._qimg
 
     def paintEvent(self, event):
@@ -314,16 +357,25 @@ class PlayerView(QWidget):
 
     # --- горячие зоны ------------------------------------------------------
     def _hotspots(self):
-        """Объекты текущего дня в координатах кадра: (rect, текст, кто)."""
+        """Объекты текущей сцены в координатах кадра: (rect, текст, кто).
+
+        Берутся координаты из той же сцены, что рисует gm1anim, поэтому
+        во время анимации подсветка едет вместе с кружком героя.
+        """
         if self.anim is None:
             return []
-        if self._hot_idx == self.idx:
+        if self._hot_pos == self.pos and self._hot is not None:
             return self._hot
-        day = self.days[self.idx]
+        day = self.anim.scene_at(self.pos)
         s = self.anim.scale
         w = self.anim.w
         hh = self.anim.header_h
         hot = []
+
+        def cell(v):
+            # ровно то же округление, что в gm1anim._draw_map: подсветка
+            # должна ложиться на значок даже на дробной координате
+            return int(round(v * s)) + s // 2
 
         def cells_rect(ox, cx, cy, half_cells):
             # ровно тот же прямоугольник, что рисует gm1anim (без своего pad):
@@ -334,8 +386,8 @@ class PlayerView(QWidget):
             return QRect(x0, y0, side, side)
 
         def dot_rect(ox, cx, cy, radius):
-            cxx = ox + cx * s + s // 2
-            cyy = hh + cy * s + s // 2
+            cxx = ox + cell(cx)
+            cyy = hh + cell(cy)
             return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
         for li, lvl in enumerate(self.anim.shown):
@@ -394,7 +446,7 @@ class PlayerView(QWidget):
                             "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
                             "text": text})
         self._hot = hot
-        self._hot_idx = self.idx
+        self._hot_pos = self.pos
         return hot
 
     def _hit(self, pt):
@@ -440,20 +492,40 @@ class PlayerView(QWidget):
 
     # --- проигрывание ------------------------------------------------------
     def set_index(self, idx):
+        """Встать на день `idx` целиком (то же, что раньше: шаг по дням)."""
         if self.anim is None:
             return
         idx = max(0, min(len(self.days) - 1, int(idx)))
-        if idx != self.idx:
-            self.idx = idx
+        if float(idx) != self.pos:
+            self.pos = float(idx)
             self._hover = None
             self.update()
         self.indexChanged.emit()
+
+    def seek(self, pos):
+        """Встать на дробную позицию ленты (нужно тестам и будущей перемотке)."""
+        if self.anim is None:
+            return
+        last = len(self.days) - 1
+        pos = max(0.0, min(float(last), float(pos)))
+        if pos != self.pos:
+            self.pos = pos
+            self._hover = None
+            self.update()
+        self.indexChanged.emit()
+
+    def day_length(self, day_no):
+        """Сколько секунд длится проигрывание дня `day_no`."""
+        if self.anim is None:
+            return 0.0
+        return self.anim.day_seconds(day_no)
 
     def play(self):
         if self.anim is None or self.playing:
             return
         self.playing = True
-        self._timer.start(max(1, 1000 // self.fps))
+        self._last_tick = time.monotonic()
+        self._timer.start(max(1, int(round(1000.0 / self.fps))))
         self.playStateChanged.emit()
 
     def pause(self):
@@ -467,13 +539,48 @@ class PlayerView(QWidget):
         if self.playing:
             self.pause()
             return
-        if self.idx + 1 >= len(self.days):          # доиграли — начинаем сначала
+        if self.pos >= len(self.days) - 1:          # доиграли — начинаем сначала
             self.set_index(0)
         self.play()
 
     def step(self, delta):
+        """Шаг по дням: вперёд — к концу следующего дня, назад — к предыдущему."""
         self.pause()
-        self.set_index(self.idx + delta)
+        if delta >= 1:
+            self.set_index(math.floor(self.pos + 1e-9) + 1)
+        else:
+            self.set_index(math.floor(self.pos - 1e-9) - 1)
+
+    def advance(self, seconds):
+        """Прокрутить ленту на `seconds` секунд реального времени.
+
+        Каждый день длится столько, сколько едут его герои (постоянная
+        скорость + пауза в конце), поэтому переход через границу дня влечёт
+        пересчёт скорости на длину нового дня.
+        """
+        if self.anim is None:
+            return
+        last = len(self.days) - 1
+        pos = self.pos
+        left = max(0.0, float(seconds))
+        while left > 0 and pos < last:
+            day_no = int(math.floor(pos + 1e-9))
+            dur = self.day_length(day_no + 1)
+            if dur <= 0:                            # день без шагов — сразу дальше
+                pos = float(day_no + 1)
+                continue
+            need = (1.0 - (pos - day_no)) * dur      # сколько осталось до конца дня
+            if left < need:
+                pos += left / dur
+                left = 0.0
+            else:
+                left -= need
+                pos = float(day_no + 1)
+        self.pos = min(pos, float(last))
+        if self.pos >= last:
+            self.pause()
+        self.update()
+        self.indexChanged.emit()
 
     def goto_first(self):
         """Первый день партии."""
@@ -503,10 +610,11 @@ class PlayerView(QWidget):
     def _tick(self):
         if self.anim is None:
             return
-        if self.idx + 1 >= len(self.days):
-            self.pause()
-            return
-        self.set_index(self.idx + 1)
+        now = time.monotonic()
+        dt = now - self._last_tick
+        self._last_tick = now
+        # окно могло подвиснуть (загрузка, перетаскивание) — не прыгаем через полдня
+        self.advance(min(dt, 0.25))
 
 
 # ---------------------------------------------------------------------------
@@ -631,14 +739,15 @@ class BottomBar(QWidget):
 # 5. Главное окно
 # ---------------------------------------------------------------------------
 class MainWindow(QMainWindow):
-    def __init__(self, folder=None, fps=6, level="both", player="all",
-                 scale=None, play=False, parent=None):
+    def __init__(self, folder=None, fps=ANIM_FPS, level="both", player="all",
+                 scale=None, play=False, speed=DAY_SPEED, hold=DAY_HOLD,
+                 parent=None):
         super().__init__(parent)
         self.setWindowTitle("Таймлапс HoMM3")
         self.setStyleSheet("QMainWindow { background: #18181c; }")
 
         self.player = PlayerView(fps=fps, level=level, player=player,
-                                 scale=scale)
+                                 scale=scale, speed=speed, hold=hold)
         self.empty = EmptyView()
         self.bar = BottomBar()
         self.stack = QStackedWidget()
@@ -777,10 +886,12 @@ class MainWindow(QMainWindow):
     def _sync_bar(self):
         if self.player.anim is None or not self.player.days:
             return
-        idx = self.player.idx
-        day = self.player.days[idx]
-        levels = self.player.level_opt if day["levels"] > 1 else None
-        self.bar.set_state(idx + 1, len(self.player.days), day["turn"],
+        # номер дня — тот, чьи данные видны на кадре (во время анимации это
+        # день, в который идёт переход), ход — из той же сцены
+        day_no = self.player.display_day
+        scene = self.player.anim.scene_at(self.player.pos)
+        levels = self.player.level_opt if scene["levels"] > 1 else None
+        self.bar.set_state(day_no + 1, len(self.player.days), scene["turn"],
                            self.player.playing, levels=levels)
 
     def _error(self, text):
@@ -827,8 +938,16 @@ def build_parser():
         description="Плеер таймлапса партии HoMM3/HotA по папке с .GM1")
     ap.add_argument("folder", nargs="?",
                     help="папка с сейвами .GM1 (если не указана — пустое окно)")
-    ap.add_argument("--fps", type=int, default=6,
-                    help="дней в секунду при проигрывании (по умолчанию 6)")
+    ap.add_argument("--fps", type=int, default=ANIM_FPS,
+                    help="кадров в секунду при проигрывании, то есть как "
+                         "часто перерисовывается кадр (по умолчанию %d)"
+                         % ANIM_FPS)
+    ap.add_argument("--speed", type=float, default=DAY_SPEED,
+                    help="скорость героев в клетках за секунду (по умолчанию "
+                         "%.0f): от неё зависит, сколько длится день" % DAY_SPEED)
+    ap.add_argument("--hold", type=float, default=DAY_HOLD,
+                    help="пауза на итоговом кадре дня, секунд (по умолчанию "
+                         "%.2f)" % DAY_HOLD)
     ap.add_argument("--level", default="both", choices=["0", "1", "both"],
                     help="какие уровни карты показывать")
     ap.add_argument("--player", default="all",
@@ -847,7 +966,8 @@ def main(argv=None):
     app.setApplicationName("h3parser timelapse")
     apply_dark_theme(app)
     window = MainWindow(folder=args.folder, fps=args.fps, level=args.level,
-                        player=args.player, scale=args.scale, play=args.play)
+                        player=args.player, scale=args.scale, play=args.play,
+                        speed=args.speed, hold=args.hold)
     window.show()
     return app.exec()
 

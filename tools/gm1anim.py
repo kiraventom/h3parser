@@ -16,13 +16,22 @@
   * плашка    — месяц/неделя/день и номер хода;
   * сбоку     — графики по дням: золото, число городов, суммарная армия;
   * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
-    плюс вспышка захвата города.
+    плюс вспышка захвата города;
+  * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
+    за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`).
 
 Использование:
 
     python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
             [--scale 4] [--level 0|1|both] [--player all|3] \\
-            [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p]
+            [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p] \\
+            [--frames-per-day 12] [--speed 12] [--hold 0.3]
+
+Дни можно проигрывать **плавно**: позиции героев между днями интерполируются
+линейно, шаги идут по очереди хода, а значки объектов меняются в тот момент,
+когда кружок героя доехал до их клетки (вся эта логика — в `gm1timeline`).
+`--frames-per-day N` снимает N кадров внутри каждого дня; без флага кадров
+по одному на день и ролик получается прежним.
 
 Зависимости: только `Pillow` и `ffmpeg`.
 
@@ -32,6 +41,7 @@
 import argparse
 import glob
 import json
+import math
 import os
 import shutil
 import struct
@@ -43,6 +53,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1map                                                   # noqa: E402
 import gm1props                                                 # noqa: E402
+import gm1timeline                                              # noqa: E402
 
 from PIL import Image, ImageDraw, ImageFont                     # noqa: E402
 
@@ -206,8 +217,13 @@ def _moves_from_state(raw, state):
         if tag == 0x01 or tag == 0x02:            # движение/телепорт героя
             # tag u8 + player u8 + hero u32 + dir u8 + 4 × u16 (x1,y1,x2,y2)
             player = raw[pos + 1]
+            hero = struct.unpack_from("<I", raw, pos + 2)[0]
             x1, y1, x2, y2 = struct.unpack_from("<4H", raw, pos + 7)
-            moves.append((player, x1, y1, x2, y2))
+            # hero нужен плану дня (tools/gm1timeline.py): по нему шаг
+            # привязывается к своему герою, а teleport — не к ходьбе
+            moves.append({"player": player, "hero": hero, "x1": x1,
+                          "y1": y1, "x2": x2, "y2": y2,
+                          "teleport": tag == 0x02})
         elif tag == 0x04:                          # город захвачен
             new_owner, town_idx, old_owner = struct.unpack_from("<BIB",
                                                                 raw, pos + 1)
@@ -309,10 +325,16 @@ def extract_day(path):
 # ---------------------------------------------------------------------------
 class Anim:
     def __init__(self, days, scale=4, level="both", player="all", fps=6,
-                 title=None, panel_w=None):
+                 title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
+                 hold=gm1timeline.HOLD_SEC):
         self.days = days
         self.scale = scale
         self.fps = fps
+        self.speed = speed                  # клеток в секунду (темп анимации)
+        self.hold = hold                    # пауза на итоговом кадре дня
+        self._plans = {}                    # номер дня -> план перехода (gm1timeline)
+        self._panels = {}                   # (уровень, день) -> подложка с туманом
+        self._sprites = {}                  # значок объекта -> готовый RGBA-спрайт
         self.level_opt = level
         self.player = player
         self.title = title or (days[0]["map_name"] or "HoMM3")
@@ -371,117 +393,196 @@ class Anim:
         bit = 1 << int(self.player)
         return bytes(255 if (b & bit) else 0 for b in fog)
 
-    def _draw_map(self, frame, day, lvl, ox, idx):
+    def _panel_image(self, scene, lvl, day_no):
+        """Подложка с туманом: террейн уровня, затемнённый по видимости.
+
+        Считается один раз на (уровень, день): внутри дня туман не меняется,
+        а пересборка composite для каждого кадра анимации съедала бы время.
+        """
+        key = (lvl, day_no)
+        cached = self._panels.get(key)
+        if cached is not None:
+            return cached
         s = self.scale
         w = self.w
         base = self.base[lvl]
-        mask_small = Image.frombytes("L", (w, w), self._visible(day, lvl))
+        mask_small = Image.frombytes("L", (w, w), self._visible(scene, lvl))
         mask = mask_small.resize((w * s, w * s), Image.NEAREST)
-        dark = base.copy()
-        dark = Image.blend(dark, Image.new("RGB", dark.size, (0, 0, 0)), 0.62)
+        dark = Image.blend(base, Image.new("RGB", base.size, (0, 0, 0)), 0.62)
         panel = Image.composite(base, dark, mask)
+        if len(self._panels) > 8:                # кеш — на пару соседних дней
+            self._panels.clear()
+        self._panels[key] = panel
+        return panel
+
+    # --- значки карты как спрайты ------------------------------------------
+    def _sprite(self, key, size, paint):
+        """Готовый значок: рисуется один раз и дальше только вставляется.
+
+        Центр значка — в середине спрайта, а сам спрайт на 1 px больше радиуса
+        с каждой стороны: толстая обводка (line width=2) вылезает за вершину
+        ромба, и без запаса она обрезалась бы. Вставка в кадр с координатой
+        `px()` даёт те же пиксели, что и прежняя отрисовка прямо в кадр, —
+        это проверяется сравнением кадров с эталонными в тестах. Прозрачные
+        пиксели спрайта кадр не меняют.
+        """
+        spr = self._sprites.get(key)
+        if spr is not None:
+            return spr
+        spr = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        paint(spr, ImageDraw.Draw(spr), size // 2)
+        # запас с большим излишком: у городов ключ включает число зданий,
+        # у героев — уровень, и на большой партии разных значков набегает
+        # несколько сотен. Если чистить кеш на каждом кадре, спрайты будут
+        # перерисовываться постоянно и вся выгода пропадёт.
+        if len(self._sprites) > 2000:
+            self._sprites.clear()
+        self._sprites[key] = spr
+        return spr
+
+    def _paint_mine(self, r, owner):
+        """Кружок шахты: тёмная подложка и обводка владельца (иконка — сверху).
+
+        Мелко (r < MARKER_MIN_R) — иконка не читается, остаётся цветная точка.
+        """
+        color = player_color(owner)
+
+        def paint(img, draw, c):
+            box = [c - r, c - r, c + r, c + r]
+            if r >= MARKER_MIN_R:
+                draw.ellipse(box, fill=DARK_MARKER, outline=(10, 10, 10))
+                draw.ellipse(box, outline=color, width=2)
+            else:
+                draw.ellipse(box, fill=color, outline=(10, 10, 10))
+        return paint
+
+    def _paint_dwelling(self, r, owner, level):
+        """Ромб жилища: цвет владельца обводкой, внутри — уровень существа."""
+        color = player_color(owner)
+
+        def paint(img, draw, c):
+            points = [(c, c - r), (c + r, c), (c, c + r), (c - r, c)]
+            if r >= MARKER_MIN_R:
+                draw.polygon(points, fill=DARK_MARKER, outline=color)
+                draw.line(points + [points[0]], fill=color, width=2)
+                if level:
+                    font = _font(max(8, int(r * 1.4)))
+                    draw.text((c, c), str(level), fill=TEXT, font=font,
+                              anchor="mm")
+            else:
+                draw.polygon(points, outline=color)
+        return paint
+
+    def _paint_town(self, s, owner, built):
+        """Город: квадрат 3×3 клетки цветом владельца и число зданий."""
+        def paint(img, draw, c):
+            edge = 3 * s - 1
+            draw.rectangle([0, 0, edge, edge], fill=player_color(owner),
+                           outline=(20, 20, 20), width=max(1, s // 3))
+            if built and s >= MARKER_MIN_R:
+                font = _font(max(8, int(s * 1.3)))
+                draw.text((3 * s / 2, 3 * s / 2), str(built),
+                          fill=(255, 255, 255), font=font, anchor="mm",
+                          stroke_width=1, stroke_fill=(20, 20, 20))
+        return paint
+
+    def _paint_hero(self, r, owner, level, s):
+        """Герой: кружок игрока с белой обводкой и уровнем внутри."""
+        def paint(img, draw, c):
+            draw.ellipse([c - r, c - r, c + r, c + r],
+                         fill=player_color(owner),
+                         outline=(255, 255, 255), width=max(1, s // 3))
+            if r >= MARKER_MIN_R + 1:          # мелко цифра не влезает
+                font = _font(max(7, int(r * 1.15)))
+                draw.text((c, c), str(level), fill=(255, 255, 255), font=font,
+                          anchor="mm", stroke_width=1,
+                          stroke_fill=(20, 20, 20))
+        return paint
+
+    def _draw_map(self, frame, scene, lvl, ox, day_no):
+        s = self.scale
+        w = self.w
+        panel = self._panel_image(scene, lvl, day_no)
         frame.paste(panel, (ox, self.header_h))
 
         draw = ImageDraw.Draw(frame)
-        per = w * w
-        base_idx = lvl * per
+
+        def cell(v):
+            """Клетка → пиксель: целые координаты считаются как раньше,
+            дробные (плывущий кружок героя) округляются до пикселя."""
+            return int(round(v * s)) + s // 2
 
         def px(x, y):
-            return (ox + x * s + s // 2, self.header_h + y * s + s // 2)
+            return (ox + cell(x), self.header_h + cell(y))
 
         # Траектории движений за прошлый ход считаются ПЕРВЫМИ: строки, цифры и
         # иконки рисуются поверх, иначе линия зачёркивает содержимое маркера.
+        # В анимации список `trails` растёт по мере движения героев.
         arrow_w = 1 if s <= 5 else 2
         dot_r = 1 if s <= 5 else 2
-        if idx > 0:
-            for player, x1, y1, x2, y2 in day["moves"]:
+        if day_no > 0:
+            for (x1, y1, _z1), (x2, y2, _z2) in scene.get("trails", ()):
                 if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
-                    continue
-                if (x1, y1) == (x2, y2):
                     continue
                 a = px(x1, y1)
                 b = px(x2, y2)
+                if a == b:
+                    continue
                 draw.line([a, b], fill=ARROW, width=arrow_w)
                 draw.ellipse([b[0] - dot_r, b[1] - dot_r,
                               b[0] + dot_r, b[1] + dot_r], fill=ARROW)
-            for new_owner, town_idx, _old in day["captures"]:
-                if 0 <= town_idx < len(day["towns"]):
-                    t = day["towns"][town_idx]
-                    if t["z"] == lvl:
-                        cx, cy = px(t["x"], t["y"])
-                        r = max(6, 2 * s)
-                        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
-                                     outline=CAPTURE, width=max(2, s // 2))
+            for tx, ty, tz in scene.get("flashes", ()):
+                if tz != lvl:
+                    continue
+                cx, cy = px(tx, ty)
+                r = max(6, 2 * s)
+                draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                             outline=CAPTURE, width=max(2, s // 2))
 
-        # шахты: круг цвета владельца + иконка ресурса внутри (если место есть)
-        for m in day["mines"]:
+        # Значки объектов — спрайтами: круг с иконкой, ромб с цифрой, квадрат
+        # города, кружок героя. Раньше каждый значок рисовался в кадр заново,
+        # и на 170+ объектах это 25 мс на кадр — для анимации слишком много.
+        for m in scene["mines"]:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                 continue
             cx, cy = px(m["x"], m["y"])
             r = max(2, int(round(s * 1.15)))
-            box = [cx - r, cy - r, cx + r, cy + r]
+            spr = self._sprite(("mine", m["owner"], r), 2 * r + 3,
+                               self._paint_mine(r, m["owner"]))
+            frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
             if r >= MARKER_MIN_R:
-                # тёмная подложка под иконку, владелец — обводкой
-                draw.ellipse(box, fill=DARK_MARKER, outline=(10, 10, 10))
-                draw.ellipse(box, outline=player_color(m["owner"]), width=2)
+                # иконка — отдельно и прямо в кадр: у неё своя частичная
+                # прозрачность по краям, и через RGBA-спрайт она бы потемнела
                 icon = resource_icon(m.get("resource"), max(4, int(r * 1.7)))
                 if icon is not None:
-                    frame.paste(icon,
-                                (cx - icon.width // 2, cy - icon.height // 2),
-                                icon)
-            else:
-                # мелко: иконка не читается — остаётся цветная точка владельца
-                draw.ellipse(box, fill=player_color(m["owner"]),
-                             outline=(10, 10, 10))
-        # жилища: ромб цвета владельца + цифра уровня существа внутри
-        for d in day["dwellings"]:
+                    frame.paste(icon, (cx - icon.width // 2,
+                                       cy - icon.height // 2), icon)
+        for d in scene["dwellings"]:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                 continue
             cx, cy = px(d["x"], d["y"])
             r = max(2, int(round(s * 1.15)))
-            points = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
-            if r >= MARKER_MIN_R:
-                draw.polygon(points, fill=DARK_MARKER,
-                             outline=player_color(d["owner"]))
-                draw.line(points + [points[0]],
-                          fill=player_color(d["owner"]), width=2)
-                level = d.get("creature_level")
-                if level:
-                    font = _font(max(8, int(r * 1.4)))
-                    draw.text((cx, cy), str(level), fill=TEXT, font=font,
-                              anchor="mm")
-            else:
-                # мелко: цифра не читается — только ромб владельца, как раньше
-                draw.polygon(points, outline=player_color(d["owner"]))
-        # города: квадрат 3x3 цвета владельца + число построенных зданий
-        for t in day["towns"]:
+            key = ("dwelling", d.get("creature_level"), d["owner"], r)
+            spr = self._sprite(key, 2 * r + 3, self._paint_dwelling(
+                r, d["owner"], d.get("creature_level")))
+            frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
+        for t in scene["towns"]:
             if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                 continue
             x0 = ox + (t["x"] - 1) * s
             y0 = self.header_h + (t["y"] - 1) * s
-            draw.rectangle([x0, y0, x0 + 3 * s - 1, y0 + 3 * s - 1],
-                           fill=player_color(t["owner"]),
-                           outline=(20, 20, 20), width=max(1, s // 3))
-            built = t.get("buildings_count")
-            if built and s >= MARKER_MIN_R:
-                font = _font(max(8, int(s * 1.3)))
-                draw.text((x0 + 3 * s / 2, y0 + 3 * s / 2), str(built),
-                          fill=(255, 255, 255), font=font, anchor="mm",
-                          stroke_width=1, stroke_fill=(20, 20, 20))
-        for h in day["heroes"]:
+            spr = self._sprite(("town", t["owner"], t.get("buildings_count"), s),
+                               3 * s, self._paint_town(s, t["owner"],
+                                                       t.get("buildings_count")))
+            frame.paste(spr, (x0, y0), spr)
+        for h in scene["heroes"]:
             if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                 continue
             cx, cy = px(h["x"], h["y"])
             r = max(3, int(s * 1.6))
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
-                         fill=player_color(h["owner"]),
-                         outline=(255, 255, 255), width=max(1, s // 3))
-            # уровень героя прямо в кружке (на малом масштабе не влезает)
-            if r >= MARKER_MIN_R + 1:
-                font = _font(max(7, int(r * 1.15)))
-                draw.text((cx, cy), str(h["level"]), fill=(255, 255, 255),
-                          font=font, anchor="mm", stroke_width=1,
-                          stroke_fill=(20, 20, 20))
+            spr = self._sprite(("hero", h["owner"], h["level"], r), 2 * r + 3,
+                               self._paint_hero(r, h["owner"], h["level"], s))
+            frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
 
         label = ("уровень 0 (поверхность)" if lvl == 0
                  else "уровень 1 (подземелье)") if len(self.shown) > 1 else "карта"
@@ -515,16 +616,16 @@ class Anim:
                           pts[-1][0] + 2, pts[-1][1] + 2],
                          fill=player_color(p))
 
-    def _draw_panel(self, frame, day, idx):
+    def _draw_panel(self, frame, scene, day_no):
         draw = ImageDraw.Draw(frame)
         x0 = self.map_w + 8
         width = self.width - self.map_w - 16
         cur_y = self.header_h + 4
-        m, wk, d = day["date"]
+        m, wk, d = scene["date"]
         draw.text((x0, cur_y), "Месяц %d, неделя %d, день %d" % (m, wk, d),
                   fill=TEXT, font=self.font_big)
         cur_y += self.font_big.size + 4
-        draw.text((x0, cur_y), "ход %d · %s.GM1" % (day["turn"], day["stem"]),
+        draw.text((x0, cur_y), "ход %d · %s.GM1" % (scene["turn"], scene["stem"]),
                   fill=DIM_TEXT, font=self.font)
         cur_y += self.font.size + 8
 
@@ -532,9 +633,9 @@ class Anim:
                   font=self.font_small)
         cur_y += self.font_small.size + 2
         for p in range(gm1map.PLAYER_COUNT):
-            towns = sum(1 for t in day["towns"] if t["owner"] == p)
-            mines = sum(1 for t in day["mines"] if t["owner"] == p)
-            heroes = sum(1 for h in day["heroes"] if h["owner"] == p)
+            towns = sum(1 for t in scene["towns"] if t["owner"] == p)
+            mines = sum(1 for t in scene["mines"] if t["owner"] == p)
+            heroes = sum(1 for h in scene["heroes"] if h["owner"] == p)
             if not (towns or mines or heroes):
                 continue
             draw.rectangle([x0, cur_y + 2, x0 + 10, cur_y + 12],
@@ -545,7 +646,9 @@ class Anim:
                       fill=TEXT, font=self.font_small)
             cur_y += self.font_small.size + 3
 
-        hist = self.days[:idx + 1]
+        # история — дни до текущего + сцена дня: на промежуточном кадре её
+        # последняя точка едет по прямой к значениям нового дня
+        hist = self.days[:day_no] + [scene]
         charts = (("золото по игрокам", "gold", "gold_per"),
                   ("городов у игрока", "towns", "towns_per"),
                   ("армия (сумма существ)", "army", "army_per"),
@@ -571,28 +674,81 @@ class Anim:
                              self.peak[key], label)
             cur_y += gh + gap
 
+    # --- время дня и сцена --------------------------------------------------
+    def plan(self, day_no):
+        """План перехода в день `day_no` (кеш: план зависит только от данных)."""
+        if day_no <= 0:
+            return None
+        plan = self._plans.get(day_no)
+        if plan is None:
+            plan = gm1timeline.day_plan(self.days[day_no - 1],
+                                        self.days[day_no],
+                                        speed=self.speed, hold=self.hold)
+            self._plans[day_no] = plan
+        return plan
+
+    def day_seconds(self, day_no):
+        """Сколько длится переход в день `day_no` (у первого дня — ноль)."""
+        plan = self.plan(day_no)
+        return plan["total"] if plan else 0.0
+
+    def scene_at(self, pos):
+        """Сцена на дробной позиции: `pos = 3.25` — четверть пути в день 4.
+
+        Целая позиция — день целиком (как статичный кадр), дробная — переход
+        из этого дня в следующий: `pos = 3.25` значит «сыграли четверть
+        действий четвёртого дня».
+        """
+        last = len(self.days) - 1
+        pos = max(0.0, min(float(pos), float(last)))
+        base = int(math.floor(pos + 1e-9))
+        frac = pos - base
+        if frac <= 1e-9 or base >= last:
+            return gm1timeline.static_scene(self.days[base])
+        return gm1timeline.scene(self.days[base], self.days[base + 1],
+                                 self.plan(base + 1), frac)
+
     def frame(self, idx):
-        day = self.days[idx]
+        """Кадр дня `idx` — то же, что раньше: день целиком, прогресс = 1."""
+        return self.frame_at(idx)
+
+    def frame_at(self, pos):
+        """Кадр на дробной позиции ленты (анимация внутри дня)."""
+        last = len(self.days) - 1
+        pos = max(0.0, min(float(pos), float(last)))
+        # день, который играем: на целом шаге — он сам, на дробном — следующий
+        day_no = min(int(math.ceil(pos - 1e-9)), last)
+        scene = self.scene_at(pos)
         img = Image.new("RGB", (self.width, self.height), BG)
         draw = ImageDraw.Draw(img)
         draw.rectangle([0, 0, self.width, self.header_h - 1], fill=PANEL_BG)
         draw.text((8, 4), self.title, fill=TEXT, font=self.font_big)
         draw.text((self.map_w + 8, self.header_h - self.font_small.size - 6),
                   "%d клеток · %s · туман: %s"
-                  % (day["map_size"] ** 2 * day["levels"],
-                     "2 уровня" if day["levels"] == 2 else "1 уровень",
+                  % (scene["map_size"] ** 2 * scene["levels"],
+                     "2 уровня" if scene["levels"] == 2 else "1 уровень",
                      "все игроки" if self.player == "all"
                      else PLAYER_NAMES.get(int(self.player), self.player)),
                   fill=DIM_TEXT, font=self.font_small)
         for i, lvl in enumerate(self.shown):
-            self._draw_map(img, day, lvl, i * self.w * self.scale, idx)
+            self._draw_map(img, scene, lvl, i * self.w * self.scale, day_no)
         draw.rectangle([self.map_w, self.header_h, self.width, self.height],
                        fill=PANEL_BG)
-        self._draw_panel(img, day, idx)
+        self._draw_panel(img, scene, day_no)
         return img
 
+    def positions(self, frames_per_day=1):
+        """Позиции ленты для сборки ролика: равномерно по времени каждого дня."""
+        per_day = max(1, int(frames_per_day))
+        out = [0.0]
+        for day_no in range(1, len(self.days)):
+            for k in range(1, per_day + 1):
+                out.append(day_no - 1 + k / float(per_day))
+        return out
+
     # --- сборка ------------------------------------------------------------
-    def render(self, out_path, frames_dir=None, verbose=True):
+    def render(self, out_path, frames_dir=None, verbose=True,
+               frames_per_day=1):
         tmp = None
         if frames_dir:
             os.makedirs(frames_dir, exist_ok=True)
@@ -601,13 +757,14 @@ class Anim:
             tmp = tempfile.mkdtemp(prefix="gm1anim-")
             png_dir = tmp
         paths = []
-        for i in range(len(self.days)):
-            img = self.frame(i)
+        positions = self.positions(frames_per_day)
+        for i, pos in enumerate(positions):
+            img = self.frame_at(pos)
             p = os.path.join(png_dir, "frame_%04d.png" % i)
             img.save(p, optimize=False)
             paths.append(p)
-            if verbose and (i % 10 == 0 or i == len(self.days) - 1):
-                print("кадр %d/%d %s" % (i + 1, len(self.days),
+            if verbose and (i % 10 == 0 or i == len(positions) - 1):
+                print("кадр %d/%d %s" % (i + 1, len(positions),
                                          os.path.basename(p)), flush=True)
         if out_path:
             _encode(png_dir, out_path, self.fps)
@@ -742,6 +899,14 @@ def main(argv=None):
     ap.add_argument("--to", dest="to_", type=int, default=None,
                     help="последний сейв по номеру имени")
     ap.add_argument("--frames", metavar="DIR", help="сохранить PNG-кадры")
+    ap.add_argument("--frames-per-day", type=int, default=1, metavar="N",
+                    help="кадров на день: больше 1 — плавное движение героев "
+                         "внутри дня (по умолчанию 1 кадр = итог дня)")
+    ap.add_argument("--speed", type=float, default=gm1timeline.SPEED_DEFAULT,
+                    help="клеток в секунду при движении героя (по умолчанию "
+                         "%.0f)" % gm1timeline.SPEED_DEFAULT)
+    ap.add_argument("--hold", type=float, default=gm1timeline.HOLD_SEC,
+                    help="пауза на итоговом кадре дня, секунд")
     ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
     ap.add_argument("--title", default=None)
     ap.add_argument("--quiet", action="store_true")
@@ -765,13 +930,15 @@ def main(argv=None):
             scale = max(2, min(6, 720 // w))
 
     anim = Anim(days, scale=scale, level=args.level, player=args.player,
-                fps=args.fps, title=args.title)
+                fps=args.fps, title=args.title, speed=args.speed,
+                hold=args.hold)
     if not args.quiet:
         print("сейвов: %d, карта %dx%d, уровней %d (показаны %s), масштаб %d, "
               "кадр %dx%d → %.1f c при %d fps"
               % (len(days), w, w, days[0]["levels"], anim.shown, scale,
                  anim.width, anim.height, len(days) / float(args.fps), args.fps))
-    anim.render(args.out, args.frames, verbose=not args.quiet)
+    anim.render(args.out, args.frames, verbose=not args.quiet,
+                frames_per_day=args.frames_per_day)
     if args.out and not args.quiet:
         print("ролик: %s (%.1f c)" % (args.out, len(days) / float(args.fps)))
     return 0
