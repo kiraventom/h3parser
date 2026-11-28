@@ -10,7 +10,7 @@
   2. кадры различаются между днями (и по содержимому, и по хешу файла);
   3. на кадре есть маркеры игроков (цвета владельцев) и дата/плашка;
   4. mp4 создаётся, длительность ≈ кадрам / fps;
-  5. туман: `--player N` скрывает больше клеток, чем «объединение всех»;
+  5. тумана войны больше нет: `--player` принимается, но кадр от него не зависит;
   6. детерминированность: два прогона дают побайтово те же PNG;
   7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`).
 """
@@ -75,7 +75,7 @@ def run_corpus(label, saves_dir):
     t0 = time.time()
     days = [gm1anim.extract_day(p) for p in saves]
     t_parse = time.time() - t0
-    anim = gm1anim.Anim(days, scale=4, level="both", player="all")
+    anim = gm1anim.Anim(days, scale=4, level="both")
     t0 = time.time()
     frames = [anim.frame(i) for i in range(len(days))]
     per_frame = (time.time() - t0) / len(days)
@@ -106,12 +106,14 @@ def run_corpus(label, saves_dir):
     check("[%s] 3. на кадре есть маркеры игроков (цвета владельцев)" % tag,
           found > 50, "пикселей цвета игроков: %d" % found)
 
-    # --- туман одного игрока строже, чем объединение всех
+    # --- тумана нет: --player остался заглушкой и кадр не меняет
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
-    v_all = sum(1 for b in anim._visible(days[-1], 0) if b)
-    v_one = sum(1 for b in one._visible(days[-1], 0) if b)
-    check("[%s] 5. туман одного игрока не шире объединения" % tag,
-          0 < v_one <= v_all, "игрок 0: %d клеток, все: %d" % (v_one, v_all))
+    check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
+          % tag,
+          ("fog" not in days[0]
+           and one.frame(1).tobytes() == frames[1].tobytes()),
+          "кадров с затемнением: %d"
+          % sum(1 for d in days if "fog" in d))
 
     # --- mp4 + сохранение кадров + детерминированность (через CLI)
     out_dir = os.path.join(WORK, tag + "-cli")
@@ -120,6 +122,8 @@ def run_corpus(label, saves_dir):
     mp4 = os.path.join(out_dir, "clip.mp4")
     frames_dir = os.path.join(out_dir, "frames")
     def cli(mp4_path, frames_path):
+        # --quiet в конце: добавлять что-то после него нельзя, поэтому
+        # дополнительные флаги вставляются перед ним (см. вызов ниже)
         return [sys.executable, os.path.join(HERE, "gm1anim.py"), saves_dir,
                 "--from", os.path.basename(saves[0])[:-4],
                 "--to", os.path.basename(saves[-1])[:-4],
@@ -156,6 +160,38 @@ def run_corpus(label, saves_dir):
                 "различаются: %s" % diff[:3]
     check("[%s] 6. детерминированность (два прогона = одни кадры)" % tag,
           same, detail)
+
+    # --- анимация внутри дня (gm1timeline) ---------------------------------
+    same_day = all(anim.frame_at(float(i)).tobytes() == frames[i].tobytes()
+                   for i in range(len(days)))
+    check("[%s] 8. целая позиция ленты = статичный кадр дня" % tag, same_day)
+    if len(days) > 1:
+        half = anim.frame_at(0.5)
+        check("[%s] 9. середина дня не похожа ни на один из соседних дней"
+              % tag,
+              half.tobytes() != frames[0].tobytes()
+              and half.tobytes() != frames[1].tobytes())
+        check("[%s] 10. день длится по скорости героев" % tag,
+              all(anim.day_seconds(i) > 0 for i in range(1, len(days))),
+              "дни: %s с" % [round(anim.day_seconds(i), 1)
+                             for i in range(1, len(days))])
+    # плавный ролик: кадров на день больше одного
+    smooth_dir = os.path.join(out_dir, "smooth")
+    smooth_mp4 = os.path.join(out_dir, "smooth.mp4")
+    r3 = subprocess.run(cli(smooth_mp4, smooth_dir)[:-1]
+                        + ["--frames-per-day", "3", "--quiet"],
+                        capture_output=True, text=True)
+    want_frames = (len(days) - 1) * 3 + 1
+    got_frames = sorted(glob.glob(os.path.join(smooth_dir, "*.png")))
+    dur3 = ffmpeg_duration(smooth_mp4) if r3.returncode == 0 else None
+    check("[%s] 11. --frames-per-day N даёт N кадров на день" % tag,
+          r3.returncode == 0 and len(got_frames) == want_frames,
+          "кадров %d (ждали %d)" % (len(got_frames), want_frames))
+    check("[%s] 12. плавный ролик длиннее по кадрам" % tag,
+          dur3 is not None and abs(dur3 - want_frames / 6.0) <= 0.35,
+          "%.2f c (ждали %.2f)" % (dur3 or -1, want_frames / 6.0))
+    if r3.returncode != 0:
+        print(r3.stderr[-600:])
     print()
 
 

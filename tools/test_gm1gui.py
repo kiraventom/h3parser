@@ -41,6 +41,7 @@ sys.path.insert(0, HERE)
 import gm1anim                                                       # noqa: E402
 import gm1gui                                                        # noqa: E402
 import gm1map                                                        # noqa: E402
+import gm1timeline                                                   # noqa: E402
 
 try:
     from PySide6.QtCore import QPoint, Qt
@@ -235,7 +236,19 @@ def test_cli():
           args.folder == "/tmp/saves" and args.fps == 10 and args.level == "0")
     args = parser.parse_args([])
     check("CLI: без аргументов папки нет (пустое окно)",
-          args.folder is None and args.fps == 6)
+          args.folder is None and args.fps == gm1gui.ANIM_FPS)
+    check("CLI: скорость героев и пауза дня по умолчанию — из gm1timeline",
+          args.speed == gm1timeline.SPEED_DEFAULT
+          and args.hold == gm1timeline.HOLD_SEC,
+          "%.0f клеток/с, %.2f с" % (args.speed, args.hold))
+    # --player остался заглушкой: принимается, но в кадр не идёт (туман убран)
+    check("CLI: --player принимается, но ни на что не влияет",
+          parser.parse_args(["/tmp/saves", "--player", "3"]).player == "3"
+          and parser.parse_args([]).player is None
+          and not hasattr(gm1gui.PlayerView, "player_opt"))
+    check("CLI: --speed/--hold задаются явно",
+          parser.parse_args(["/tmp/saves", "--speed", "20", "--hold", "0.1"]).speed == 20
+          and parser.parse_args(["/tmp/saves", "--hold", "0.1"]).hold == 0.1)
     check("CLI: автозапуск выключен по умолчанию", args.play is False)
     check("CLI: --play включает автозапуск",
           parser.parse_args(["/tmp/saves", "--play"]).play is True)
@@ -329,7 +342,7 @@ def test_corpus(label, folder):
     for scale in (1, 2, 3, 5):
         want = (player.anim.width, player.anim.height) if scale == player.anim.scale \
             else (None, None)
-        anim = gm1anim.Anim(player.days, scale=scale, level="both", player="all",
+        anim = gm1anim.Anim(player.days, scale=scale, level="both",
                             panel_w=player._panel_w(scale))
         got = player._frame_size(scale)
         # ширина панели в Anim по умолчанию другая, поэтому сверяем карту и
@@ -549,6 +562,109 @@ def test_corpus(label, folder):
     pump(0.1)
 
 
+def test_animation(label, folder):
+    """День проигрывается: кружок героя едет по траектории, а не прыгает."""
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded or len(player.days) < 2:
+        check("[%s] анимация: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    days = player.days
+
+    # --- позиция ленты: целая — день, дробная — внутри дня ----------------
+    player.set_index(0)
+    pump(0.05)
+    first = image_bytes(player._frame())
+    player.set_index(1)
+    pump(0.05)
+    finish = image_bytes(player._frame())
+    player.seek(0.5)
+    pump(0.05)
+    middle = image_bytes(player._frame())
+    check("[%s] кадр середины дня не совпадает ни с началом, ни с концом"
+          % label, middle != first and middle != finish,
+          "позиция %.2f" % player.pos)
+    check("[%s] номер дня в полосе — тот, что играется" % label,
+          window.bar.day.text().startswith("день 2 / "),
+          window.bar.day.text())
+
+    # --- герой действительно едет по своему первому шагу ------------------
+    plan = player.anim.plan(1)
+    step = None
+    for candidate in plan["steps"]:
+        if not candidate["teleport"] and candidate["a"][:2] != candidate["b"][:2]:
+            step = candidate
+            break
+    if step is None:
+        check("[%s] анимация: во втором дне есть движение" % label, False)
+        window.close()
+        return
+    hero = step["hero"]
+    frac_start = 0.0 if plan["steps"][0] is step else \
+        plan["bounds"][plan["steps"].index(step) - 1]
+    frac_end = plan["bounds"][plan["steps"].index(step)]
+    def hero_at(pos):
+        player.seek(pos)
+        found = [h for h in player.scene()["heroes"] if h["hero_id"] == hero]
+        return (found[0]["x"], found[0]["y"]) if found else None
+
+    start = hero_at(frac_start + 1e-3)          # первое мгновение шага
+    middle = hero_at((frac_start + frac_end) / 2.0)
+    finish = hero_at(frac_end)                  # шаг доигран
+    want_middle = ((step["a"][0] + step["b"][0]) / 2.0,
+                   (step["a"][1] + step["b"][1]) / 2.0)
+    ok = (start and middle and finish
+          and abs(start[0] - step["a"][0]) < 0.2
+          and abs(start[1] - step["a"][1]) < 0.2
+          and abs(middle[0] - want_middle[0]) < 1e-6
+          and abs(middle[1] - want_middle[1]) < 1e-6
+          and (finish[0], finish[1]) == step["b"][:2])
+    check("[%s] кружок героя проезжает шаг по прямой" % label, ok,
+          "%s → %s → %s" % (start, middle, finish))
+
+    # --- хит-карта едет вместе с кружком ---------------------------------
+    def hero_rects(frac):
+        player.seek(frac)
+        return sorted((h["rect"].center().x(), h["rect"].center().y())
+                      for h in player._hotspots() if h["kind"] == "hero")
+
+    before = hero_rects(frac_start + (frac_end - frac_start) * 0.2)
+    after = hero_rects(frac_start + (frac_end - frac_start) * 0.8)
+    check("[%s] хит-карта героя едет вместе с кружком" % label,
+          bool(before) and before != after, "%s → %s" % (before, after))
+
+    # --- часы: позиция растёт по времени, день длится по скорости --------
+    player.set_index(0)
+    day_len = player.day_length(1)
+    want = sum(plan["seconds"]) + plan["hold"]
+    check("[%s] день длится столько, сколько едут герои" % label,
+          abs(day_len - want) < 1e-6 and day_len > 0.3,
+          "%.2f с" % day_len)
+    player.advance(day_len / 2.0)
+    check("[%s] за полдня лента уезжает на половину дня" % label,
+          abs(player.pos - 0.5) < 1e-6, "позиция %.3f" % player.pos)
+    player.advance(day_len)                    # ещё день — перешли на второй
+    check("[%s] часы переходят через границу дня" % label,
+          player.pos > 1.0, "позиция %.3f" % player.pos)
+    player.advance(day_len * 5)                # до конца партии и дальше
+    check("[%s] на последнем дне лента останавливается" % label,
+          abs(player.pos - (len(days) - 1)) < 1e-9 and not player.playing,
+          "позиция %.3f из %d" % (player.pos, len(days) - 1))
+
+    # --- играем по-настоящему: таймер двигает позицию ---------------------
+    player.set_index(0)
+    player.play()
+    pump(0.4)
+    moved = player.pos > 0.0
+    player.pause()
+    check("[%s] проигрывание двигает ленту" % label, moved,
+          "позиция %.3f" % player.pos)
+    window.close()
+    pump(0.1)
+
+
 def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
@@ -565,6 +681,7 @@ def main():
             FAILS.append(label)
             continue
         test_corpus(label, folder)
+        test_animation(label, folder)
     print()
     if FAILS:
         print("ПРОВАЛЕНО: %d" % len(FAILS))
