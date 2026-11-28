@@ -241,6 +241,11 @@ def test_cli():
           args.speed == gm1timeline.SPEED_DEFAULT
           and args.hold == gm1timeline.HOLD_SEC,
           "%.0f клеток/с, %.2f с" % (args.speed, args.hold))
+    # --player остался заглушкой: принимается, но в кадр не идёт (туман убран)
+    check("CLI: --player принимается, но ни на что не влияет",
+          parser.parse_args(["/tmp/saves", "--player", "3"]).player == "3"
+          and parser.parse_args([]).player is None
+          and not hasattr(gm1gui.PlayerView, "player_opt"))
     check("CLI: --speed/--hold задаются явно",
           parser.parse_args(["/tmp/saves", "--speed", "20", "--hold", "0.1"]).speed == 20
           and parser.parse_args(["/tmp/saves", "--hold", "0.1"]).hold == 0.1)
@@ -337,7 +342,7 @@ def test_corpus(label, folder):
     for scale in (1, 2, 3, 5):
         want = (player.anim.width, player.anim.height) if scale == player.anim.scale \
             else (None, None)
-        anim = gm1anim.Anim(player.days, scale=scale, level="both", player="all",
+        anim = gm1anim.Anim(player.days, scale=scale, level="both",
                             panel_w=player._panel_w(scale))
         got = player._frame_size(scale)
         # ширина панели в Anim по умолчанию другая, поэтому сверяем карту и

@@ -29,7 +29,7 @@
 Запуск:
 
     python3 tools/gm1gui.py [ПАПКА] [--fps 6] [--level both|0|1]
-                            [--player all|0..7] [--scale N] [--play]
+                            [--scale N] [--play]
 
 Зависимости: Pillow + PySide6 (`pip install PySide6 pillow`).
 """
@@ -150,12 +150,11 @@ class PlayerView(QWidget):
     indexChanged = Signal()
     playStateChanged = Signal()
 
-    def __init__(self, fps=ANIM_FPS, level="both", player="all", scale=None,
+    def __init__(self, fps=ANIM_FPS, level="both", scale=None,
                  speed=DAY_SPEED, hold=DAY_HOLD, parent=None):
         super().__init__(parent)
         self.fps = max(1, int(fps))
         self.level_opt = level
-        self.player_opt = player
         self.forced_scale = scale
         self.speed = float(speed)
         self.hold = float(hold)
@@ -281,8 +280,7 @@ class PlayerView(QWidget):
         if self.anim is not None and not force and self.anim.scale == scale:
             return
         self.anim = gm1anim.Anim(self.days, scale=scale, level=self.level_opt,
-                                 player=self.player_opt, fps=self.fps,
-                                 panel_w=self._panel_w(scale),
+                                 fps=self.fps, panel_w=self._panel_w(scale),
                                  speed=self.speed, hold=self.hold)
         self._qimg = None
         self._qimg_pos = None
@@ -739,15 +737,15 @@ class BottomBar(QWidget):
 # 5. Главное окно
 # ---------------------------------------------------------------------------
 class MainWindow(QMainWindow):
-    def __init__(self, folder=None, fps=ANIM_FPS, level="both", player="all",
+    def __init__(self, folder=None, fps=ANIM_FPS, level="both",
                  scale=None, play=False, speed=DAY_SPEED, hold=DAY_HOLD,
                  parent=None):
         super().__init__(parent)
         self.setWindowTitle("Таймлапс HoMM3")
         self.setStyleSheet("QMainWindow { background: #18181c; }")
 
-        self.player = PlayerView(fps=fps, level=level, player=player,
-                                 scale=scale, speed=speed, hold=hold)
+        self.player = PlayerView(fps=fps, level=level, scale=scale,
+                                 speed=speed, hold=hold)
         self.empty = EmptyView()
         self.bar = BottomBar()
         self.stack = QStackedWidget()
@@ -950,8 +948,9 @@ def build_parser():
                          "%.2f)" % DAY_HOLD)
     ap.add_argument("--level", default="both", choices=["0", "1", "both"],
                     help="какие уровни карты показывать")
-    ap.add_argument("--player", default="all",
-                    help="all или номер игрока 0..7 (чей туман)")
+    ap.add_argument("--player", default=None, metavar="all|0..7",
+                    help="оставлен для совместимости и ни на что не влияет: "
+                         "тумана войны в кадре больше нет")
     ap.add_argument("--scale", type=int, default=None,
                     help="пикселей на клетку (по умолчанию — по размеру окна)")
     ap.add_argument("--play", action="store_true",
@@ -966,7 +965,7 @@ def main(argv=None):
     app.setApplicationName("h3parser timelapse")
     apply_dark_theme(app)
     window = MainWindow(folder=args.folder, fps=args.fps, level=args.level,
-                        player=args.player, scale=args.scale, play=args.play,
+                        scale=args.scale, play=args.play,
                         speed=args.speed, hold=args.hold)
     window.show()
     return app.exec()

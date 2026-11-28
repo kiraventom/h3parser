@@ -2,8 +2,8 @@
 """gm1anim — таймлапс партии HoMM3/HotA по набору сейвов `.GM1`.
 
 Инструмент работает **поверх** готового парсера (`tools/gm1map.py`) и ничего
-не переразбирает сам: берёт террейн, города, шахты/жилища, героев, туман войны,
-ресурсы игроков, дату и журнал прошлого хода.
+не переразбирает сам: берёт террейн, города, шахты/жилища, героев, ресурсы
+игроков, дату и журнал прошлого хода.
 
 Что на кадре:
 
@@ -12,7 +12,6 @@
   * города    — квадрат цвета владельца (3×3 клетки, как спрайт замка) + обводка;
   * шахты/жилища — точки и ромбы цвета владельца (`object_properties`);
   * герои     — кружки цвета игрока с номером героя (id);
-  * туман     — затемнение клеток, невидимых выбранному игроку (или никому);
   * плашка    — месяц/неделя/день и номер хода;
   * сбоку     — графики по дням: золото, число городов, суммарная армия;
   * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
@@ -23,7 +22,7 @@
 Использование:
 
     python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
-            [--scale 4] [--level 0|1|both] [--player all|3] \\
+            [--scale 4] [--level 0|1|both] \\
             [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p] \\
             [--frames-per-day 12] [--speed 12] [--hold 0.3]
 
@@ -293,7 +292,6 @@ def extract_day(path):
                   for m in op["mines"]["entries"]],
         "dwellings": dwelling_rows,
         "heroes": heroes,
-        "fog": raw[res["fog"]["offset"]:res["fog"]["offset"] + 2 * res["cells"]:2],
         "players": players,
         "moves": moves,
         "captures": caps,
@@ -324,7 +322,7 @@ def extract_day(path):
 # 2. Рендер кадра
 # ---------------------------------------------------------------------------
 class Anim:
-    def __init__(self, days, scale=4, level="both", player="all", fps=6,
+    def __init__(self, days, scale=4, level="both", player=None, fps=6,
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
                  hold=gm1timeline.HOLD_SEC):
         self.days = days
@@ -333,9 +331,10 @@ class Anim:
         self.speed = speed                  # клеток в секунду (темп анимации)
         self.hold = hold                    # пауза на итоговом кадре дня
         self._plans = {}                    # номер дня -> план перехода (gm1timeline)
-        self._panels = {}                   # (уровень, день) -> подложка с туманом
         self._sprites = {}                  # значок объекта -> готовый RGBA-спрайт
         self.level_opt = level
+        # `player` больше ни на что не влияет: туман войны из кадра убран,
+        # аргумент остался только чтобы не ломать старые вызовы
         self.player = player
         self.title = title or (days[0]["map_name"] or "HoMM3")
         self.w = days[0]["map_size"]
@@ -383,37 +382,6 @@ class Anim:
         army = max(max(d["army_per"]) for d in self.days) or 1
         power = max(max(d["power_per"]) for d in self.days) or 1
         return {"gold": gold, "towns": towns, "army": army, "power": power}
-
-    # --- вспомогательное ---------------------------------------------------
-    def _visible(self, day, lvl):
-        per = self.w * self.w
-        fog = day["fog"][lvl * per:(lvl + 1) * per]
-        if self.player == "all":
-            return bytes(255 if b else 0 for b in fog)
-        bit = 1 << int(self.player)
-        return bytes(255 if (b & bit) else 0 for b in fog)
-
-    def _panel_image(self, scene, lvl, day_no):
-        """Подложка с туманом: террейн уровня, затемнённый по видимости.
-
-        Считается один раз на (уровень, день): внутри дня туман не меняется,
-        а пересборка composite для каждого кадра анимации съедала бы время.
-        """
-        key = (lvl, day_no)
-        cached = self._panels.get(key)
-        if cached is not None:
-            return cached
-        s = self.scale
-        w = self.w
-        base = self.base[lvl]
-        mask_small = Image.frombytes("L", (w, w), self._visible(scene, lvl))
-        mask = mask_small.resize((w * s, w * s), Image.NEAREST)
-        dark = Image.blend(base, Image.new("RGB", base.size, (0, 0, 0)), 0.62)
-        panel = Image.composite(base, dark, mask)
-        if len(self._panels) > 8:                # кеш — на пару соседних дней
-            self._panels.clear()
-        self._panels[key] = panel
-        return panel
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -502,8 +470,8 @@ class Anim:
     def _draw_map(self, frame, scene, lvl, ox, day_no):
         s = self.scale
         w = self.w
-        panel = self._panel_image(scene, lvl, day_no)
-        frame.paste(panel, (ox, self.header_h))
+        # террейн уровня как есть: тумана войны в кадре нет
+        frame.paste(self.base[lvl], (ox, self.header_h))
 
         draw = ImageDraw.Draw(frame)
 
@@ -724,11 +692,9 @@ class Anim:
         draw.rectangle([0, 0, self.width, self.header_h - 1], fill=PANEL_BG)
         draw.text((8, 4), self.title, fill=TEXT, font=self.font_big)
         draw.text((self.map_w + 8, self.header_h - self.font_small.size - 6),
-                  "%d клеток · %s · туман: %s"
+                  "%d клеток · %s"
                   % (scene["map_size"] ** 2 * scene["levels"],
-                     "2 уровня" if scene["levels"] == 2 else "1 уровень",
-                     "все игроки" if self.player == "all"
-                     else PLAYER_NAMES.get(int(self.player), self.player)),
+                     "2 уровня" if scene["levels"] == 2 else "1 уровень"),
                   fill=DIM_TEXT, font=self.font_small)
         for i, lvl in enumerate(self.shown):
             self._draw_map(img, scene, lvl, i * self.w * self.scale, day_no)
@@ -891,8 +857,9 @@ def main(argv=None):
     ap.add_argument("--scale", type=int, default=None,
                     help="пикселей на клетку (по умолчанию из --preset)")
     ap.add_argument("--level", default="both", choices=["0", "1", "both"])
-    ap.add_argument("--player", default="all",
-                    help="all или номер игрока 0..7 (чей туман показывать)")
+    ap.add_argument("--player", default=None, metavar="all|0..7",
+                    help="оставлен для совместимости и ни на что не влияет: "
+                         "тумана войны в кадре больше нет")
     ap.add_argument("--from", dest="from_", type=int, default=None,
                     help="первый сейв по номеру имени (111 = месяц 1, "
                          "неделя 1, день 1)")
@@ -929,7 +896,7 @@ def main(argv=None):
         else:
             scale = max(2, min(6, 720 // w))
 
-    anim = Anim(days, scale=scale, level=args.level, player=args.player,
+    anim = Anim(days, scale=scale, level=args.level,
                 fps=args.fps, title=args.title, speed=args.speed,
                 hold=args.hold)
     # кадров не «по одному на день»: с --frames-per-day на день приходится N

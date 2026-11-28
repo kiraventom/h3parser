@@ -310,7 +310,7 @@ def test_timing(label):
     def day(moves, towns=()):
         base = {"heroes": [], "towns": list(towns), "mines": [], "dwellings": [],
                 "moves": moves, "captures": [], "map_size": 108, "levels": 1,
-                "turn": 2, "stem": "112", "date": (1, 1, 2), "fog": b"\0" * 11664,
+                "turn": 2, "stem": "112", "date": (1, 1, 2),
                 "players": [], "gold_per": [0] * 8, "towns_per": [0] * 8,
                 "army_per": [0] * 8, "power_per": [0] * 8}
         return base

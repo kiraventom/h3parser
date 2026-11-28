@@ -327,7 +327,7 @@ def scene(prev, cur, plan, frac=1.0):
         if i < step_no or local >= 1.0:
             _apply(owners, heroes, flashes, step)
 
-    out = dict(cur)                       # дата, ход, имя файла, туман и пр.
+    out = dict(cur)                       # дата, ход, имя файла и пр.
     if frac >= 1.0:                       # к концу дня — ровно данные нового дня
         out["heroes"] = [dict(h) for h in cur["heroes"]]
         for group in GROUPS:
@@ -350,9 +350,6 @@ def scene(prev, cur, plan, frac=1.0):
         if field in prev and field in cur:
             out[field] = [prev[field][p] + (cur[field][p] - prev[field][p]) * frac
                           for p in range(len(cur[field]))]
-    # туман остаётся от начала дня: карта «проявляется» вместе с новым днём
-    if frac < 1.0 and "fog" in prev:
-        out["fog"] = prev["fog"]
     return out
 
 

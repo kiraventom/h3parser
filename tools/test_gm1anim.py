@@ -10,7 +10,7 @@
   2. кадры различаются между днями (и по содержимому, и по хешу файла);
   3. на кадре есть маркеры игроков (цвета владельцев) и дата/плашка;
   4. mp4 создаётся, длительность ≈ кадрам / fps;
-  5. туман: `--player N` скрывает больше клеток, чем «объединение всех»;
+  5. тумана войны больше нет: `--player` принимается, но кадр от него не зависит;
   6. детерминированность: два прогона дают побайтово те же PNG;
   7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`).
 """
@@ -75,7 +75,7 @@ def run_corpus(label, saves_dir):
     t0 = time.time()
     days = [gm1anim.extract_day(p) for p in saves]
     t_parse = time.time() - t0
-    anim = gm1anim.Anim(days, scale=4, level="both", player="all")
+    anim = gm1anim.Anim(days, scale=4, level="both")
     t0 = time.time()
     frames = [anim.frame(i) for i in range(len(days))]
     per_frame = (time.time() - t0) / len(days)
@@ -106,12 +106,14 @@ def run_corpus(label, saves_dir):
     check("[%s] 3. на кадре есть маркеры игроков (цвета владельцев)" % tag,
           found > 50, "пикселей цвета игроков: %d" % found)
 
-    # --- туман одного игрока строже, чем объединение всех
+    # --- тумана нет: --player остался заглушкой и кадр не меняет
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
-    v_all = sum(1 for b in anim._visible(days[-1], 0) if b)
-    v_one = sum(1 for b in one._visible(days[-1], 0) if b)
-    check("[%s] 5. туман одного игрока не шире объединения" % tag,
-          0 < v_one <= v_all, "игрок 0: %d клеток, все: %d" % (v_one, v_all))
+    check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
+          % tag,
+          ("fog" not in days[0]
+           and one.frame(1).tobytes() == frames[1].tobytes()),
+          "кадров с затемнением: %d"
+          % sum(1 for d in days if "fog" in d))
 
     # --- mp4 + сохранение кадров + детерминированность (через CLI)
     out_dir = os.path.join(WORK, tag + "-cli")
