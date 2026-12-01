@@ -12,7 +12,9 @@
   4. mp4 создаётся, длительность ≈ кадрам / fps;
   5. тумана войны больше нет: `--player` принимается, но кадр от него не зависит;
   6. детерминированность: два прогона дают побайтово те же PNG;
-  7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`).
+  7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`);
+
+  7b. `.GM2` (сейвы мультиплеера) отбираются тем же правилом имени.
 """
 import glob
 import hashlib
@@ -21,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -240,6 +243,42 @@ def run_corpus(label, saves_dir):
     print()
 
 
+def run_gm2_names():
+    """7b. Отбор файлов: `.GM2` берётся по тому же правилу имени, что `.GM1`.
+
+    Сейвы мультиплеера отличаются только расширением и шириной битмаски
+    видимости — для таймлапса это тот же вход. Кадр при этом рисуется, а
+    подпись «ход N · 111.GM2» не врёт про расширение.
+    """
+    src_dir = next((d for _, d in CORPUS if glob.glob(os.path.join(d, "*.GM1"))), None)
+    if src_dir is None:
+        check("7b. .GM2 по тому же правилу имени", False, "нет сейвов .GM1")
+        return
+    src = sorted(glob.glob(os.path.join(src_dir, "*.GM1")))[0]
+    tmp = tempfile.mkdtemp(prefix="gm1anim-gm2-")
+    names = ["111.GM2", "112.GM2", "AutoSave.GM2", "111 (2).GM2", "999.GM2"]
+    for name in names:
+        shutil.copyfile(src, os.path.join(tmp, name))
+    picked = [os.path.basename(p) for p in gm1anim.list_saves(tmp, None, None)]
+    bad = []
+    if picked != ["111.GM2", "112.GM2"]:
+        bad.append("отобрано %s" % picked)
+    try:
+        day = gm1anim.extract_day(os.path.join(tmp, "111.GM2"))
+        if day.get("suffix") != ".GM2":
+            bad.append("suffix = %r" % (day.get("suffix"),))
+        anim = gm1anim.Anim([day], scale=2, level="both", player="all")
+        if anim.frame(0) is None:
+            bad.append("кадр не отрисован")
+    except Exception as e:                        # noqa: BLE001
+        bad.append("%s: %s" % (type(e).__name__, e))
+    shutil.rmtree(tmp, ignore_errors=True)
+    check("7b. .GM2 по тому же правилу имени", not bad,
+          "" if bad else "111/112.GM2 взяты, хлам рядом пропущен, кадр есть")
+    for b in bad[:3]:
+        print("      ", b)
+
+
 def main():
     if not os.path.isdir(WORK):
         os.makedirs(WORK)
@@ -248,6 +287,8 @@ def main():
             check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
             continue
         run_corpus(label, saves_dir)
+    run_gm2_names()
+    print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
         return 1

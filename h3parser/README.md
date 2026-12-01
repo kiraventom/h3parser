@@ -11,7 +11,7 @@
 ```bash
 cd h3parser
 
-# архив .tar.gz / .zip или просто каталог с *.GM1
+# архив .tar.gz / .zip или просто каталог с *.GM1 / *.GM2
 python3 -m h3parser.cli analyze /path/to/saves -o out/my-game
 
 # повторно пересобрать отчёт по уже разобранным сейвам (без перечитывания)
