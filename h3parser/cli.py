@@ -92,7 +92,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     analyze = sub.add_parser("analyze", help="архив сейвов → отчёт и графики")
-    analyze.add_argument("archive", help="архив (.tar/.tar.gz/.zip) или каталог с .GM1")
+    analyze.add_argument("archive",
+                         help="архив (.tar/.tar.gz/.zip) или каталог с .GM1/.GM2")
     analyze.add_argument("-o", "--out", default="out", help="каталог вывода")
     analyze.add_argument("--self", type=int, default=0, help="цвет разбираемого игрока (0 = красный)")
     analyze.add_argument("--ref", type=int, default=15, help="эталонная защита/атака для множителей")

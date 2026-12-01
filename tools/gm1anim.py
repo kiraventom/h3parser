@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gm1anim — таймлапс партии HoMM3/HotA по набору сейвов `.GM1`.
+"""gm1anim — таймлапс партии HoMM3/HotA по набору сейвов `.GM1`/`.GM2`.
 
 Инструмент работает **поверх** готового парсера (`tools/gm1map.py`) и ничего
 не переразбирает сам: берёт террейн, города, шахты/жилища, героев, туман войны,
@@ -47,6 +47,10 @@ import gm1props                                                 # noqa: E402
 from PIL import Image, ImageDraw, ImageFont                     # noqa: E402
 
 # --- палитры ---------------------------------------------------------------
+# Расширения сейвов: .GM1 — одиночная партия, .GM2 — многопользовательская
+# (hotseat). Раскладка одна и та же, см. docs/SAVE_FORMAT.md §20.
+SAVE_SUFFIXES = (".gm1", ".gm2")
+
 PLAYER_COLORS = {
     0: (198, 40, 40),        # Red
     1: (60, 96, 200),        # Blue
@@ -149,7 +153,9 @@ def save_code(stem):
     Так автозейвы и называют сами: `111.GM1` — месяц 1, неделя 1, день 1,
     `342.GM1` — месяц 3, неделя 4, день 2 (= ход 79). Месяцы 10–12 дают
     четыре цифры (`1011.GM1` — месяц 10, неделя 1, день 1): одну цифру на
-    месяц без неоднозначности не уложить.
+    месяц без неоднозначности не уложить. Расширение бывает `.GM1`
+    (одиночная партия) и `.GM2` (многопользовательская, hotseat) — схема
+    имени у них одна.
 
     Всё остальное (`AutoSave.GM1`, `111 (2).GM1`, `999.GM1` — недели 9 не
     бывает, `1234.GM1` — дня 34 тоже) считается не сейвом партии и молча
@@ -177,7 +183,7 @@ def list_saves(saves_dir, from_, to_):
         return []
     out = []
     for name in names:
-        if not name.lower().endswith(".gm1"):
+        if not name.lower().endswith(SAVE_SUFFIXES):
             continue
         path = os.path.join(saves_dir, name)
         if not os.path.isfile(path):
@@ -262,6 +268,7 @@ def extract_day(path):
     day = {
         "file": path,
         "stem": os.path.splitext(os.path.basename(path))[0],
+        "suffix": os.path.splitext(os.path.basename(path))[1].upper(),
         "turn": res["turn"]["number"],
         "date": (res["turn"]["month"], res["turn"]["week"], res["turn"]["day"]),
         "map_size": w,
@@ -524,7 +531,8 @@ class Anim:
         draw.text((x0, cur_y), "Месяц %d, неделя %d, день %d" % (m, wk, d),
                   fill=TEXT, font=self.font_big)
         cur_y += self.font_big.size + 4
-        draw.text((x0, cur_y), "ход %d · %s.GM1" % (day["turn"], day["stem"]),
+        draw.text((x0, cur_y), "ход %d · %s%s"
+                  % (day["turn"], day["stem"], day.get("suffix", ".GM1")),
                   fill=DIM_TEXT, font=self.font)
         cur_y += self.font.size + 8
 
@@ -727,7 +735,7 @@ def _encode(png_dir, out_path, fps):
 # ---------------------------------------------------------------------------
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Таймлапс партии по сейвам .GM1 (поверх tools/gm1map.py)")
+        description="Таймлапс партии по сейвам .GM1/.GM2 (поверх tools/gm1map.py)")
     ap.add_argument("saves_dir")
     ap.add_argument("--out", help="mp4 (если не указан — только кадры)")
     ap.add_argument("--fps", type=int, default=6)

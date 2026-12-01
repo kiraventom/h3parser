@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gm1map — полная байтовая карта сейва HoMM3/HotA (.GM1) + настоящий террейн.
+"""gm1map — полная байтовая карта сейва HoMM3/HotA (.GM1/.GM2) + настоящий террейн.
 
 Формат установлен по публичной спецификации H3SVG (h3mtxt, ветка `h3svg`,
 doc/h3svg_specification.MD — версия игры 42.2) и **перепроверен на 66 сейвах**
@@ -20,6 +20,10 @@ doc/h3svg_specification.MD — версия игры 42.2) и **перепров
     python3 tools/gm1map.py SAVE.GM1 --terrain-json out.json
     python3 tools/gm1map.py A.GM1 --diff B.GM1      # различия по полям
     python3 tools/gm1map.py SAVE.GM1 --json out.json
+
+Читаются и одиночные сейвы (`.GM1`), и многопользовательские (`.GM2`, hotseat):
+раскладка одна и та же, отличается только ширина битмаски видимости в
+`fog_of_war` (5 бит в одиночной партии, до 8 — в многопользовательской).
 """
 import argparse
 import json
@@ -71,6 +75,18 @@ TAIL_FIXED = 130         # хвост после hero_can_be_hired_by до fog_o
 HERO_OWNER_ALLOWED = frozenset(list(range(8)) + [0x40 | p for p in range(8)] + [0xFF])
 
 FOG_ENTRY = 2            # TileVisibility: visibility u8 + has_adjacent_monster u8
+# Второй байт клетки — флаг «рядом монстр», он всегда 0/1. По нему и
+# проверяется найденный туман: сама битмаска видимости бывает любой
+# (0…0xFF при 8 игроках), а флаг — нет.
+FOG_NEIGHBOUR_MAX = 1
+# Дата хода (day/week/month u16) в game_tail — якорь второго прохода
+# поиска тумана: см. find_fog_and_tail() и docs/SAVE_FORMAT.md §20.
+DATE_OFF_IN_TAIL = 11
+TURN_DATE_RX = re.compile(rb"[\x01-\x07]\x00[\x01-\x04]\x00[\x01-\x0c]\x00")
+# Шаблон выше может совпасть на 2 байта раньше даты: перед `is_cheater`
+# (он ноль) лежит последний байт `u8[3]` = 2, и тройка `02 00 day week month`
+# тоже подходит под «мелкие числа». Поэтому считаем якорь с обоих смещений.
+DATE_ANCHORS = (DATE_OFF_IN_TAIL - 2, DATE_OFF_IN_TAIL)
 
 
 def u16(raw, off):
@@ -134,35 +150,74 @@ def _looks_like_tail_start(raw, p, n):
     return total <= 4096
 
 
+def _parse_tail_at(raw, p, sub_version, n):
+    """Хвост HotA, который разбирается ровно до конца файла (иначе None)."""
+    if p + 8 + 80 > n:
+        return None
+    # два u32 (monolith_channels, faction_count) — дешёвый отсев
+    if u32(raw, p) > 256 or u32(raw, p + 4) > 256:
+        return None
+    if not _looks_like_tail_start(raw, p, n):
+        return None
+    cur = gm1props.Cursor(raw, p, n)
+    try:
+        tail, _ = gm1props.parse_tail(
+            cur, n, gm1props.SAVE_VERSION_HOTA, sub_version)
+    except gm1props.PropsError:
+        return None
+    return tail if cur.pos == n else None
+
+
 def find_fog_and_tail(raw, ncells, sub_version, n):
     """Находит начало тумана и разобранный хвост HotA.
 
-    Туман — 2 байта на клетку, все байты мелкие (≤ 31): сначала битмаска
-    видимости, второй байт — флаг «рядом монстр». Идём по региону «все байты
-    ≤ 31», пробуем каждую позицию как начало хвоста и берём первую, после
-    которой `parse_tail` доходит ровно до конца файла. Так граница тумана
-    не зависит ни от ширины битмаски, ни от карты.
+    Туман — 2 байта на клетку: битмаска видимости игроков + флаг «рядом
+    монстр». Ширину битмаски задаёт число игроков партии: в одиночной игре
+    это 5 бит (значения ≤ 31), в многопользовательской (.GM2) — до 8 бит, и
+    там встречается 60 и больше. Поэтому «регион мелких байтов» сам по себе
+    границу тумана не задаёт (см. `docs/SAVE_FORMAT.md` §20).
+
+    Отсюда два прохода:
+
+    1. быстрый — регион, где ВСЕ байты ≤ 31; в нём перебираем позиции
+       начала хвоста и берём первую, после которой `parse_tail` доходит
+       ровно до конца файла (так разбирались все сейвы до .GM2);
+    2. общий — если такого региона нет, опорой служит сам хвост: ищем
+       позиции с настоящей датой в `game_tail` (day 1..7 / week 1..4 /
+       month 1..12), проверяем, что второй байт тумана — 0/1, и снова
+       требуем, чтобы `parse_tail` дошёл ровно до конца файла.
+
+    Так граница тумана не зависит ни от ширины битмаски, ни от карты.
     """
     span = FOG_ENTRY * ncells
+
+    # --- проход 1: регион «все байты ≤ 31»
     flags = raw.translate(TILE_STATE_TRANS)
     tried = 0
     for m in re.finditer(rb"\x01{%d,}" % span, flags):
         s, e = m.span()
         for p in range(s + span, e + 1):
-            # два u32 (monolith_channels, faction_count) — дешёвый отсев
-            if u32(raw, p) > 256 or u32(raw, p + 4) > 256:
+            tried += 1
+            tail = _parse_tail_at(raw, p, sub_version, n)
+            if tail is not None:
+                return p - span, tail
+
+    # --- проход 2: опора — дата в game_tail (TAIL_FIXED байт перед туманом)
+    seen = set()
+    for m in TURN_DATE_RX.finditer(raw):
+        for anchor in DATE_ANCHORS:
+            p = m.start() - anchor + TAIL_FIXED + span
+            if p in seen or p + 8 + 80 > n or p - span < 0:
                 continue
-            if not _looks_like_tail_start(raw, p, n):
+            seen.add(p)
+            # второй байт клетки тумана — «рядом монстр», только 0/1
+            if max(raw[p - span + 1:p:2]) > FOG_NEIGHBOUR_MAX:
                 continue
             tried += 1
-            cur = gm1props.Cursor(raw, p, n)
-            try:
-                tail, _ = gm1props.parse_tail(
-                    cur, n, gm1props.SAVE_VERSION_HOTA, sub_version)
-            except gm1props.PropsError:
-                continue
-            if cur.pos == n:
+            tail = _parse_tail_at(raw, p, sub_version, n)
+            if tail is not None:
                 return p - span, tail
+
     raise Gm1Error("туман + хвост не найдены (проверено %d кандидатов)" % tried)
 
 
@@ -966,7 +1021,7 @@ def diff_saves(pa, pb):
 # 6. CLI
 # ---------------------------------------------------------------------------
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Карта байтов и террейн сейва .GM1")
+    ap = argparse.ArgumentParser(description="Карта байтов и террейн сейва .GM1/.GM2")
     ap.add_argument("save")
     ap.add_argument("--sections", action="store_true", help="карта секций")
     ap.add_argument("--summary", action="store_true", help="краткая сводка")

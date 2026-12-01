@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gm1gui — окно-плеер таймлапса партии HoMM3/HotA по папке с сейвами `.GM1`.
+"""gm1gui — окно-плеер таймлапса партии HoMM3/HotA по папке с сейвами `.GM1`/`.GM2`.
 
 Вид окна — тот же кадр, что в ролике `tools/gm1anim.py`: шапка с названием
 карты, две карты уровней, справа панель с датой, счётчиками по игрокам и
@@ -71,9 +71,9 @@ def list_saves(folder):
     """Сейвы папки в порядке дней.
 
     Берутся только файлы, названные по схеме «месяц-неделя-день» (`111.GM1`,
-    `342.gm1`, `1011.GM1`); всё остальное (`AutoSave.GM1`, копии `111 (2)`,
-    сейвы мультиплеера и пр.) молча пропускается — правило одно с
-    `gm1anim.list_saves`, поэтому здесь просто делегируем.
+    `342.gm1`, `1011.GM2`); всё остальное (`AutoSave.GM1`, копии `111 (2)`
+    и пр.) молча пропускается — правило одно с `gm1anim.list_saves`, поэтому
+    здесь просто делегируем. Расширение `.GM1`/`.GM2` роли не играет.
     """
     return gm1anim.list_saves(folder, None, None)
 
@@ -529,7 +529,7 @@ class EmptyView(QWidget):
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("color: #ebebf0; font-size: 22px;")
 
-        subtitle = QLabel("нужна папка с сейвами .GM1 — по файлу на день")
+        subtitle = QLabel("нужна папка с сейвами .GM1/.GM2 — по файлу на день")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("color: #9696a4; font-size: 13px;")
@@ -688,7 +688,7 @@ class MainWindow(QMainWindow):
         if self.player.days:
             start = os.path.dirname(self.player.days[0]["file"])
         folder = QFileDialog.getExistingDirectory(
-            self, "Папка с сейвами .GM1", start,
+            self, "Папка с сейвами .GM1/.GM2", start,
             QFileDialog.Option.ShowDirsOnly)
         if folder:
             self.load_folder(folder)
@@ -700,7 +700,7 @@ class MainWindow(QMainWindow):
             return False
         paths = list_saves(folder)
         if len(paths) < 2:
-            self._error("В папке %s меньше двух сейвов .GM1 — таймлапс "
+            self._error("В папке %s меньше двух сейвов .GM1/.GM2 — таймлапс "
                         "строить не из чего.\n\nБерутся только файлы по схеме "
                         "«месяц-неделя-день»: 111.GM1 (месяц 1, неделя 1, "
                         "день 1), 342.GM1, а для 10–12-го месяца — "
@@ -824,9 +824,9 @@ def apply_dark_theme(app):
 
 def build_parser():
     ap = argparse.ArgumentParser(
-        description="Плеер таймлапса партии HoMM3/HotA по папке с .GM1")
+        description="Плеер таймлапса партии HoMM3/HotA по папке с .GM1/.GM2")
     ap.add_argument("folder", nargs="?",
-                    help="папка с сейвами .GM1 (если не указана — пустое окно)")
+                    help="папка с сейвами .GM1/.GM2 (если не указана — пустое окно)")
     ap.add_argument("--fps", type=int, default=6,
                     help="дней в секунду при проигрывании (по умолчанию 6)")
     ap.add_argument("--level", default="both", choices=["0", "1", "both"],
