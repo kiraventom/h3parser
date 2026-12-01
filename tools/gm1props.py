@@ -109,9 +109,32 @@ class Cursor:
 
 # ===========================================================================
 # 1. Шапка файла
+# Голова файла (HotA):
+#   sub_version >= 9:  8 magic + 4 fmt + 4 sub + 16 (версия игры 1.7.3/1.8.x)
+#                      + 32 reserved = 64 байта;
+#   sub_version == 8:  8 magic + 4 fmt + 4 sub + 4 (то же 4-е поле HotA-блока,
+#                      без тройки версии) + 32 reserved = 52 байта.
+# В HotA 1.6.x (sub_version 8) тройка версии игры (major, minor, patch) ещё
+# не писалась — она же отсутствует и в начале map_settings (см.
+# parse_map_settings), поэтому обе границы короче ровно на 12 байт.
+HEADER_SIZE_HOTA = 64        # sub_version >= 9
+HEADER_SIZE_HOTA_OLD = 52    # sub_version 8 (1.6.x)
+HEADER_SIZE_SOD = 48
+
+
+def header_size(raw):
+    """Длина шапки файла по его же полям (SoD — 48, HotA 1.6.x — 52, иначе 64)."""
+    if len(raw) < 16:
+        raise PropsError("файл короче шапки: %d байт" % len(raw))
+    fmt, sub = struct.unpack_from("<II", raw, 8)
+    if fmt != SAVE_VERSION_HOTA:
+        return HEADER_SIZE_SOD
+    return HEADER_SIZE_HOTA if sub >= 9 else HEADER_SIZE_HOTA_OLD
+
+
 # ===========================================================================
 def parse_header(c):
-    """H3SVG-шапка. SoD — 48 байт, HotA 44.9 — 64 байта (16 + 32)."""
+    """H3SVG-шапка. SoD — 48 байт, HotA 1.6.x — 52 байта, HotA 44.9 — 64."""
     sig = c.take(8, "magic")
     if sig not in (b"H3SVG\x00\x00\x00", b"H3SVC\x00\x00\x00"):
         raise PropsError("не H3SVG-сейв: %r" % (sig,))
@@ -122,10 +145,10 @@ def parse_header(c):
          "format_version": fmt, "sub_version": sub,
          "offset": 0, "size": 16}
     if fmt == SAVE_VERSION_HOTA:
-        h["hota_block"] = list(c.take(16, "hota_extra_16B"))
-        h["size"] = 48          # 16 + 16 + 32 reserved ниже
+        n = 16 if sub >= 9 else 4
+        h["hota_block"] = list(c.take(n, "hota_extra_%dB" % n))
         c.skip(32, "reserved_32B")
-        h["size"] = 64
+        h["size"] = 16 + n + 32
     else:
         c.skip(32, "reserved_32B")
         h["size"] = 48
@@ -215,6 +238,52 @@ def _loss_condition(c):
 # тем, что хвост по модели своей версии упирается ровно в начало `tiles`.
 FLAGS_HEAD_18 = 311          # «SECTION_A_AREA» из h3save-parser (не разобрано)
 FLAGS_HEAD_17 = 310          # то же в 1.7.3: блок на 1 байт короче
+FLAGS_ARTIFACTS = 154        # флагов артефактов в конце блока — в обеих версиях
+FLAGS_MARKERS = {4: b"\xff\x10", 25: b"\xa6", 195: b"\xa6"}
+
+
+def _flags_blob_ok(raw, blk_start, p):
+    """Голова блока флагов — это только байты 0/1 плюс четыре маркера.
+
+    Проверка не даёт спутать сплетню с любой другой String16 в блоке
+    (например с хвостом из −1, который в cp1251 выглядит как «яяяя»).
+    Размер головы не зашит: версии добавляют/убирают флаги (в 1.7.x
+    блок 464 байта, в 1.8.x — 465), но правило «0/1 + маркеры» держится.
+    """
+    head = raw[blk_start:p]
+    if not 200 <= len(head) <= 700:
+        return False
+    for i, b in enumerate(head):
+        if b <= 1 or i in (4, 5, 25, 195):
+            continue
+        return False
+    for off, mark in FLAGS_MARKERS.items():
+        if head[off:off + len(mark)] != mark:
+            return False
+    return True
+
+
+def _try_tails(raw, pos, end, sub_ver=9):
+    """Пробует известные модели хвоста; возвращает (имя, разбор) или (None, None).
+
+    Модель принимается только если потребляет ровно до `tiles`: длина
+    хвоста зависит от данных, и «своя версия» не гарантирована (1.8.0
+    не похожа ни на 1.7.3, ни на 1.8.1). Если сработала чужая модель,
+    в имени ставится `?` — цифры из такого разбора — догадка.
+    """
+    preferred = "1.8.1" if sub_ver >= 11 else "1.7.3"
+    order = [preferred, "1.7.3" if preferred == "1.8.1" else "1.8.1"]
+    for name in order:
+        c = Cursor(raw, pos, end)
+        try:
+            doc = _tail_18(c, end) if name == "1.8.1" else _tail_17(c, end)
+        except PropsError:
+            continue
+        if c.pos == end:
+            return (name if name == preferred else name + "?"), doc
+    if pos == end:                       # хвоста нет вообще
+        return "empty", {}
+    return None, None
 
 
 def _rumor_candidates(raw, lo, hi):
@@ -256,6 +325,10 @@ def _tail_18(c, end):
     r = {}
     r["banned_artifacts"] = list(c.take(20, "map.banned_artifacts"))
     r["reserved_zeros"] = list(c.take(354, "map.reserved354"))
+    if any(r["reserved_zeros"]):
+        # Во всех проверенных 1.8.1-сейвах резерв нулевой; если тут не так —
+        # значит это не 1.8.1, а похожая на неё раскладка (1.8.0).
+        raise PropsError("резерв map_settings 1.8.1 не нулевой")
     n = c.u32("map.black_markets.count")
     if n > 64:
         raise PropsError("black_market_count=%d в %#x" % (n, c.pos - 4))
@@ -276,13 +349,18 @@ def parse_map_settings(c, sub_ver=9):
     version = c.u32("map.version")
     r = {"offset": start, "version": version}
     if version == MAP_VERSION_HOTA:
-        r["hota"] = {"sub_version": c.u32("map.hota.sub"),
-                     "field2": c.u32("map.hota.f2"),
-                     "field3": c.u32("map.hota.f3"),
-                     "hero_count": c.u32("map.hota.heroes"),
-                     "field5": c.u16("map.hota.f5"),
-                     "field6": c.u16("map.hota.f6"),
-                     "field7": c.u8("map.hota.f7")}
+        # В HotA 1.6.x (sub_version 8) тройки версии игры здесь ещё нет —
+        # блок короче на 12 байт (см. header_size / parse_header).
+        r["hota"] = {}
+        if sub_ver >= 9:
+            r["hota"].update({"sub_version": c.u32("map.hota.sub"),
+                              "field2": c.u32("map.hota.f2"),
+                              "field3": c.u32("map.hota.f3")})
+        r["hota"].update({"hero_count": c.u32("map.hota.heroes"),
+                          "field5": c.u16("map.hota.f5"),
+                          "field6": c.u16("map.hota.f6")})
+        if sub_ver >= 9:
+            r["hota"]["field7"] = c.u8("map.hota.f7")
     r["has_players"] = c.u8("map.any_players") != 0
     r["map_size"] = c.u32("map.size")
     r["two_levels"] = c.u8("map.two_levels") != 0
@@ -360,37 +438,45 @@ def parse_map_settings(c, sub_ver=9):
     ht["random_seed"] = c.u32("campaign.random_seed")
     ht["size"] = c.pos - ht_start
     r["header_tail"] = ht
-    # --- блоки флагов карты + текущая сплетня + хвост (модель по версии)
+    # --- блок флагов карты + текущая сплетня + хвост
     #
-    # Позицию сплетни не зашиваем: ищем String16 с текстом и берём ту,
-    # после которой хвост своей версии упирается ровно в `tiles`. Так
-    # разбор не ломается, если HotA добавит ещё один флаг.
+    # Позицию сплетни не зашиваем, но и хвостом её больше не проверяем:
+    # длина хвоста зависит от данных (число записей внутри), поэтому
+    # прежняя модель «хвост ровно N байт» ломалась на других картах и
+    # версиях. Теперь граница ищется по блоку флагов: это единственное
+    # место в map_settings, где лежат только байты 0/1 плюс четыре
+    # известных маркера (+4 `ff 10`, +25 `a6`, +195 `a6`). Всё, что после
+    # сплетни и до `tiles`, — хвост: разбирается известной моделью, если
+    # она сходится байт в байт, иначе остаётся непрозрачным.
     blk_start = c.pos
     end = c.end
     rumor = None
     for p, n in _rumor_candidates(c.raw, blk_start + 300, end):
-        probe = Cursor(c.raw, p + 2 + n, end)
-        try:
-            tail = _tail_18(probe, end) if sub_ver >= 11 else _tail_17(probe, end)
-        except PropsError:
+        if not _flags_blob_ok(c.raw, blk_start, p):
             continue
-        rumor = (p, n, tail)
+        rumor = (p, n)
         break
     if rumor is None:
-        raise PropsError("текущая сплетня и хвост map_settings не сошлись "
+        raise PropsError("текущая сплетня и блок флагов map_settings не сошлись "
                          "(блок %#x..%#x)" % (blk_start, end))
-    rumor_pos, rumor_len, tail = rumor
+    rumor_pos, rumor_len = rumor
     head_len = rumor_pos - blk_start
-    r["flags_head_size"] = FLAGS_HEAD_18 if sub_ver >= 11 else FLAGS_HEAD_17
     r["flags_block_size"] = head_len
     r["map_flags_blob"] = list(c.take(head_len, "map.flags_blob"))
+    # 154 байта в конце блока — флаги артефактов (одно и то же число
+    # в 1.7.x и 1.8.x), остальное — неразобранная голова блока.
+    r["flags_head_size"] = head_len - FLAGS_ARTIFACTS
     r["flags_head_unknown"] = r["map_flags_blob"][:r["flags_head_size"]]
     r["placed_artifacts"] = r["map_flags_blob"][r["flags_head_size"]:]
     r["current_rumor"] = c.string16("map.current_rumor")
     if c.pos != rumor_pos + 2 + rumor_len:
         raise PropsError("сплетня прочитана не по границе кандидата")
-    c.take(end - c.pos, "map.tail")      # хвост уже проверен отдельным курсором
-    r.update(tail)
+    tail_name, tail = _try_tails(c.raw, c.pos, end, sub_ver)
+    r["tail_model"] = tail_name
+    if tail:
+        r.update(tail)
+    r["tail_size"] = end - c.pos
+    r["map_tail"] = list(c.take(end - c.pos, "map.tail"))
     r["size"] = c.pos - start
     return r, c
 
@@ -797,9 +883,9 @@ def parse_tail(c, end=None, save_ver=SAVE_VERSION_HOTA, sub_ver=9):
                     "entries": [list(c.take(12, "state.coord")) for _ in range(n)]}
     st["pad2"] = c.u32("state.pad2")
     n = c.u32("state.pandora.count")
-    # 1.7.3: запись 13 байт; 1.8.1: 21 байт (проверено: 23 записи × 21 = 483
-    # и дальше monsters=281 × 33 ровно до resources=5 × 18).
-    stride = 21 if sub_ver >= 11 else 13
+    # 1.7.3: запись 13 байт; 1.8.0 — 18 байт; 1.8.1 — 21 байт
+    # (23 записи × 21 = 483 и дальше monsters=281 × 33 ровно до resources).
+    stride = 21 if sub_ver >= 11 else (18 if sub_ver >= 10 else 13)
     st["pandora_stride"] = stride
     st["pandora"] = {"count": n,
                      "entries": [list(c.take(stride, "state.pandora"))
