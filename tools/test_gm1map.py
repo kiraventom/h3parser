@@ -803,7 +803,7 @@ def run_gm2():
         skip("19. корпус .GM2 разобран целиком",
              "нет файлов: %s (задайте GM1_SAVES_GM2)" % SAVES_GM2)
         return
-    bad, vis_max, telegraph = [], 0, []
+    bad, vis_max, town_counts = [], 0, []
     for path in saves:
         stem = os.path.splitext(os.path.basename(path))[0]
         try:
@@ -824,10 +824,10 @@ def run_gm2():
         got = (res["turn"]["month"], res["turn"]["week"], res["turn"]["day"])
         if exp and got != exp:
             bad.append("%s: дата %s != %s" % (stem, got, exp))
-        telegraph.append(len(res["towns"]["list"]))
+        town_counts.append(len(res["towns"]["list"]))
     check("19. корпус .GM2 разобран целиком", not bad,
           "" if bad else "%d файлов, видимость до %d, городов %s"
-          % (len(saves), vis_max, sorted(set(telegraph))))
+          % (len(saves), vis_max, sorted(set(town_counts))))
     for b in bad[:5]:
         print("      ", b)
     check("19b. .GM2: битмаска видимости шире 5 бит", not bad and vis_max > 31,
