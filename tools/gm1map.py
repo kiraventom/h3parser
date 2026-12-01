@@ -66,7 +66,9 @@ HERO_SLOTS_HOTA = 198    # слотов героев в HotA 1.7 (в SoD был�
 HERO_SLOTS_SOD = 156
 
 TAIL_FIXED = 130         # хвост после hero_can_be_hired_by до fog_of_war
-HERO_OWNER_ALLOWED = frozenset(list(range(8)) + [0x40, 0xFF])
+# Байт владельца — битовая маска: младшие 3 бита — игрок (0..7), 0x40 — флаг
+# «герой не на карте» (встречается 0x40 и 0x41), 0xFF — слот выключен.
+HERO_OWNER_ALLOWED = frozenset(list(range(8)) + [0x40 | p for p in range(8)] + [0xFF])
 
 FOG_ENTRY = 2            # TileVisibility: visibility u8 + has_adjacent_monster u8
 
@@ -236,7 +238,9 @@ def find_towns(raw, lo, heroes_end, slots, min_size=1100, max_size=1300):
     """
     for p in range(lo, heroes_end):
         nt = raw[p]
-        if not 20 <= nt <= 64:
+        # Нижняя граница не 20: на маленьких картах (108×108) городов
+        # бывает 14–21, прежний диапазон 20…64 их отбрасывал целиком.
+        if not 1 <= nt <= 64:
             continue
         pos = p + 1
         towns = []
@@ -272,7 +276,8 @@ def parse_save(path):
     size = int(hdr.get("size") or 180)
 
     # полные разборы шапки, настроек карты, свойств объектов и хвоста
-    head_cur = gm1props.Cursor(raw, 0, HEADER_SIZE)
+    hsize = gm1props.header_size(raw)     # 48 SoD / 52 HotA 1.6.x / 64 HotA 1.7+
+    head_cur = gm1props.Cursor(raw, 0, hsize)
     header_doc = gm1props.parse_header(head_cur)
     sub_version = header_doc.get("sub_version", 9)
 
@@ -298,7 +303,7 @@ def parse_save(path):
     # место в 1.7.3 и 1.8.1), его и берём первым кандидатом; полный перебор —
     # только если такое число клеток не сошлось.
     cand_cells = []
-    peek_two = raw[HEADER_SIZE + 0x1E] if HEADER_SIZE + 0x1F < n else 0
+    peek_two = raw[hsize + 0x1E] if hsize + 0x1F < n else 0
     if peek_two in (0, 1):
         cand_cells.append(size * size * (2 if peek_two else 1))
     for c_ in (size * size, 2 * size * size):
@@ -309,7 +314,7 @@ def parse_save(path):
 
     # --- map_settings: разбираем сразу после tiles (граница — tiles_start),
     # потому что из него берём настоящие two_levels и число слотов героев.
-    ms_cur = gm1props.Cursor(raw, HEADER_SIZE, tiles_start)
+    ms_cur = gm1props.Cursor(raw, hsize, tiles_start)
     map_settings_doc, _ = gm1props.parse_map_settings(ms_cur, sub_version)
     if ms_cur.pos != tiles_start:
         raise Gm1Error("map_settings кончился в %#x, tiles начинаются в %#x"
@@ -436,35 +441,41 @@ def parse_save(path):
                        % (tail_doc["size"], n))
 
     # --- сборка секций
-    hota_ver = header_doc.get("hota_block") or [0, 0, 0, 0]
-    add(0, HEADER_SIZE, "header",
+    # hota_block — сырые байты: в HotA 1.7+ это версия игры (major, minor, patch)
+    # и 4-е поле, в 1.6.x (sub_version 8) — только одно 4-байтное поле.
+    hota_ver = header_doc.get("hota_block") or []
+    hota_u32 = struct.unpack_from("<%dI" % (len(hota_ver) // 4), bytes(hota_ver), 0) \
+        if len(hota_ver) >= 4 else ()
+    add(0, hsize, "header",
         "сигнатура H3SVG/H3SVC, format_version 0x2C + sub_version %d, "
-        "HotA-блок версии (%d,%d,%d,%d), 32 байта reserved"
-        % (sub_version, hota_ver[0], hota_ver[4] if len(hota_ver) > 4 else 0,
-           hota_ver[8] if len(hota_ver) > 8 else 0,
-           hota_ver[12] if len(hota_ver) > 12 else 0), "high")
+        "HotA-блок (%s: %s), 32 байта reserved"
+        % (sub_version, "%d байта" % len(hota_ver),
+           ", ".join(str(v) for v in hota_u32) or "нет"), "high")
     if map_settings_doc.get("black_market_count") is not None:
         tail_note = ("1.8.1: 20 байт битмаски запрета артефактов, 354 байта "
                      "резерва, %d чёрных рынков (count + count × 32)"
                      % map_settings_doc["black_market_count"])
         tail_resid = (len(map_settings_doc["banned_artifacts"])
                       + len(map_settings_doc["reserved_zeros"]))
-    else:
+    elif map_settings_doc.get("tail_1704") is not None:
         tail_note = ("1.7.3: 904 байта хвоста (?), ArtifactMerchants[3] × 28, "
                      "u32 count")
         tail_resid = len(map_settings_doc["tail_1704"])
-    add(HEADER_SIZE, tiles_start, "map_settings",
+    else:
+        tail_note = ("%d байт, модель не опознана (байты сохранены в map_tail)"
+                     % map_settings_doc["tail_size"])
+        tail_resid = map_settings_doc["tail_size"]
+    add(hsize, tiles_start, "map_settings",
         "настройки карты: версия карты 0x20 + HotA-поля, размер/два уровня, "
         "String16 имя и описание, PlayerSpecs[8], победа/поражение, команды, "
         "доступные герои, ScenarioStartingInfo (.h3m-файл + каталог), "
         "campaign/путь сохранения/seed, блок флагов карты, текущая сплетня, "
         "хвост (%s)" % tail_note,
         "high",
-        "границы подтверждены: конец блока = начало tiles на %d/%d; блок флагов "
+        "границы подтверждены: конец блока = начало tiles; блок флагов "
         "%d байт (из них %d не идентифицированы), сплетня ищется по тексту и "
-        "проверяется тем, что хвост своей версии упирается ровно в tiles"
-        % (79 if sub_version >= 11 else 66, 79 if sub_version >= 11 else 66,
-           map_settings_doc["flags_block_size"],
+        "проверяется тем, что перед ней лежит только блок флагов (0/1 + маркеры)"
+        % (map_settings_doc["flags_block_size"],
            map_settings_doc["flags_head_size"]),
         residual=map_settings_doc["flags_head_size"] + tail_resid)
     add(tiles_start, tpl_count_off, "tiles",
@@ -703,13 +714,18 @@ def print_settings(res):
     print("  текущая сплетня     %d байт: %r"
           % (len(ms["current_rumor"]), ms["current_rumor"][:60]))
     if ms.get("black_market_count") is not None:
-        print("  хвост               запрещено артефактов %d, резерв %d, "
+        print("  хвост (%s)     запрещено артефактов %d, резерв %d, "
               "чёрных рынков %d"
-              % (sum(bin(b).count("1") for b in ms["banned_artifacts"]),
+              % (ms.get("tail_model"),
+                 sum(bin(b).count("1") for b in ms["banned_artifacts"]),
                  len(ms["reserved_zeros"]), ms["black_market_count"]))
+    elif ms.get("tail_1704") is not None:
+        print("  хвост (%s)     %d байт (не разобрано), рынков артефактов %d"
+              % (ms.get("tail_model"), len(ms["tail_1704"]),
+                 ms["artifact_markets_count"]))
     else:
-        print("  хвост               %d байт (не разобрано), рынков артефактов %d"
-              % (len(ms["tail_1704"]), ms["artifact_markets_count"]))
+        print("  хвост               %d байт, модель %s (байты в map_tail)"
+              % (ms["tail_size"], ms.get("tail_model") or "не опознана"))
 
 
 def print_players(res):

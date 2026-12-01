@@ -31,14 +31,18 @@
 """
 import glob
 import os
+import struct
 import subprocess
 import sys
+import tempfile
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1parse                                    # noqa: E402
 import gm1map                                      # noqa: E402
+import gm1props                                    # noqa: E402
 
 
 def _env(name, default):
@@ -543,6 +547,116 @@ def run_corpus(tag):
         print("      ", b)
 
 
+def _write_gm1(raw, path):
+    """Пишет байты сейва в один gzip-мембер (формат нашего `gunzip_save`)."""
+    comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+    body = comp.compress(raw) + comp.flush()
+    with open(path, "wb") as f:
+        f.write(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
+        f.write(body)
+        f.write(struct.pack("<II", 0, len(raw) & 0xFFFFFFFF))
+
+
+def _to_hota16(raw):
+    """Сейв 1.7.3 -> та же партия в раскладке 1.6.x (`sub_version` 8).
+
+    В 1.6.x HotA не писала тройку версии игры (major, minor, patch):
+    ни 16-байтного блока в шапке (там остаётся только одно поле), ни
+    12-байтной тройки в начале map_settings; кроме того, у последнего
+    байта HotA-полей в map_settings (`field7`) её ещё не было.
+    """
+    cut = (raw[:0x10] + raw[0x1C:0x44] + raw[0x50:0x58] + raw[0x59:])
+    out = bytearray(cut)
+    struct.pack_into("<I", out, 12, 8)         # sub_version = 8
+    return bytes(out)
+
+
+def run_versions():
+    """Проверки раскладок версий, которые не входят в два корпуса."""
+    print("=== раскладки версий (HotA 1.6.x и границы блоков) ===")
+    saves = sorted(glob.glob(CORPUS["old"]["glob"]))
+    if not saves:
+        check("16. sub_version 8: шапка и map_settings короче на 12 байт",
+              False, "нет сейвов 1.7.3: %s" % CORPUS["old"]["glob"])
+        return
+
+    src = saves[0]
+    base = gm1map.parse_save(src)
+    raw9 = base["raw"]
+    raw8 = _to_hota16(raw9)
+    check("15c. `header_size` по sub_version (64 / 52)",
+          gm1props.header_size(raw9) == 64 and gm1props.header_size(raw8) == 52,
+          "шапка 1.7.3 — 64 байта, 1.6.x — 52")
+
+    tmpdir = tempfile.mkdtemp(prefix="gm1map-v8-")
+    path = os.path.join(tmpdir, os.path.basename(src))
+    _write_gm1(raw8, path)
+    bad = []
+    try:
+        res = gm1map.parse_save(path)
+    except Exception as e:                        # noqa: BLE001
+        check("16. sub_version 8: шапка и map_settings короче на 12 байт",
+              False, "%s: %s" % (type(e).__name__, e))
+        return
+    ms, ms0 = res["map_settings"], base["map_settings"]
+    if res["header_doc"]["sub_version"] != 8:
+        bad.append("sub_version=%r" % (res["header_doc"]["sub_version"],))
+    if res["sections"][0]["size"] != 52:
+        bad.append("шапка %d байт" % res["sections"][0]["size"])
+    for key in ("name", "description", "map_size", "two_levels", "difficulty"):
+        if ms[key] != ms0[key]:
+            bad.append("%s: %r != %r" % (key, ms[key], ms0[key]))
+    if "sub_version" in ms["hota"]:
+        bad.append("в 1.6.x в map_settings нет тройки версии")
+    if ms["hota"]["hero_count"] != ms0["hota"]["hero_count"]:
+        bad.append("hero_count %r != %r" % (ms["hota"]["hero_count"],
+                                             ms0["hota"]["hero_count"]))
+    if sum(s["size"] for s in res["sections"]) != len(res["raw"]):
+        bad.append("секции не покрывают файл")
+    if res["towns"]["count"] != base["towns"]["count"]:
+        bad.append("городов %d != %d" % (res["towns"]["count"],
+                                          base["towns"]["count"]))
+    if res["heroes"]["count"] != base["heroes"]["count"]:
+        bad.append("слотов героев %d != %d" % (res["heroes"]["count"],
+                                               base["heroes"]["count"]))
+    if res["cells"] != base["cells"] or res["terrain"] != base["terrain"]:
+        bad.append("террейн/клетки разошлись")
+    check("16. sub_version 8: шапка и map_settings короче на 12 байт", not bad,
+          "" if bad else "сейв 1.7.3 пересобран в 1.6.x, поля совпали")
+    for b in bad[:5]:
+        print("      ", b)
+
+    # 17. граница блока флагов и терпимость к неизвестному хвосту
+    bad = []
+    msv = base["map_settings"]
+    blob = msv["map_flags_blob"]
+    rumor = msv["current_rumor"].encode("cp1251")
+    # голова блока флагов: только 0/1 + маркеры — правило, по которому код
+    # находит сплетню (размер хвоста в расчёте больше не участвует)
+    pos = raw9.find(struct.pack("<H", len(rumor)) + rumor, msv["offset"])
+    blk = pos - msv["flags_block_size"] if pos > 0 else 0
+    if pos < 0:
+        bad.append("сплетня не найдена в сырых байтах")
+    else:
+        if not gm1props._flags_blob_ok(raw9, blk, pos):
+            bad.append("блок флагов не принят своей же проверкой")
+        if gm1props._flags_blob_ok(raw9, blk, pos + 40):
+            bad.append("проверка блока флагов приняла текст сплетни за флаги")
+        if len(blob) != msv["flags_block_size"]:
+            bad.append("длина блока флагов %d != %d" % (len(blob), msv["flags_block_size"]))
+        if len(msv["placed_artifacts"]) != gm1props.FLAGS_ARTIFACTS:
+            bad.append("флагов артефактов %d" % len(msv["placed_artifacts"]))
+    # хвост неизвестной версии не должен притворяться известным
+    end_wrong = (pos + 500) if pos > 0 else msv["offset"] + 500
+    first, _ = gm1props._try_tails(raw9, msv["offset"], end_wrong, 10)
+    if first is not None:
+        bad.append("модель хвоста принята на неправильной границе (%r)" % (first,))
+    check("17. граница сплетни — по блоку флагов, а не по длине хвоста", not bad,
+          "" if bad else "правило 0/1+маркеры, неизвестный хвост не подделывается")
+    for b in bad[:5]:
+        print("      ", b)
+
+
 def main(argv):
     tags = [a for a in argv[1:] if not a.startswith("-")] or ["old", "new"]
     for tag in tags:
@@ -552,6 +666,8 @@ def main(argv):
             return 2
         run_corpus(tag)
         print()
+    run_versions()
+    print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
         return 1
