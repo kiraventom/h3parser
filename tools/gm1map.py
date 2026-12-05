@@ -275,11 +275,19 @@ def town_forward(raw, start):
     built_at = start + TOWN_NAME_AT + nlen + TOWN_BUILT_AT
     built = int.from_bytes(raw[built_at:built_at + TOWN_BUILT_BYTES], "little")
     buildings = [i for i in range(TOWN_BUILDINGS_MAX) if built >> i & 1]
+    # Гарнизон города: Troops (7 × i32 тип, 7 × i32 количество) сразу после
+    # координат, +10 от начала записи. Сверено с h3sed по именам и числам
+    # на 25 городах 323.GM1 (SAVE_FORMAT.md §9).
+    gtypes = struct.unpack_from("<7i", raw, start + 10)
+    gcounts = struct.unpack_from("<7i", raw, start + 38)
+    garrison = [{"creature": cid, "count": cnt}
+                for cid, cnt in zip(gtypes, gcounts) if cid != -1 and cnt]
     return {"offset": start, "size": TOWN_FIXED + nlen, "nlen": nlen,
             "id": raw[start], "owner": owner, "type": typ,
             "x": x, "y": y, "z": z, "built": built,
             "buildings": buildings,
             "buildings_count": len(buildings),
+            "garrison": garrison,
             "name": name.decode("cp1251", "replace")}
 
 
@@ -345,6 +353,11 @@ def parse_save(path):
 
     # --- шаблоны объектов: `[u32 count][ [u16 len][имя .def][тело 33] ]*count`
     tpl_start, tpl_names, tpl_bodies, tpl_end = find_def_table(raw)
+    # Тело шаблона: +26 u16 тип объекта, +28 u32 подтип (id артефакта,
+    # существа в отряде и т.п.; раскладка сверена с h3save-parser, см.
+    # SAVE_FORMAT.md §4). Нужны карте: по типу отличаем артефакт от монстра.
+    tpl_types = [struct.unpack_from("<H", b, 26)[0] for b in tpl_bodies]
+    tpl_subtypes = [struct.unpack_from("<I", b, 28)[0] for b in tpl_bodies]
     tpl_count_off = tpl_start - 4
     if u32(raw, tpl_count_off) != len(tpl_names):
         raise Gm1Error("счётчик шаблонов не совпал с числом записей")
@@ -645,7 +658,8 @@ def parse_save(path):
         "terrain": terrain,
         "terrain_source": "tiles[i].terrain_type",
         "templates": {"offset": tpl_count_off, "count": len(tpl_names),
-                      "names": [x.decode("latin-1") for x in tpl_names]},
+                      "names": [x.decode("latin-1") for x in tpl_names],
+                      "types": tpl_types, "subtypes": tpl_subtypes},
         "objects": {"offset": tpl_end, "count": obj_count,
                     "list": objects},
         "players": {"offset": players_start, "count": PLAYER_COUNT,
@@ -666,6 +680,42 @@ def parse_save(path):
         "raw": raw,
     }
     return res
+
+
+# ---------------------------------------------------------------------------
+# 3b. Состояние объектов на день: что ещё стоит на карте
+# ---------------------------------------------------------------------------
+def tile_objects(res):
+    """Снимок объектов по секции Tile одного сейва.
+
+    В записи Tile (22 байта, см. SAVE_FORMAT.md §5) есть
+    +8  u16 object_class   — тип объекта (5 артефакт, 54 монстр, 53 шахта…),
+    +10 u16 object_subtype — подтип (id существа, id артефакта),
+    +12 u16 object_idx     — индекс экземпляра в списке objects,
+    +14 u32 object_properties — для монстра младшие 12 бит = размер отряда,
+    +18 u32 num_objects_to_render + сами записи по 4 байта.
+
+    Младшие 16 бит записи отрисовки — индекс экземпляра объекта. Если объекта
+    на карте уже нет (артефакт подобран, монстр убит), его индекс не
+    встречается ни в одной клетке: на 180×180 за партию так пропадает
+    401 → 261 артефакт и 688 → 359 монстров.
+
+    Возвращает {"present": [индексы], "main": {индекс: [class, subtype, setup]}}.
+    """
+    raw = res["raw"]
+    count = res["objects"]["count"]
+    present = set()
+    main = {}
+    for off in res["tiles"]["offsets"]:
+        cls = u16(raw, off + 8)
+        oid = u16(raw, off + 12)
+        if cls not in (0, 0xFFFF) and 0 <= oid < count:
+            main.setdefault(oid, [cls, u16(raw, off + 10), u32(raw, off + 14)])
+        for k in range(u32(raw, off + 18)):
+            ref = u32(raw, off + TILE_FIXED + TILE_RENDER_ENTRY * k) & 0xFFFF
+            if ref < count:
+                present.add(ref)
+    return {"present": sorted(present), "main": dict(sorted(main.items()))}
 
 
 # ---------------------------------------------------------------------------
