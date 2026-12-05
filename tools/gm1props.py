@@ -968,12 +968,17 @@ HERO_FIELDS = {
     "move_points_max": 57, "move_points": 61, "experience": 65,
     "num_secondary_skills": 69, "spell_points": 73, "level": 75,
     "army_types": 139, "army_counts": 167, "name": 195,
-    "skill_slots": 208, "skill_levels": 236, "primary_skills": 264,
+    # 208 — уровни навыков (1 Basic, 2 Advanced, 3 Expert), индекс = id навыка;
+    # 236 — порядок вывода навыков. Раньше имена были перепутаны, и в
+    # `skills` попадали байты порядка (id 2, уровень 0) — сверено с h3sed
+    # на 1884 героях (см. SAVE_FORMAT.md §10).
+    "skill_levels": 208, "skill_slots": 236, "primary_skills": 264,
     "spells_learned": 268, "spells_available": 338,
     "artifacts_body": 408, "artifacts_backpack": 560,
 }
 HERO_BODY_SLOTS = 19        # 19 × {artifact i32, sub i32}
 HERO_BACKPACK_SLOTS = 64
+HERO_SKILLS = 30            # 28 базовых + 2 HotA (Interference, Runes)
 
 
 def parse_hero_record(rec):
@@ -1000,11 +1005,11 @@ def parse_hero_record(rec):
          "army": [{"creature": i32(H["army_types"] + 4 * i),
                    "count": i32(H["army_counts"] + 4 * i)} for i in range(7)],
          "name": rec[H["name"]:H["name"] + 13].split(b"\0")[0].decode("cp1251", "replace"),
-         "skills": [{"id": rec[H["skill_slots"] + i] - 1,
-                     "level": rec[H["skill_levels"] + i]}
-                    for i in range(28) if rec[H["skill_slots"] + i]],
+         "skills": [{"id": i, "level": rec[H["skill_levels"] + i]}
+                    for i in range(HERO_SKILLS) if rec[H["skill_levels"] + i]],
          "spells_learned": [i for i in range(70) if rec[H["spells_learned"] + i]],
-         "artifacts": [{"artifact": i32(H["artifacts_body"] + 8 * i),
+         "artifacts": [{"slot": i,
+                        "artifact": i32(H["artifacts_body"] + 8 * i),
                         "sub": i32(H["artifacts_body"] + 8 * i + 4)}
                        for i in range(HERO_BODY_SLOTS)
                        if i32(H["artifacts_body"] + 8 * i) != -1],
