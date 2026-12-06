@@ -709,6 +709,61 @@ def run_corpus(tag):
     for b in bad[:5]:
         print("      ", b)
 
+    # 15f. клетка отряда монстров. В списке `objects` у монстра x записан на
+    # клетку правее настоящей: игровая клетка — (x-1, y), см.
+    # gm1map.MONSTER_OBJECT_TYPES. Проверяются три независимых источника:
+    #   * запись Tile (объект-владелец клетки, `object_idx` в +12) — она есть
+    #     только у тех отрядов, что ещё стоят на карте (по ней же считается
+    #     `tile_objects.main`);
+    #   * маска непроходимости (Tile+7, бит 0): отряд стоит на проходимой;
+    #   * артефакты: их координаты точны (артефакт ставит бит «клетка-вход»
+    #     ровно на свою клетку) — с отрядом они не совпадают.
+    bad = []
+    nmon = 0
+    ntile = 0
+    for name, res in parsed.items():
+        raw = res["raw"]
+        w = res["map_size"]
+        per = w * w
+        types = res["templates"]["types"]
+        objs = res["objects"]["list"]
+        blocked = gm1map.tiles_blocked(res)
+        main_cell = {}
+        for k, off in enumerate(res["tiles"]["offsets"]):
+            cls = gm1map.u16(raw, off + 8)
+            idx = gm1map.u16(raw, off + 12)
+            if cls not in (0, 0xFFFF) and idx < len(objs):
+                main_cell.setdefault(idx, (k % w, (k // w) % w, k // per))
+        arts = {(o["x"], o["y"], o["z"]) for o in objs
+                if types[o["def"]] == 5}
+        for i, o in enumerate(objs):
+            if types[o["def"]] not in gm1map.MONSTER_OBJECT_TYPES:
+                continue
+            nmon += 1
+            x, y = gm1map.object_tile(types[o["def"]], o["x"], o["y"])
+            if not (0 <= x < w and 0 <= y < w):
+                bad.append("%s: отряд #%d вне карты: (%d,%d)"
+                           % (name, i, x, y))
+                continue
+            if blocked[o["z"] * per + y * w + x]:
+                bad.append("%s: отряд #%d (%d,%d) на непроходимой клетке"
+                           % (name, i, x, y))
+            if (x, y, o["z"]) in arts:
+                bad.append("%s: отряд #%d (%d,%d) на клетке артефакта"
+                           % (name, i, x, y))
+            tile = main_cell.get(i)
+            if tile is not None:
+                ntile += 1
+                if tile != (x, y, o["z"]):
+                    bad.append("%s: отряд #%d: запись Tile дала %s, а (x-1,y) — %s"
+                               % (name, i, tile, (x, y, o["z"])))
+    check("[%s] 15f. клетка отряда = (x-1, y): запись Tile, непроходимость, артефакты"
+          % tag, not bad,
+          "" if bad else "%d отрядов, из них %d с записью Tile"
+          % (nmon, ntile))
+    for b in bad[:5]:
+        print("      ", b)
+
 
 def _write_gm1(raw, path):
     """Пишет байты сейва в один gzip-мембер (формат нашего `gunzip_save`)."""

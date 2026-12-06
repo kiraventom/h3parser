@@ -14,7 +14,10 @@
   6. детерминированность: два прогона дают побайтово те же PNG;
   7. производительность: рендер кадра ≤ 0.3 с (при `--scale 4`);
 
-  7b. `.GM2` (сейвы мультиплеера) отбираются тем же правилом имени.
+  7b. `.GM2` (сейвы мультиплеера) отбираются тем же правилом имени;
+
+  3k. клетка отряда монстра — (x-1, y): ни один не стоит на непроходимой
+      клетке и не делит клетку с артефактом (gm1map.object_tile).
 """
 import glob
 import hashlib
@@ -160,10 +163,41 @@ def run_corpus(label, saves_dir):
           and gm1anim.parse_layers(" monsters ") == {"monsters"}
           and gm1anim.parse_layers("obstacles") == {"obstacles"},
           "пять разных кадров, --show разбирается")
+
+    # 3k. клетка отряда: в списке объектов сейва у монстра x на единицу больше
+    # (gm1map.object_tile). Проверка снаружи API: если отряды встали на свои
+    # клетки, ни один не окажется ни на непроходимой клетке, ни на клетке с
+    # артефактом — в игре такого не бывает. Заодно сверяется, что таблица
+    # уровней случайных монстров в gm1anim и семейство типов в gm1map — одно
+    # и то же множество.
+    bad_mon = []
+    for day in days:
+        size = day["map_size"]
+        per = size * size
+        arts = {(a["x"], a["y"], a["z"]) for a in day["artifacts"]}
+        for m in day["monsters"]:
+            cell = m["z"] * per + m["y"] * size + m["x"]
+            if not (0 <= m["x"] < size and 0 <= m["y"] < size):
+                bad_mon.append("вне карты: %s" % (m["name"],))
+            elif day["blocked"][cell]:
+                bad_mon.append("на непроходимой: %s (%d,%d)"
+                               % (m["name"], m["x"], m["y"]))
+            elif (m["x"], m["y"], m["z"]) in arts:
+                bad_mon.append("на клетке артефакта: %s (%d,%d)"
+                               % (m["name"], m["x"], m["y"]))
+    same_family = (set(gm1anim.MONSTER_LEVELS)
+                   == set(gm1map.MONSTER_OBJECT_TYPES))
+    check("[%s] 3k. отряды стоят на (x-1, y): не на препятствии и не на артефакте"
+          % tag, not bad_mon and same_family,
+          "%d отрядов за %d дней, %d нарушений%s"
+          % (sum(len(day["monsters"]) for day in days), len(days),
+             len(bad_mon), "" if same_family else "; семейства типов разные"))
+    for b in bad_mon[:5]:
+        print("      ", b)
     # Препятствия — из самого сейва (Tile+7, бит 0) и ровно в цвет #AA000000:
-    # пиксель непроходимой клетки = террейн, на треть затемнённый. Смотрим
-    # на подложку (`_terrain_image`), а не на кадр: в кадре поверх могут
-    # оказаться значки объектов.
+    # пиксель непроходимой клетки = террейн, на треть затемнённый.
+    # Смотрим на подложку (`_terrain_image`), а не на кадр: в кадре поверх
+    # могут оказаться значки объектов.
     blocked = days[0]["blocked"]
     same_blocked = all(day["blocked"] == blocked for day in days)
     w = days[0]["map_size"]

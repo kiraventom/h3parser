@@ -937,7 +937,11 @@ def extract_day(path):
             cid = sub if sub < 0x80000000 else -1
             name = creature_name(cid) if cid >= 0 else "случайные монстры"
             level = MONSTER_LEVELS[typ] or creature_level(cid)
-            monster_rows.append({"x": o["x"], "y": o["y"], "z": o["z"],
+            # клетка отряда: в списке объектов x записан на клетку правее
+            # настоящей (gm1map.object_tile, SAVE_FORMAT.md §6.1) — рисовать
+            # и подсвечивать надо ту клетку, где отряд стоит в игре
+            mx, my = gm1map.object_tile(typ, o["x"], o["y"])
+            monster_rows.append({"x": mx, "y": my, "z": o["z"],
                                  "creature": cid, "name": name,
                                  "level": level, "count": count})
 
@@ -1261,7 +1265,8 @@ class Anim:
         # уровнем больше нет, но у случайных монстров (id неизвестен) он остался
         if "monsters" in self.show:
             for a in scene["monsters"]:
-                if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                if (a["z"] != lvl or not 0 <= a["x"] < w
+                        or not 0 <= a["y"] < w):
                     continue
                 cx, cy = px(a["x"], a["y"])
                 r = max(2, int(round(s * 0.95)))
