@@ -12,7 +12,10 @@
   * портрет героя (58×64, по `hero_id`; у кампаний и HotA-замков портретов
     нет — рамка остаётся пустой, как на фоне);
   * имя, уровень и класс (`Knight`, `Overlord`, …);
-  * четыре первичных навыка с иконками и значениями, опыт и мана;
+  * четыре первичных навыка с иконками и значениями;
+  * ряды ниже — как в окне героя из игры: в первой строке слева место
+    специализации (её пока не рисуем — для неё в сейве нет данных), во
+    второй — опыт слева и мана (с максимумом) справа от него;
   * восемь вторичных навыков: иконка уровня и две подписи справа —
     уровень (`Basic`/`Advanced`/`Expert`) и название навыка;
   * надетые артефакты по своим местам на кукле (шлем, плащ, амулет,
@@ -47,10 +50,21 @@ LEVEL_POS = (94, 56)
 STAT_SLOTS = ((31, 111), (101, 111), (171, 111), (241, 111))   # 44×43
 STAT_LABELS = ("Атака", "Защита", "Магия", "Знания")
 
-EXP_SLOT = (18, 181)
-MANA_SLOT = (18, 229)
-EXP_TEXT = (66, 190)
-MANA_TEXT = (66, 238)
+# Строки под первичными навыками: в первой (18,181) в игре стоит
+# специализация героя, во второй (18,227) — опыт слева и мана справа.
+# Раньше опыт рисовался на месте специализации, а мана — на месте опыта.
+SPEC_SLOT = (18, 181)             # зарезервировано под специализацию
+EXP_SLOT = (18, 227)
+MANA_SLOT = (161, 227)            # правая колонка: иконка маны
+EXP_TEXT = (66, 236)
+MANA_TEXT = (209, 236)            # подпись справа от иконки маны
+
+# Максимум маны: 10 × знания, дальше множитель навыка Intelligence.
+# Проценты — из HotA (SoD давал 25/50/100 %, HotA уменьшил до 20/35/50 %);
+# сверено с сейвами: у Кейтлин со Expert Intelligence и знаниями 20 в
+# примере 323.GM1 ровно 300 маны, то есть 20×10×1.5.
+INTELLIGENCE_SKILL = 24
+INTELLIGENCE_BONUS = {"Basic": 0.20, "Advanced": 0.35, "Expert": 0.50}
 
 # восемь вторичных навыков: две колонки по четыре
 SKILL_SLOTS = ((18, 277), (161, 277), (17, 325), (161, 325),
@@ -207,6 +221,24 @@ def hero_class_name(hero):
     return None
 
 
+def max_mana(hero):
+    """Максимум маны героя: 10 × знания, плюс множитель Intelligence.
+
+    Базовая формула — с вики: «maximum spell points equal to ten times his
+    knowledge», дальше второй навык Intelligence даёт +20/35/50 % в HotA.
+    None — если в записи героя нет первичных навыков.
+    """
+    prim = hero.get("prim")
+    if not prim or len(prim) < 4:
+        return None
+    total = prim[3] * 10                 # знания × 10
+    bonus = 0.0
+    for skill in hero.get("skills") or ():
+        if skill.get("id") == INTELLIGENCE_SKILL:
+            bonus = max(bonus, INTELLIGENCE_BONUS.get(skill.get("level"), 0.0))
+    return int(round(total * (1.0 + bonus)))
+
+
 def hero_window(hero, spells_total=None):
     """Собрать картинку окна героя (PIL RGB 671×586) по данным дня.
 
@@ -249,15 +281,26 @@ def hero_window(hero, spells_total=None):
             _text(draw, (slot[0] + CELL - 3, slot[1] + CELL - 2), str(prim[i]),
                   size=15, weight="semibold", anchor="rs")
 
-    for index, slot, text_pos, label, value in (
-            (4, EXP_SLOT, EXP_TEXT, "опыт", hero.get("experience")),
-            (5, MANA_SLOT, MANA_TEXT, "мана", hero.get("mana"))):
+    # опыт — слева, мана (с максимумом) — в правой колонке той же строки
+    mana = hero.get("mana")
+    mana_max = max_mana(hero)
+    if mana is not None and mana_max is not None:
+        mana_text = "мана %d/%d" % (mana, mana_max)
+    elif mana is not None:
+        mana_text = "мана %d" % mana
+    else:
+        mana_text = ""
+    experience = hero.get("experience")
+    for index, slot, text_pos, text in (
+            (4, EXP_SLOT, EXP_TEXT,
+             "опыт %d" % experience if experience is not None else ""),
+            (5, MANA_SLOT, MANA_TEXT, mana_text)):
         icon = _icon_cell(pskill, index, PSKILL_ICON)
         if icon is not None:
             canvas.paste(icon, (slot[0] + (CELL - PSKILL_ICON) // 2,
                                 slot[1] + 6), icon)
-        if value is not None:
-            _text(draw, text_pos, "%s %d" % (label, value), size=14)
+        if text:
+            _text(draw, text_pos, text, size=14)
 
     # --- вторичные навыки -------------------------------------------------
     secskill = _sheet(SECSKILL_PATH)
@@ -282,12 +325,15 @@ def hero_window(hero, spells_total=None):
     # `slot` из сейва — это ArtifactPosition: 0 шлем … 12 слот 4, 13–16 машины,
     # 17 книга заклинаний, 18 слот 5. Место на фоне у каждого слота своё
     # (SLOT_POS), поэтому артефакт встаёт туда, где его рисует игра.
+    # `sub` нужен свиткам: на иконке свитка рисуется заклинание, которое в нём
+    # лежит (`gm1anim.artifact_icon` берёт его из `data/spell_scroll.*`).
     for art in (hero.get("artifacts") or []) + (hero.get("machines") or []):
         slot_no = art.get("slot")
         pos = SLOT_POS.get(slot_no)
         if pos is None:
             continue
-        icon = gm1anim.artifact_icon(art.get("artifact"), ART_SIZE)
+        icon = gm1anim.artifact_icon(art.get("artifact"), ART_SIZE,
+                                     art.get("sub", -1))
         _paste(canvas, icon, pos)
         if slot_no == 17 and icon is not None:
             total = spells_total
@@ -300,8 +346,8 @@ def hero_window(hero, spells_total=None):
     # --- рюкзак -----------------------------------------------------------
     backpack = hero.get("backpack") or []
     for art, slot in zip(backpack, BACKPACK_SLOTS):
-        _paste(canvas, gm1anim.artifact_icon(art.get("artifact"), ART_SIZE),
-               slot)
+        _paste(canvas, gm1anim.artifact_icon(art.get("artifact"), ART_SIZE,
+                                             art.get("sub", -1)), slot)
     if len(backpack) > len(BACKPACK_SLOTS):
         _badge(canvas, draw, BACKPACK_BADGE,
                "+%d" % (len(backpack) - len(BACKPACK_SLOTS)), size=12)

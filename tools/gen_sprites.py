@@ -9,6 +9,9 @@
   ArtifactsInventory/<id>.png     иконки артефактов 40×40  -> data/art_icons/
   Sod-sprites-portraitsLarge.png  портреты существ 58×64   -> data/units_portraits.png
   UnitsMap/<замок>/Avw*.png       существа на карте        -> data/units_map.png
+                                  (первый кадр как есть)
+  Spellbon.png                    свиток с заклинанием     -> data/spell_scroll.png
+                                  (клетка = id заклинания)
   Portraits/Hpl<idx><class>.png   портреты героев 58×64    -> data/hero_portraits.png
   Heroscr3.png (4/44)             фон окна героя 671×586   -> data/hero_ui/heroqscr.png
   Pskil32.png                     первичные навыки 6×32    -> data/hero_ui/pskill.png
@@ -34,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(os.path.dirname(HERE), "data")
 
 CELL_PORTRAIT = (58, 64)        # портрет существа/героя, как в игре
-CELL_MAP = 32                   # клетка «существо на карте»
+CELL_SCROLL = (58, 64)          # свиток с заклинанием (spellbon)
 ART_SIZE = (40, 40)             # иконка артефакта в инвентаре
 PORTRAITS_MAX = 167             # id существ с портретом в таблице SoD (0..166)
 HERO_PORTRAITS = 144            # 18 классов × 8 героев
@@ -143,23 +146,66 @@ def hero_portrait_file(hid):
 # ---------------------------------------------------------------------------
 # вспомогательное
 # ---------------------------------------------------------------------------
+SHADOW_LEVEL = 45               # пиксель темнее этого — тень, а не контур
+
+
+def _array(im):
+    """Пиксели RGBA как массив (numpy нужен только нарезке полос кадров).
+
+    Импорт внутри: `--check` (и вообще всё, кроме сборки) должен работать
+    без numpy — в requirements его нет, как и у остальных разовых скриптов.
+    """
+    import numpy as np
+    return np.asarray(im.convert("RGBA")).astype(np.int16)
+
+
+def column_groups(im, merge=3, shadow_level=SHADOW_LEVEL):
+    """Группы колонок с «плотным» содержимым — кандидаты в границы кадров.
+
+    Кадры полосы на вики разделены прозрачными колонками, но у больших существ
+    (Titan, Arch Devil, Centaur Captain) тень одного кадра смыкается с телом
+    соседнего: прозрачной колонки между ними нет, и наивное «резать по
+    прозрачности» склеивало два кадра в один (или отрезало от кадра одну
+    колонку — так Titan попадал в таблицу чёрным квадратом). Поэтому тень
+    (почти чёрные пиксели) считается пустотой, а группы, разделённые парой
+    пикселей, склеиваются: контур существа бывает разорван бликом.
+    """
+    a = _array(im)
+    solid = (a[:, :, 3] > 0) & (a[:, :, :3].max(axis=2) >= shadow_level)
+    counts = solid.sum(axis=0)
+    groups, start = [], None
+    for x, cnt in enumerate(counts):
+        if cnt and start is None:
+            start = x
+        elif not cnt and start is not None:
+            groups.append([start, x])
+            start = None
+    if start is not None:
+        groups.append([start, im.width])
+    merged = []
+    for g in groups:
+        if merged and g[0] - merged[-1][1] <= merge:
+            merged[-1][1] = g[1]
+        else:
+            merged.append(g)
+    return merged
+
+
 def first_frame(path):
-    """Первый кадр анимации из горизонтальной полосы (по прозрачным разрывам).
+    """Первый кадр анимации из горизонтальной полосы.
 
     Существа на карте лежат на вики полосой кадров; нам нужен только первый,
-    без самой анимации. Заодно обрезаем прозрачные поля.
+    без самой анимации. Границу кадра даёт первая группа колонок (см.
+    `column_groups`), после чего обрезаются прозрачные поля.
     """
     im = Image.open(path).convert("RGBA")
-    alpha = im.split()[3]
-    w, h = im.size
-    empty = [alpha.crop((x, 0, x + 1, h)).getbbox() is None for x in range(w)]
-    start = next((x for x in range(w) if not empty[x]), None)
-    if start is None:
+    groups = column_groups(im)
+    if not groups:
         return None
-    end = next((x for x in range(start + 1, w) if empty[x]), w)
-    frame = im.crop((start, 0, end, h))
+    start, end = groups[0]
+    frame = im.crop((start, 0, end, im.height))
     bbox = frame.split()[3].getbbox()
-    return frame.crop(bbox) if bbox else frame
+    return frame.crop(bbox) if bbox else None
 
 
 def fit(img, box, anchor="bottom"):
@@ -222,11 +268,16 @@ def build_units_portraits(raw):
 
 
 def build_units_map(raw):
-    """Существа на карте: первый кадр спрайта в клетке 32×32, индекс = id."""
-    cell = CELL_MAP
+    """Существа на карте: первый кадр спрайта как есть, индекс = id.
+
+    Кадры НЕ уменьшаются: в игре спрайт существа на карте нарисован пиксель
+    в пиксель (Pikeman — 46×60 при клетке 32×32, Titan — 38×48), и вписывание
+    в квадрат 32×32 съедало больше половины деталей: на зуме вместо спрайта
+    было видно мыло. Клетка таблицы — максимальный кадр, кадр лежит в ней
+    **внизу по центру**: существо стоит на клетке, как в игре.
+    """
     max_id = max(UNITS_MAP) + 1
-    out = Image.new("RGBA", (cell * max_id, cell), (0, 0, 0, 0))
-    missing = []
+    frames, missing = {}, []
     for cid, stem in sorted(UNITS_MAP.items()):
         path = None
         for d in UNITS_MAP_DIRS:
@@ -234,27 +285,57 @@ def build_units_map(raw):
             if os.path.exists(candidate):
                 path = candidate
                 break
-        if path is None:
-            missing.append((cid, stem))
-            continue
-        frame = first_frame(path)
+        frame = first_frame(path) if path is not None else None
         if frame is None:
             missing.append((cid, stem))
             continue
-        paste_fit(out, frame, (cid * cell, 0, (cid + 1) * cell, cell))
+        frames[cid] = frame
     if missing:
         print("нет спрайтов на карте: %s" % missing)
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    out = Image.new("RGBA", (cell_w * max_id, cell_h), (0, 0, 0, 0))
+    for cid, frame in frames.items():
+        out.paste(frame, (cid * cell_w + (cell_w - frame.width) // 2,
+                          cell_h - frame.height), frame)
     save(out, os.path.join(DATA, "units_map.png"))
     with open(os.path.join(DATA, "units_map.json"), "w", encoding="utf-8") as fh:
-        json.dump({"cell": cell, "cell_width": cell, "cell_height": cell,
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
                    "count": max_id,
+                   "anchor": "bottom-center",
                    "index": "id существа из сейва",
                    "source": "heroes.thelazy.net Extracted/Sprites/UnitsMap/*",
                    "files": {str(k): "Avw%s.png" % v
                              for k, v in sorted(UNITS_MAP.items())}},
                   fh, ensure_ascii=False, indent=1, sort_keys=True)
         fh.write("\n")
-    return "спрайты на карте: %d существ" % len(UNITS_MAP)
+    return "спрайты на карте: %d существ, клетка %d×%d" % (
+        len(frames), cell_w, cell_h)
+
+
+def build_spell_scroll(raw):
+    """Свиток с заклинанием: клетка = id заклинания, которое лежит в свитке.
+
+    В игре на иконке свитка нарисовано его заклинание, но отдельной выгрузки
+    «свиток с заклинанием N» на вики нет. Берём её из того же спрайтпака —
+    `Spellbon.png` (SoD): полоса 58×64, клетка `i` — заклинание с id `i`.
+    Сверено по именам из `data/spells.json`: 16 — Ice Bolt, 24 — Death Ripple,
+    27 — Shield, 64 — Remove Obstacle, 65 — Clone и т.д.
+    """
+    sheet = Image.open(os.path.join(raw, "Spellbon.png")).convert("RGBA")
+    cw, ch = CELL_SCROLL
+    count = sheet.width // cw
+    save(sheet, os.path.join(DATA, "spell_scroll.png"))
+    with open(os.path.join(DATA, "spell_scroll.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cw, "cell_height": ch,
+                   "count": count,
+                   "index": "id заклинания в свитке (`sub` артефакта 1)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/Spellbon.png",
+                   "note": "у SoD 70 заклинаний (id 0..69) — ровно столько клеток"},
+                  fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "свитки с заклинанием: %d клеток" % count
 
 
 def build_hero_portraits(raw):
@@ -302,6 +383,7 @@ STEPS = (("артефакты", build_art_icons),
          ("портреты существ", build_units_portraits),
          ("существа на карте", build_units_map),
          ("портреты героев", build_hero_portraits),
+         ("свитки с заклинанием", build_spell_scroll),
          ("окно героя", build_hero_ui))
 
 
@@ -317,6 +399,8 @@ def main(argv=None):
                 os.path.join(DATA, "units_portraits.png"),
                 os.path.join(DATA, "units_map.png"),
                 os.path.join(DATA, "hero_portraits.png"),
+                os.path.join(DATA, "spell_scroll.png"),
+                os.path.join(DATA, "spell_scroll.json"),
                 os.path.join(DATA, "heroes.json"),
                 os.path.join(DATA, "hero_ui", "heroqscr.png"),
                 os.path.join(DATA, "hero_ui", "pskill.png"),

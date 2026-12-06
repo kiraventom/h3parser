@@ -1,0 +1,8 @@
+{
+ "cell_height": 64,
+ "cell_width": 58,
+ "count": 70,
+ "index": "id заклинания в свитке (`sub` артефакта 1)",
+ "note": "у SoD 70 заклинаний (id 0..69) — ровно столько клеток",
+ "source": "heroes.thelazy.net Extracted/Sprites/Spellbon.png"
+}
