@@ -7,7 +7,9 @@
 Что откуда берётся (страницы `index.php/Extracted/Sprites/...`):
 
   ArtifactsInventory/<id>.png     иконки артефактов 40×40  -> data/art_icons/
-  Sod-sprites-portraitsLarge.png  портреты существ 58×64   -> data/units_portraits.png
+  <Creature>_portrait.png         портреты существ 58×64   -> data/units_portraits.png
+                                  (по файлу на существо, клетка = id из
+                                   data/creatures.json; см. build_units_portraits)
   UnitsMap/<замок>/Avw*.png       существа на карте        -> data/units_map.png
                                   (первый кадр как есть)
   Mini_Portrait_<существо>.png   существа Bulwark 32×32   -> data/units_map.png
@@ -44,7 +46,9 @@ DATA = os.path.join(os.path.dirname(HERE), "data")
 CELL_PORTRAIT = (58, 64)        # портрет существа/героя, как в игре
 CELL_SCROLL = (58, 64)          # свиток с заклинанием (spellbon)
 ART_SIZE = (40, 40)             # иконка артефакта в инвентаре
-PORTRAITS_MAX = 167             # id существ с портретом в таблице SoD (0..166)
+# Портреты существ — по одному файлу на существо (`<Name>_portrait.png`),
+# id берётся из `data/creatures.json` (см. `creature_portraits`).
+CREATURE_PORTRAIT_DIR = "creature_portraits"
 HERO_PORTRAITS = 144            # 18 классов × 8 героев
 # Классы героев, для которых на вики есть спрайт на карте (AdventureHero):
 # 0–15 — восемь замков SoD, 16–17 — Conflux, 18–19 — Cove, 20–21 — Factory.
@@ -275,21 +279,67 @@ def build_art_icons(raw):
     return "%d иконок артефактов" % n
 
 
+def creature_portraits():
+    """id существа из сейва -> имя для файла `<Name>_portrait.png`.
+
+    id берём из `data/creatures.json` — того же файла, по которому работает
+    `gm1anim` (`tools/gen_creatures.py` собирает его из `vendor/h3sed`). Если
+    его нет — сказать об этом прямо, а не собирать половину таблицы.
+    """
+    path = os.path.join(DATA, "creatures.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            table = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise SystemExit("нужен %s (%s): python3 tools/gen_creatures.py"
+                         % (os.path.relpath(path, os.path.dirname(HERE)), exc))
+    return {int(cid): row["name"] for cid, row in table.items()}
+
+
 def build_units_portraits(raw):
     """Портреты существ 58×64 в одну строку: клетка = id существа.
 
-    На вики это таблица `Sod-sprites-portraitsLarge.png` с шагом 58 px, где
-    первые две клетки — фон и пустой слот, поэтому клетка существа `cid` лежит
-    по смещению `cid + 2`.
+    Каждый портрет берётся **по имени** (`<Name>_portrait.png`, пробелы —
+    подчёркивания) и кладётся в клетку своего id из `data/creatures.json`.
+
+    Раньше вся таблица резалась из общего листа `Sod-sprites-portraitsLarge.png`
+    по смещению `id + 2`, но лист идёт не в том порядке, что id в сейве: в нём
+    нет четырёх пустых id (122, 124, 126, 128), и начиная с Магмы всё съехало.
+    Storm Elemental (127) получал портрет Firebird (130), Energy Elemental
+    (129) — Azure Dragon (132). С именами такой сдвиг невозможен, и заодно
+    появились портреты у существ, которых в листе SoD нет вообще (Cove,
+    Factory, Bulwark, 167+): раньше им доставался мелкий спрайт с карты.
     """
-    sheet = Image.open(os.path.join(raw, "portraitsLarge.png")).convert("RGBA")
+    ids = creature_portraits()
     cw, ch = CELL_PORTRAIT
-    out = Image.new("RGBA", (cw * PORTRAITS_MAX, ch), (0, 0, 0, 0))
-    for cid in range(PORTRAITS_MAX):
-        cell = sheet.crop(((cid + 2) * cw, 0, (cid + 3) * cw, ch))
-        out.paste(cell, (cid * cw, 0))
+    max_id = max(ids) + 1
+    out = Image.new("RGBA", (cw * max_id, ch), (0, 0, 0, 0))
+    missing, resized = [], []
+    for cid, name in sorted(ids.items()):
+        icon = None
+        # у существ, которые есть только в HotA (Bulwark), вики держит файл
+        # с пометкой версии: `Yeti_(HotA)_portrait.png`
+        for stem in (name.replace(" ", "_") + "_portrait.png",
+                     name.replace(" ", "_") + "_(HotA)_portrait.png"):
+            path = os.path.join(raw, CREATURE_PORTRAIT_DIR, stem)
+            try:
+                icon = Image.open(path).convert("RGBA")
+                break
+            except OSError:
+                continue
+        if icon is None:
+            missing.append((cid, name))
+            continue
+        if icon.size != (cw, ch):
+            resized.append((cid, name, icon.size))
+            icon = icon.resize((cw, ch), Image.LANCZOS)
+        out.paste(icon, (cid * cw, 0))
     save(out, os.path.join(DATA, "units_portraits.png"))
-    return "портреты существ: %d клеток" % PORTRAITS_MAX
+    if resized:
+        print("не 58×64 (вписаны): %s" % resized)
+    if missing:
+        print("нет портретов: %s" % missing)
+    return "портреты существ: %d из %d клеток" % (len(ids) - len(missing), max_id)
 
 
 def build_units_map(raw):
