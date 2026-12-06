@@ -1,0 +1,170 @@
+{
+ "anchor": "bottom-center",
+ "cell_height": 141,
+ "cell_width": 196,
+ "count": 26,
+ "index": "имя дефа объекта из сейва (нижний регистр, без .def)",
+ "kinds": {
+  "avsarna0": "booster",
+  "avsaxis0": "booster",
+  "avsclvd0": "booster",
+  "avsclvg0": "booster",
+  "avsclvs0": "booster",
+  "avsgrdn0": "booster",
+  "avslibr0": "booster",
+  "avslibs0": "booster",
+  "avsmarl": "booster",
+  "avsmerc0": "booster",
+  "avsschm0": "booster",
+  "avsschm1": "booster",
+  "avsuniv0": "booster",
+  "avsutop0": "utopia",
+  "avsutopw": "utopia",
+  "avswar20": "booster",
+  "avxbnk10": "bank",
+  "avxbnk20": "bank",
+  "avxbnk30": "bank",
+  "avxbnk40": "bank",
+  "avxbnk50": "bank",
+  "avxbnk60": "bank",
+  "avxbnk70": "bank",
+  "avxbnk80": "bank",
+  "avxbnk90": "bank",
+  "avxtrek0": "booster"
+ },
+ "names": {
+  "avsarna0": {
+   "en": "Arena",
+   "ru": "арена"
+  },
+  "avsaxis0": {
+   "en": "Star Axis",
+   "ru": "звёздная ось"
+  },
+  "avsclvd0": {
+   "en": "Colosseum of the Magi",
+   "ru": "колизей магов"
+  },
+  "avsclvg0": {
+   "en": "Colosseum of the Magi (grass)",
+   "ru": "колизей магов (трава)"
+  },
+  "avsclvs0": {
+   "en": "Colosseum of the Magi (snow)",
+   "ru": "колизей магов (снег)"
+  },
+  "avsgrdn0": {
+   "en": "Garden of Revelation",
+   "ru": "сад Откровения"
+  },
+  "avslibr0": {
+   "en": "Library of Enlightenment",
+   "ru": "библиотека Просвещения"
+  },
+  "avslibs0": {
+   "en": "Library of Enlightenment (snow)",
+   "ru": "библиотека Просвещения (снег)"
+  },
+  "avsmarl": {
+   "en": "Marletto Tower",
+   "ru": "башня Марлетто"
+  },
+  "avsmerc0": {
+   "en": "Mercenary Camp",
+   "ru": "лагерь наёмников"
+  },
+  "avsschm0": {
+   "en": "School of Magic",
+   "ru": "школа магии"
+  },
+  "avsschm1": {
+   "en": "School of Magic (2)",
+   "ru": "школа магии (вариант 2)"
+  },
+  "avsuniv0": {
+   "en": "University",
+   "ru": "университет"
+  },
+  "avsutop0": {
+   "en": "Dragon Utopia",
+   "ru": "утопия драконов"
+  },
+  "avsutopw": {
+   "en": "Dragon Utopia (snow)",
+   "ru": "утопия драконов (снег)"
+  },
+  "avswar20": {
+   "en": "School of War",
+   "ru": "школа войны"
+  },
+  "avxbnk10": {
+   "en": "Cyclops Stockpile",
+   "ru": "склады циклопов"
+  },
+  "avxbnk20": {
+   "en": "Dwarven Treasury",
+   "ru": "сокровищница гномов"
+  },
+  "avxbnk30": {
+   "en": "Griffin Conservatory",
+   "ru": "заповедник грифонов"
+  },
+  "avxbnk40": {
+   "en": "Imp Cache",
+   "ru": "тайник импов"
+  },
+  "avxbnk50": {
+   "en": "Medusa Stores",
+   "ru": "кладовые медуз"
+  },
+  "avxbnk60": {
+   "en": "Naga Bank",
+   "ru": "нага-банк"
+  },
+  "avxbnk70": {
+   "en": "Dragon Fly Hive",
+   "ru": "улей змеиных мух"
+  },
+  "avxbnk80": {
+   "en": "Wolf Raider Picket",
+   "ru": "волчий пикет"
+  },
+  "avxbnk90": {
+   "en": "Experimental Shop",
+   "ru": "экспериментальная мастерская"
+  },
+  "avxtrek0": {
+   "en": "Tree of Knowledge",
+   "ru": "древо знаний"
+  }
+ },
+ "objects": {
+  "avsarna0": 0,
+  "avsaxis0": 1,
+  "avsclvd0": 2,
+  "avsclvg0": 3,
+  "avsclvs0": 4,
+  "avsgrdn0": 5,
+  "avslibr0": 6,
+  "avslibs0": 7,
+  "avsmarl": 8,
+  "avsmerc0": 9,
+  "avsschm0": 10,
+  "avsschm1": 11,
+  "avsuniv0": 12,
+  "avsutop0": 13,
+  "avsutopw": 14,
+  "avswar20": 15,
+  "avxbnk10": 16,
+  "avxbnk20": 17,
+  "avxbnk30": 18,
+  "avxbnk40": 19,
+  "avxbnk50": 20,
+  "avxbnk60": 21,
+  "avxbnk70": 22,
+  "avxbnk80": 23,
+  "avxbnk90": 24,
+  "avxtrek0": 25
+ },
+ "source": "heroes.thelazy.net Extracted/Sprites/AdventureObjects3 (HotA)"
+}

@@ -568,6 +568,84 @@ def test_corpus(label, folder):
           and bare.constBits()[:len(bare.bits())] != image.constBits()[:len(image.bits())],
           "окно отличается от пустого фона")
 
+    # --- диффы с прошлым днём: зелёное/красное, как в игре -----------------
+    # (функционал вернулся после перехода на окно-картинку)
+    winm = gm1gui.hero_window
+    stripped = dict(hero_data)
+    stripped["artifacts"] = []
+    stripped["backpack"] = []
+    stripped["machines"] = []
+    stripped["army_stacks"] = []
+    stripped["skills"] = []
+    prev_stub = dict(stripped)
+    prev_stub["prim"] = [max(0, v - 1) for v in (hero_data.get("prim")
+                                                 or [1, 1, 1, 1])]
+    prev_stub["skills"] = [{"id": 6, "name": "Leadership",
+                            "level": "Basic"}]
+    prev_stub["artifacts"] = []
+    prev_stub["army_stacks"] = []
+    cur_stub = dict(stripped)
+    cur_stub["skills"] = [{"id": 6, "name": "Leadership",
+                           "level": "Expert"}]
+    no_diff = winm.hero_window(cur_stub).convert("RGB")
+    with_diff = winm.hero_window(cur_stub, prev=prev_stub).convert("RGB")
+    stats_diff = ImageChops.difference(no_diff, with_diff)
+    box = stats_diff.crop((0, winm.STAT_SLOTS[0][1],
+                           winm.STAT_SLOTS[3][0] + 44,
+                           winm.STAT_SLOTS[0][1] + 44)).getbbox()
+    check("%s: статы и навыки показывают дифф к прошлому дню" % label,
+          box is not None, "в полосе статов изменений %s" % (box,))
+
+    def has_color(img, box, color, tol=40):
+        """Есть ли в прямоугольнике `box` пиксель близко к `color`."""
+        crop = img.crop(box)
+        px = crop.load()
+        for yy in range(crop.height):
+            for xx in range(crop.width):
+                r, g, b = px[xx, yy][:3]
+                if (abs(r - color[0]) <= tol and abs(g - color[1]) <= tol
+                        and abs(b - color[2]) <= tol):
+                    return True
+        return False
+
+    skill_box = (winm.SKILL_SLOTS[0][0], winm.SKILL_SLOTS[0][1],
+                 winm.SKILL_SLOTS[0][0] + 130, winm.SKILL_SLOTS[0][1] + 44)
+    check("%s: уровень навыка зелёный, если вырос" % label,
+          has_color(with_diff, skill_box, winm.ADD)
+          and not has_color(no_diff, skill_box, winm.ADD, tol=25),
+          "зелёный в без диффа: %s" % has_color(no_diff, skill_box,
+                                                 winm.ADD, tol=25))
+
+    # погибший отряд: спрайт полупрозрачный и «было → 0» красным
+    died_prev = dict(stripped)
+    died_prev["army_stacks"] = [{"creature": 0, "name": "Pikeman",
+                                 "count": 12}]
+    died_cur = dict(stripped)
+    died_cur["army_stacks"] = []
+    died_img = winm.hero_window(died_cur, prev=died_prev).convert("RGB")
+    army_box = (winm.ARMY_LEFT, winm.ARMY_TOP, 671,
+                winm.ARMY_COUNT_Y + 2)
+    check("%s: погибший отряд — полупрозрачный и красное «-> 0»" % label,
+          has_color(died_img, army_box, winm.GONE)
+          and died_img.crop(army_box).tobytes()
+          != winm.hero_window(died_cur).convert("RGB").crop(army_box).tobytes(),
+          "красный в полосе армии")
+
+    # новый артефакт на кукле — зелёная рамка вокруг слота
+    art_cur = dict(stripped)
+    art_cur["artifacts"] = [{"slot": 0, "artifact": 36, "sub": -1,
+                             "name": "Helm of Heavenly Enlightenment"}]
+    art_prev = dict(stripped)
+    art_prev["artifacts"] = []
+    framed = winm.hero_window(art_cur, prev=art_prev).convert("RGB")
+    plain = winm.hero_window(art_cur).convert("RGB")
+    slot0 = winm.SLOT_POS[0]
+    frame_box = (slot0[0], slot0[1], slot0[0] + 44, slot0[1] + 44)
+    check("%s: новый артефакт обведён зелёной рамкой" % label,
+          has_color(framed, frame_box, winm.ADD)
+          and not has_color(plain, frame_box, winm.ADD, tol=25),
+          "рамка слота 0")
+
     # та же картинка без артефактов/армии — окно обязано измениться
     stripped = dict(hero_data)
     stripped["artifacts"] = []
@@ -830,7 +908,10 @@ def test_corpus(label, folder):
     check("%s: space ставит на паузу" % label, not player.playing)
     player.set_index(1)
     player.play()
-    pump(0.05)
+    # 0.2 с, а не 0.05: на медленном кадре (спрайтов в нём стало больше)
+    # первый тик таймера мог не успеть, и `pos` оставался ровно 1.0 - тогда
+    # «день назад» уводил на 0, а не оставался на 1
+    pump(0.2)
     QTest.keyClick(window, Qt.Key.Key_H)
     APP.processEvents()
     check("%s: h во время проигрывания ставит на паузу" % label,

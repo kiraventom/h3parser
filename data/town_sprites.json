@@ -2,9 +2,228 @@
  "anchor": "bottom-center",
  "cell_height": 192,
  "cell_width": 192,
- "count": 49,
+ "count": 54,
+ "flag_anchor_note": "dx, dy от левого-верхнего угла обрезанного спрайта — туда цепляется флаг владельца (верх пустого древка)",
+ "flag_anchors": {
+  "avccasc0": [
+   157,
+   54
+  ],
+  "avccasf0": [
+   157,
+   54
+  ],
+  "avccast0": [
+   98,
+   42
+  ],
+  "avccasx0": [
+   157,
+   54
+  ],
+  "avccasz0": [
+   157,
+   54
+  ],
+  "avccove0": [
+   98,
+   45
+  ],
+  "avccovf0": [
+   90,
+   63
+  ],
+  "avccovx0": [
+   102,
+   40
+  ],
+  "avccovz0": [
+   102,
+   34
+  ],
+  "avcdunf0": [
+   92,
+   27
+  ],
+  "avcdung0": [
+   113,
+   68
+  ],
+  "avcdunx0": [
+   92,
+   27
+  ],
+  "avcdunz0": [
+   92,
+   27
+  ],
+  "avcfacc0": [
+   144,
+   50
+  ],
+  "avcface0": [
+   103,
+   25
+  ],
+  "avcfacf0": [
+   56,
+   75
+  ],
+  "avcfacx0": [
+   143,
+   50
+  ],
+  "avcfacz0": [
+   143,
+   50
+  ],
+  "avcforc0": [
+   112,
+   60
+  ],
+  "avcforf0": [
+   111,
+   69
+  ],
+  "avcforz0": [
+   87,
+   21
+  ],
+  "avcftrc0": [
+   99,
+   44
+  ],
+  "avcftrt0": [
+   92,
+   25
+  ],
+  "avcftrx0": [
+   87,
+   38
+  ],
+  "avchfoc0": [
+   101,
+   0
+  ],
+  "avchfof0": [
+   156,
+   42
+  ],
+  "avchfor0": [
+   93,
+   39
+  ],
+  "avchforx": [
+   104,
+   0
+  ],
+  "avchforz": [
+   104,
+   0
+  ],
+  "avcinfc0": [
+   86,
+   20
+  ],
+  "avcinff0": [
+   96,
+   20
+  ],
+  "avcinft0": [
+   102,
+   81
+  ],
+  "avcinfx0": [
+   118,
+   13
+  ],
+  "avcinfz0": [
+   118,
+   13
+  ],
+  "avcnecc0": [
+   109,
+   38
+  ],
+  "avcnecf0": [
+   108,
+   47
+  ],
+  "avcnecr0": [
+   128,
+   39
+  ],
+  "avcnecx0": [
+   101,
+   14
+  ],
+  "avcnecz0": [
+   105,
+   3
+  ],
+  "avcramc0": [
+   94,
+   27
+  ],
+  "avcramf0": [
+   94,
+   34
+  ],
+  "avcramp0": [
+   94,
+   45
+  ],
+  "avcramx0": [
+   94,
+   27
+  ],
+  "avcramz0": [
+   98,
+   16
+  ],
+  "avcstrc0": [
+   131,
+   63
+  ],
+  "avcstrf0": [
+   158,
+   65
+  ],
+  "avcstro0": [
+   126,
+   41
+  ],
+  "avcstrx0": [
+   120,
+   58
+  ],
+  "avcstrz0": [
+   120,
+   58
+  ],
+  "avctowc0": [
+   90,
+   1
+  ],
+  "avctowf0": [
+   90,
+   1
+  ],
+  "avctowr0": [
+   92,
+   37
+  ],
+  "avctowx0": [
+   90,
+   1
+  ],
+  "avctowz0": [
+   90,
+   1
+  ]
+ },
  "index": "имя дефа города из сейва (нижний регистр, без .def)",
- "source": "heroes.thelazy.net Extracted/Sprites/AdventureObjects1 (файлы Avc<замок><форт>0.png)",
+ "source": "heroes.thelazy.net Extracted/Sprites/AdventureObjects1 и Extracted/Unknown (Factory); файлы Avc<замок><форт>0.png",
  "towns": {
   "avccasc0": 0,
   "avccasf0": 1,
@@ -19,41 +238,46 @@
   "avcdung0": 10,
   "avcdunx0": 11,
   "avcdunz0": 12,
-  "avcforc0": 13,
-  "avcforf0": 14,
-  "avcforz0": 15,
-  "avcftrc0": 16,
-  "avcftrt0": 17,
-  "avcftrx0": 18,
-  "avchfoc0": 19,
-  "avchfof0": 20,
-  "avchfor0": 21,
-  "avchforx": 22,
-  "avchforz": 23,
-  "avcinfc0": 24,
-  "avcinff0": 25,
-  "avcinft0": 26,
-  "avcinfx0": 27,
-  "avcinfz0": 28,
-  "avcnecc0": 29,
-  "avcnecf0": 30,
-  "avcnecr0": 31,
-  "avcnecx0": 32,
-  "avcnecz0": 33,
-  "avcramc0": 34,
-  "avcramf0": 35,
-  "avcramp0": 36,
-  "avcramx0": 37,
-  "avcramz0": 38,
-  "avcstrc0": 39,
-  "avcstrf0": 40,
-  "avcstro0": 41,
-  "avcstrx0": 42,
-  "avcstrz0": 43,
-  "avctowc0": 44,
-  "avctowf0": 45,
-  "avctowr0": 46,
-  "avctowx0": 47,
-  "avctowz0": 48
+  "avcfacc0": 13,
+  "avcface0": 14,
+  "avcfacf0": 15,
+  "avcfacx0": 16,
+  "avcfacz0": 17,
+  "avcforc0": 18,
+  "avcforf0": 19,
+  "avcforz0": 20,
+  "avcftrc0": 21,
+  "avcftrt0": 22,
+  "avcftrx0": 23,
+  "avchfoc0": 24,
+  "avchfof0": 25,
+  "avchfor0": 26,
+  "avchforx": 27,
+  "avchforz": 28,
+  "avcinfc0": 29,
+  "avcinff0": 30,
+  "avcinft0": 31,
+  "avcinfx0": 32,
+  "avcinfz0": 33,
+  "avcnecc0": 34,
+  "avcnecf0": 35,
+  "avcnecr0": 36,
+  "avcnecx0": 37,
+  "avcnecz0": 38,
+  "avcramc0": 39,
+  "avcramf0": 40,
+  "avcramp0": 41,
+  "avcramx0": 42,
+  "avcramz0": 43,
+  "avcstrc0": 44,
+  "avcstrf0": 45,
+  "avcstro0": 46,
+  "avcstrx0": 47,
+  "avcstrz0": 48,
+  "avctowc0": 49,
+  "avctowf0": 50,
+  "avctowr0": 51,
+  "avctowx0": 52,
+  "avctowz0": 53
  }
 }

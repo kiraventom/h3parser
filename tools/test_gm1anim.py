@@ -314,14 +314,19 @@ def run_corpus(label, saves_dir):
           % (hero_spr.size if hero_spr else None, hero_classes, hero_drawn,
              len(town_drawn), len(town_defs)))
     # без этих спрайтов рисуются прежние кружки и квадраты
-    saved = (gm1anim.hero_map_sprite, gm1anim.town_map_sprite)
+    saved = (gm1anim.hero_map_sprite, gm1anim.town_map_sprite,
+             gm1anim.vw_icon)
     try:
         gm1anim.hero_map_sprite = lambda _cls, _k: None
         gm1anim.town_map_sprite = lambda _name, _k: None
+        # мелкий масштаб теперь рисуется иконками «просмотра мира» — без них
+        # включается прежний кружок/квадрат
+        gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
         gm1anim._SPRITES.clear()
         no_units = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
     finally:
-        gm1anim.hero_map_sprite, gm1anim.town_map_sprite = saved
+        (gm1anim.hero_map_sprite, gm1anim.town_map_sprite,
+         gm1anim.vw_icon) = saved
         gm1anim._SPRITES.clear()
     check("[%s] 3h3. без спрайтов герой — кружок, город — квадрат" % tag,
           hashlib.md5(no_units.tobytes()).hexdigest()
@@ -353,18 +358,126 @@ def run_corpus(label, saves_dir):
           % (mine_resources, drawn, sorted(t for t in mine_terrains if t),
              flag.size if flag else None))
     # без спрайтов шахт рисуется прежний кружок с иконкой ресурса
-    saved = (gm1anim.mine_map_sprite, gm1anim.flag_sprite)
+    saved = (gm1anim.mine_map_sprite, gm1anim.flag_sprite, gm1anim.vw_icon)
     try:
         gm1anim.mine_map_sprite = lambda _r, _t, _k: None
+        gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
         gm1anim._SPRITES.clear()
         no_mines = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
         gm1anim.mine_map_sprite = saved[0]
+        gm1anim.vw_icon = saved[2]
         gm1anim.flag_sprite = lambda _o, _h: None
         gm1anim._SPRITES.clear()
         no_flags = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
     finally:
-        gm1anim.mine_map_sprite, gm1anim.flag_sprite = saved
+        (gm1anim.mine_map_sprite, gm1anim.flag_sprite,
+         gm1anim.vw_icon) = saved
         gm1anim._SPRITES.clear()
+    # 3h6. жилища рисуются спрайтами по дефу из сейва (`avgpike0.def` …)
+    dwell_defs = sorted({d["sprite"] for day in days for d in day["dwellings"]
+                         if d.get("sprite")})
+    dwell_drawn = [d for d in dwell_defs
+                   if gm1anim.dwelling_map_sprite(d, 0.5) is not None]
+    check("[%s] 3h6. жилища — спрайтами по дефу, а не ромбом" % tag,
+          dwell_defs and len(dwell_drawn) == len(dwell_defs)
+          and gm1anim.dwelling_map_sprite("nonexistent.def", 0.5) is None,
+          "жилищ %d, из них со спрайтом %d"
+          % (len(dwell_defs), len(dwell_drawn)))
+    saved = gm1anim.dwelling_map_sprite
+    try:
+        gm1anim.dwelling_map_sprite = lambda _n, _k: None
+        gm1anim._SPRITES.clear()
+        no_dwell = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+    finally:
+        gm1anim.dwelling_map_sprite = saved
+        gm1anim._SPRITES.clear()
+    full_big = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+    check("[%s] 3h7. без спрайтов жилищ — прежний ромб" % tag,
+          hashlib.md5(no_dwell.tobytes()).hexdigest()
+          != hashlib.md5(full_big.tobytes()).hexdigest(),
+          "кадр со спрайтами жилищ и без них различается")
+
+    # 3h8. сокровищницы, утопия и качалки попадают в день и рисуются спрайтом
+    kinds = sorted({o["kind"] for day in days for o in day.get("objects") or ()})
+    obj_defs = sorted({o["def"] for day in days for o in day.get("objects") or ()})
+    obj_drawn = [d for d in obj_defs
+                 if gm1anim.object_map_sprite(d, 0.5) is not None]
+    check("[%s] 3h8. важные объекты — в дне и со спрайтом" % tag,
+          {"bank", "utopia", "booster"} <= set(kinds)
+          and len(obj_drawn) == len(obj_defs)
+          and gm1anim.object_map_sprite("nonexistent", 0.5) is None
+          and all(gm1anim.object_info(d) for d in obj_defs),
+          "категории %s, дефов %d, со спрайтом %d"
+          % (kinds, len(obj_defs), len(obj_drawn)))
+    saved = gm1anim.object_map_sprite
+    try:
+        gm1anim.object_map_sprite = lambda _n, _k: None
+        gm1anim._SPRITES.clear()
+        no_obj = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+    finally:
+        gm1anim.object_map_sprite = saved
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h9. без спрайтов объектов их не видно" % tag,
+          hashlib.md5(no_obj.tobytes()).hexdigest()
+          != hashlib.md5(full_big.tobytes()).hexdigest(),
+          "кадр с объектами и без них различается")
+
+    # 3h10. мелкий масштаб — иконки «просмотра мира» (VwSymbol): город, герой,
+    # шахты по ресурсу, каждая в цвете владельца (8 наборов)
+    meta = gm1anim.vw_icons()
+    owner_icons = [gm1anim.vw_icon("town", p, 16) for p in range(8)]
+    mine_icons = [gm1anim.vw_icon("mine_%s" % r, 0, 16)
+                  for r in ("wood", "mercury", "ore", "sulfur", "crystal",
+                            "gem", "gold")]
+    check("[%s] 3h10. иконки просмотра мира: 9 на игрока, 8 наборов" % tag,
+          meta.get("per_player") == 9 and meta.get("players") == 8
+          and all(i is not None for i in owner_icons)
+          and len({i.tobytes() for i in owner_icons if i}) == 8
+          and all(i is not None for i in mine_icons)
+          and gm1anim.vw_icon("nonexistent", 0, 16) is None,
+          "per_player %s, наборов %s, иконки шахт %s"
+          % (meta.get("per_player"), meta.get("players"), len(mine_icons)))
+    saved = gm1anim.vw_icon
+    try:
+        gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
+        gm1anim._SPRITES.clear()
+        no_icons = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+    finally:
+        gm1anim.vw_icon = saved
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h11. без иконок на мелком масштабе — спрайты" % tag,
+          hashlib.md5(no_icons.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          "кадр с иконками и без них различается")
+
+    # 3h12. флаг цепляется за пустое древко: якоря есть у всех городов,
+    # шахт и жилищ и лежат внутри спрайта
+    bad = []
+    town_anch = gm1anim.flag_anchors("town_sprites")
+    mine_anch = gm1anim.flag_anchors("mine_sprites")
+    dwell_anch = gm1anim.flag_anchors("dwelling_sprites")
+    # проверяем только те города, у которых спрайт есть: цитадели Dungeon
+    # и городов Bulwark на вики нет — у них остаётся квадрат (см. data/README)
+    table = gm1anim.town_sprites()
+    for name in town_defs:
+        stem = name.lower().replace(".def", "")
+        if stem not in table:
+            continue
+        spr = gm1anim.town_map_sprite(name, 1.0)
+        anc = town_anch.get(stem)
+        if spr is None or anc is None or not (0 <= anc[0] < spr.width
+                                               and 0 <= anc[1] < spr.height):
+            bad.append(("город", name, anc))
+    for d in dwell_defs:
+        spr = gm1anim.dwelling_map_sprite(d, 1.0)
+        anc = dwell_anch.get(d.lower().replace(".def", ""))
+        if spr is None or anc is None or not (0 <= anc[0] < spr.width
+                                               and 0 <= anc[1] < spr.height):
+            bad.append(("жилище", d, anc))
+    check("[%s] 3h12. у города и жилища якорь флага внутри спрайта" % tag,
+          not bad and mine_anch,
+          "мимо: %s, якорей шахт %d" % (bad[:3], len(mine_anch)))
+
     check("[%s] 3h5. без спрайтов шахт — прежний кружок, без флагов — без них"
           % tag,
           hashlib.md5(no_mines.tobytes()).hexdigest()
