@@ -1056,7 +1056,8 @@ class PlayerView(QWidget):
                         Popup().add(seg("артефакт: %s" % a["name"])))
             if "monsters" in self.anim.show:
                 for a in day["monsters"]:
-                    if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                    if (a["z"] != lvl or not 0 <= a["x"] < w
+                            or not 0 <= a["y"] < w):
                         continue
                     text = "монстр: %s" % a["name"]
                     if a.get("count"):
