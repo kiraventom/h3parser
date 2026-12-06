@@ -36,6 +36,7 @@ import gm1anim
 BG_PATH = os.path.join(gm1anim.HERO_UI_DIR, "heroqscr.png")
 PSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "pskill.png")
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
+SECSKILL_FIRST = 1                # в таблице Secsk32 первая клетка — пустая
 
 SIZE = (671, 586)                 # размер фона Heroscr3.png
 CELL = 44                         # сторона слота куклы на фоне
@@ -162,6 +163,20 @@ def _sheet(path):
         except OSError:
             cache[path] = None
     return cache[path]
+
+
+def _secskill_cell(sid, level):
+    """Клетка таблицы `Secsk32` для навыка `sid` уровня `level`.
+
+    Таблица начинается с одной пустой клетки (рамка «навыка нет»), и только
+    потом идут тройки skill × уровень: Pathfinding 1–3, Archery 4–6 и т. д.
+    Без этой единицы иконка съезжала на предыдущий навык/уровень: у Магии
+    земли была иконка Магии воды, у продвинутой Мудрости — базовая.
+    У `Runes` (29) клеток в таблице нет (она кончается на 87) — тогда None,
+    и слот остаётся фоном, а название навыка всё равно подписано.
+    """
+    step = {"Basic": 0, "Advanced": 1, "Expert": 2}.get(level, 0)
+    return SECSKILL_FIRST + 3 * sid + step
 
 
 def _icon_cell(sheet, index, size, count=None):
@@ -307,10 +322,8 @@ def hero_window(hero, spells_total=None):
     for i, skill in enumerate((hero.get("skills") or [])[:len(SKILL_SLOTS)]):
         slot = SKILL_SLOTS[i]
         level = skill.get("level")
-        step = {"Basic": 0, "Advanced": 1, "Expert": 2}.get(level, 0)
-        icon = _icon_cell(secskill, skill.get("id", 0) * 3 + step, SKILL_ICON)
-        if icon is None:
-            icon = _icon_cell(secskill, skill.get("id", 0) * 3, SKILL_ICON)
+        icon = _icon_cell(secskill, _secskill_cell(skill.get("id", 0), level),
+                          SKILL_ICON)
         _paste(canvas, icon, slot)
         # подписи справа от иконки, как в игре: уровень сверху, название снизу
         if level:

@@ -676,6 +676,27 @@ def test_corpus(label, folder):
                   "skills": [{"id": 24, "level": "Expert"}]}) == 300,
           "200 / 240 / 270 / 300")
 
+    # 6. иконка вторичного навыка — клетка его собственного навыка и уровня.
+    #    Таблица `Secsk32` начинается с одной пустой клетки, поэтому без +1
+    #    иконка съезжала на предыдущий навык/уровень: у Магии земли была
+    #    иконка Магии воды, у продвинутой Мудрости — базовая.
+    cell_of = win._secskill_cell
+    sheet = win._sheet(win.SECSKILL_PATH)
+    icons = {}
+    for sid in (0, 1, 7, 15, 16, 17, 28):
+        for lvl in ("Basic", "Advanced", "Expert"):
+            icons[(sid, lvl)] = win._icon_cell(sheet, cell_of(sid, lvl),
+                                               win.SKILL_ICON)
+    check("%s: иконка навыка = 1 + 3×id + уровень в таблице Secsk32" % label,
+          cell_of(17, "Basic") == 52 and cell_of(16, "Basic") == 49
+          and cell_of(7, "Advanced") == 23 and cell_of(1, "Advanced") == 5
+          and cell_of(0, "Expert") == 3
+          and cell_of(28, "Expert") == 87
+          and all(i is not None for i in icons.values())
+          and icons[(17, "Basic")].tobytes() != icons[(16, "Basic")].tobytes()
+          and icons[(7, "Basic")].tobytes() != icons[(7, "Advanced")].tobytes(),
+          "земля 52, вода 49, мудрость 23, стрельба 5")
+
     # наведение мышью реально показывает окно, а не текст
     point = hero_item["rect"].center()
     screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),

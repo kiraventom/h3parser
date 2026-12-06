@@ -454,6 +454,36 @@ def run_corpus(tag):
     for b in bad[:5]:
         print("      ", b)
 
+    # 12b. навыки идут в том порядке, в каком их рисует окно героя:
+    #      массив `skill_order` (+1118) — значение 1-based на id навыка.
+    #      Раньше брался порядок по возрастанию id, и в окне навыки стояли
+    #      не так, как в игре.
+    bad = []
+    order_checked = 0
+    for name, res in parsed.items():
+        off = gm1props.HERO_FIELDS["skill_order"]
+        for h in res["heroes"]["list"]:
+            rec = res["raw"][h["offset"]:h["offset"] + res["heroes"]["size"]]
+            levels = rec[gm1props.HERO_FIELDS["skill_levels"]:][:gm1props.HERO_SKILLS]
+            order = rec[off:off + gm1props.HERO_SKILLS]
+            have = [i for i, lv in enumerate(levels) if lv]
+            if len(have) < 2:
+                continue
+            if sorted(order[i] for i in have) != list(range(1, len(have) + 1)):
+                bad.append("%s: слот %d — порядок навыков не перестановка"
+                           % (name, h["slot"]))
+                continue
+            want = [i for _, i in sorted((order[i], i) for i in have)]
+            if [s["id"] for s in h["skills"]] != want:
+                bad.append("%s: слот %d — навыки %s вместо %s"
+                           % (name, h["slot"],
+                              [s["id"] for s in h["skills"]], want))
+            order_checked += 1
+    check("[%s] 12b. навыки идут в порядке окна героя (skill_order)" % tag,
+          not bad, "" if bad else "героев с 2+ навыками: %d" % order_checked)
+    for b in bad[:5]:
+        print("      ", b)
+
     # 13. два уровня
     bad = []
     limits = cfg["terrain_levels"]
