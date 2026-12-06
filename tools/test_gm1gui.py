@@ -21,7 +21,21 @@
      за границы не выходит;
   8. ошибки папки (нет папки, один сейв) показываются, окно остаётся пустым;
   9. шрифт кадра — встроенный Inter с живой кириллицей, а не квадратики;
-     таймлапс не стартует сам (только с `--play`).
+     таймлапс не стартует сам (только с `--play`);
+
+и то, что добавилось вместе с зумом, диффами и мышиным управлением:
+
+ 10. графики строятся по максимуму **к этому дню**, а точки размечены номерами
+     дней и лежат внутри своего поля;
+ 11. подсказки: зелёное добавленное, красное исчезнувшее, у отряда, которого
+     стало меньше, красное только число, исчезнувший отряд зачёркнут; в первый
+     день цветов нет, плоский текст подсказки — без разметки;
+ 12. наведение на точку графика показывает её значение (день, игрок, число);
+ 13. зум колесом держит точку под курсором, панель при этом не двигается,
+     перетаскивание двигает карту, двойной клик возвращает 1:1, попадание
+     в объект после зума остаётся точным;
+ 14. клик по полосе дней перематывает партию, а подписи `h`/`l`/`g`/`G`/`b`/
+     `a`/`m`/`пробел` внизу работают как одноимённые клавиши.
 """
 import os
 import sys
@@ -44,7 +58,7 @@ import gm1map                                                        # noqa: E40
 import gm1timeline                                                   # noqa: E402
 
 try:
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QPushButton
 except ImportError:
@@ -739,6 +753,413 @@ def test_animation(label, folder):
     pump(0.1)
 
 
+# ---------------------------------------------------------------------------
+# Новое: масштаб графиков, наведение по точкам, зум/пан, диффы, мышь
+# ---------------------------------------------------------------------------
+def screen_of(player, frame_point):
+    """Точка кадра на карте -> точка холста (зум, пан и сжатие кадра)."""
+    rect = player._map_rect()
+    sx, sy = player._map_scale()
+    return QPoint(int(round(rect.x() - player.pan.x() + frame_point.x() * sx)),
+                  int(round(rect.y() - player.pan.y()
+                            + (frame_point.y() - player.anim.header_h) * sy)))
+
+
+def screen_of_panel(player, frame_point):
+    """Точка кадра на панели -> точка холста (панель не зумится)."""
+    return QPoint(int(round(player._frame_rect.x()
+                            + frame_point.x() * player._factor)),
+                  int(round(player._frame_rect.y()
+                            + frame_point.y() * player._factor_y)))
+
+
+def test_chart_scale():
+    """Графики — по максимуму к этому дню, а не по всей партии."""
+    folder = CORPUS[0][1]
+    days = [gm1anim.extract_day(p) for p in gm1gui.list_saves(folder)]
+    anim = gm1anim.Anim(days, scale=2)
+    fields = {"gold": "gold_per", "towns": "towns_per",
+              "strength": "army_power_per", "power": "power_per"}
+    ok = True
+    details = []
+    for i in range(len(days)):
+        anim.frame(i)
+        charts = {c["key"]: c for c in anim.charts}
+        for key, field in fields.items():
+            want = max(max(d[field]) for d in days[:i + 1]) or 1
+            got = charts[key]["peak"]
+            if abs(got - want) > 1e-6:
+                ok = False
+                details.append("день %d, %s: %s вместо %s"
+                               % (i + 1, key, got, want))
+    check("графики: пик = максимум к этому дню, а не за всю партию", ok,
+          "; ".join(details[:3]))
+
+    # тот самый случай из тикета: к концу партии максимум вырос
+    anim.frame(0)
+    first = {c["key"]: c["peak"] for c in anim.charts}
+    anim.frame(len(days) - 1)
+    last = {c["key"]: c["peak"] for c in anim.charts}
+    check("графики: на первом дне пик меньше, чем на последнем",
+          last["gold"] > first["gold"] and last["strength"] > first["strength"],
+          "золото %.0f → %.0f" % (first["gold"], last["gold"]))
+
+    chart = anim.charts[0]
+    day_numbers = sorted({p[1] for p in chart["points"]})
+    check("графики: точки размечены номерами дней",
+          day_numbers == list(range(1, len(days) + 1)), str(day_numbers))
+    point = [p for p in chart["points"] if p[0] == 0 and p[1] == 1][0]
+    check("графики: значение точки — данные этого дня и игрока",
+          point[2] == days[0]["gold_per"][0],
+          "%s вместо %s" % (point[2], days[0]["gold_per"][0]))
+    # точка лежит внутри своего поля, а не за рамкой
+    x, y, w, h = chart["rect"]
+    check("графики: координаты точек попадают в поле графика",
+          all(x <= p[3] <= x + w and y <= p[4] <= y + h
+              for p in chart["points"]),
+          "поле %s" % (chart["rect"],))
+
+
+def test_popup_diff():
+    """Подсказки: зелёное добавленное, красное исчезнувшее, зачёркнутый отряд."""
+    add, gone = gm1gui.ADD_COLOR, gm1gui.GONE_COLOR
+
+    def colored(items, color):
+        """Тексты именно покрашенных кусков (не всей строки списка)."""
+        return [piece[0] for item in items for piece in item
+                if piece[1] == color]
+
+    def struck(items):
+        return [gm1gui.line_text(item) for item in items
+                if any(piece[2] for piece in item)]
+
+    prev = [{"name": "Pikeman", "count": 20}, {"name": "Archer", "count": 10}]
+    now = [{"name": "Pikeman", "count": 12}, {"name": "Griffin", "count": 4}]
+    items = gm1gui.stack_items(now, prev)
+    check("подсказки: стало меньше существ — красным только число",
+          [piece[0] for piece in items[0] if piece[1] == gone] == ["12"],
+          str(items[0]))
+    check("подсказки: название уменьшившегося отряда не красное",
+          [piece[1] for piece in items[0]] == [gone, None],
+          str(items[0]))
+    check("подсказки: добавленный отряд — зелёным целиком",
+          colored(items, add) == ["4 Griffin"], str(colored(items, add)))
+    check("подсказки: исчезнувший отряд красный и зачёркнутый",
+          struck(items) == ["10 Archer"], str(struck(items)))
+    check("подсказки: исчезнувший отряд тоже красный",
+          colored(items, gone) == ["12", "10 Archer"], str(colored(items, gone)))
+    check("подсказки: без прошлого дня цветов нет",
+          all(piece[1] is None and not piece[2]
+              for item in gm1gui.stack_items(now, None) for piece in item))
+
+    skills = gm1gui.skill_items(
+        [{"name": "Pathfinding", "level": "Expert"},
+         {"name": "Logistics", "level": "Basic"}],
+        [{"name": "Pathfinding", "level": "Advanced"},
+         {"name": "Wisdom", "level": "Basic"}])
+    check("подсказки: навык вырос в уровне — зелёным, пропавший — красным",
+          colored(skills, add) == ["Pathfinding (Expert)",
+                                   "Logistics (Basic)"]
+          and colored(skills, gone) == ["Wisdom (Basic)"],
+          "%s / %s" % (colored(skills, add), colored(skills, gone)))
+    skills = gm1gui.skill_items([{"name": "Pathfinding", "level": "Basic"}],
+                                [{"name": "Pathfinding", "level": "Expert"}])
+    check("подсказки: упавший уровень навыка — красным",
+          colored(skills, gone) == ["Pathfinding (Basic)"],
+          str(colored(skills, gone)))
+
+    arts = gm1gui.artifact_items([{"slot_name": "шлем", "name": "A"}],
+                                 [{"slot_name": "плащ", "name": "B"}])
+    check("подсказки: новый артефакт зелёным, снятый красным",
+          colored(arts, add) == ["шлем — A"]
+          and colored(arts, gone) == ["плащ — B"],
+          "%s / %s" % (colored(arts, add), colored(arts, gone)))
+    spells = gm1gui.spell_items(["Haste", "Slow"], ["Haste", "Bless"])
+    check("подсказки: новое заклинание зелёным, пропавшее красным",
+          colored(spells, add) == ["Slow"]
+          and colored(spells, gone) == ["Bless"],
+          "%s / %s" % (colored(spells, add), colored(spells, gone)))
+
+    stats = gm1gui.stat_segments([2, 3, 1, 2], [2, 2, 1, 3])
+    check("подсказки: выросший стат зелёным, упавший красным",
+          [piece[1] for piece in stats if piece[0].isdigit()]
+          == [None, add, None, gone],
+          str([(piece[0], piece[1]) for piece in stats]))
+    check("подсказки: статы без прошлого дня — без цветов",
+          all(piece[1] is None
+              for piece in gm1gui.stat_segments([2, 3, 1, 2], None)))
+
+    popup = gm1gui.Popup().add(gm1gui.seg("a"), gm1gui.seg("b", add),
+                               gm1gui.seg("c", gone, True))
+    check("подсказки: html несёт цвет и зачёркивание, текст — без разметки",
+          ('color:%s' % add) in popup.html and "<s>" in popup.html
+          and popup.text == "abc" and "<" not in popup.text,
+          popup.html)
+
+    hero = {"name": "X", "hero_id": 1, "owner": 0, "level": 1, "army": 5,
+            "prim": [1, 1, 1, 1],
+            "army_stacks": [{"name": "Pikeman", "count": 5}],
+            "artifacts": [], "backpack": [], "artifacts_total": 0,
+            "skills": [], "spells": []}
+    plain = gm1gui.hero_popup(hero)
+    check("подсказки: в первый день сравнивать не с чем — цветов нет",
+          "color:" not in plain.html and "герой X (слот 1)" in plain.text,
+          plain.html)
+
+    town = {"name": "Замок", "type": 0, "owner": 0, "buildings_count": 3,
+            "buildings_names": ["Fort", "Marketplace"],
+            "garrison": [{"name": "Archer", "count": 9}]}
+    before = {"garrison": [{"name": "Archer", "count": 20},
+                           {"name": "Griffin", "count": 2}]}
+    popup = gm1gui.town_popup(town, before)
+    check("подсказки: у города в гарнизоне красное число и зачёркнутый отряд",
+          ("<span style=\"color:%s\">9</span>" % gone) in popup.html
+          and "<s>" in popup.html
+          and gm1gui.GONE_COLOR in popup.html,
+          popup.html)
+
+
+def test_live_diff(label, folder):
+    """На реальных сейвах: изменения с прошлого дня видны в подсказках."""
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] диффы: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(len(player.days) - 1)
+    pump(0.05)
+    player._frame()
+    APP.processEvents()
+    hot = player._hotspots()
+    check("[%s] диффы: плоский текст подсказок без разметки" % label,
+          all("<span" not in item["text"] and "<br>" not in item["text"]
+              for item in hot))
+    heroes = [item for item in hot if item["kind"] == "hero"]
+    changed = [item for item in heroes if "color:" in item["html"]]
+    check("[%s] диффы: в подсказке героя видно, что изменилось" % label,
+          bool(changed), "героев с цветом: %d из %d" % (len(changed), len(heroes)))
+    towns = [item for item in hot if item["kind"] == "town"]
+    check("[%s] диффы: подсказка города сравнивается с прошлым днём" % label,
+          all("гарнизон: " in item["text"] for item in towns))
+
+    player.set_index(0)
+    pump(0.05)
+    player._frame()
+    APP.processEvents()
+    check("[%s] диффы: в первый день цветов нет" % label,
+          all("color:" not in item["html"] for item in player._hotspots()))
+    window.close()
+    pump(0.1)
+
+
+def test_chart_hover(label, folder):
+    """Наведение на точку графика показывает её значение."""
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] наведение на график: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(len(player.days) - 1)
+    pump(0.05)
+    player._frame()
+    APP.processEvents()
+    chart = [c for c in player.anim.charts if c["key"] == "gold"][0]
+    _player, day_no, value, px, py = chart["points"][0]
+    screen = screen_of_panel(player, QPointF(px, py))
+    hit = player._chart_hit(screen)
+    check("[%s] наведение на точку графика находит именно её" % label,
+          hit is not None and hit["chart"]["key"] == "gold"
+          and hit["day"] == day_no and abs(hit["value"] - value) < 1e-6,
+          str(hit and (hit["chart"]["key"], hit["day"], hit["value"])))
+    QTest.mouseMove(player, screen)
+    wait_for(lambda: player._hover_text is not None, timeout=2.0)
+    text = player._hover_text or ""
+    check("[%s] подсказка точки: график, день, игрок и значение" % label,
+          "день %d" % day_no in text and "золото" in text
+          and gm1anim.PLAYER_NAMES[hit["player"]] in text
+          and "%d" % int(round(value)) in text,
+          text.replace("\n", " / "))
+    QTest.mouseMove(player, QPoint(2, 2))
+    wait_for(lambda: player._chart_hover is None, timeout=2.0)
+    check("[%s] вне точек графика подсказка снимается" % label,
+          player._chart_hover is None and player._hover is None)
+    window.close()
+    pump(0.1)
+
+
+def test_zoom(label, folder):
+    """Зум колесом и пан мышью двигают карту, панель стоит на месте."""
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] зум: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(1)
+    pump(0.05)
+    player._frame()
+    APP.processEvents()
+
+    frame_rect = QRectF(player._frame_rect)
+    map_rect = player._map_rect()
+    target = map_rect.center().toPoint()
+    point_before = player._map_point(target)
+    check("[%s] зум: колесо приближает карту" % label,
+          player.zoom_at(target, 1.5) and player.zoom > 1.0,
+          "зум %.2f" % player.zoom)
+    point_after = player._map_point(target)
+    check("[%s] зум: точка под курсором остаётся на месте" % label,
+          abs(point_after.x() - point_before.x()) <= 1.5
+          and abs(point_after.y() - point_before.y()) <= 1.5,
+          "%.1f,%.1f → %.1f,%.1f" % (point_before.x(), point_before.y(),
+                                     point_after.x(), point_after.y()))
+    pump(0.05)
+    check("[%s] зум: панель с датой и графиками не двигается" % label,
+          QRectF(player._frame_rect) == frame_rect
+          and player._map_rect().width() == map_rect.width(),
+          "%s vs %s" % (player._frame_rect, frame_rect))
+    check("[%s] зум: карта рисуется крупнее кадра" % label,
+          player._map_scale()[0] > player._factor,
+          "%.2f против %.2f" % (player._map_scale()[0], player._factor))
+
+    # пан мышью: зажать карту и потянуть
+    center = player._map_rect().center().toPoint()
+    pan_before = QPointF(player.pan)
+    QTest.mousePress(player, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.NoModifier, center)
+    dragging = player._dragging
+    QTest.mouseMove(player, center - QPoint(40, 25))
+    QTest.mouseRelease(player, Qt.MouseButton.LeftButton,
+                       Qt.KeyboardModifier.NoModifier, center - QPoint(40, 25))
+    moved = (player.pan - pan_before).manhattanLength()
+    check("[%s] зум: перетаскивание мышью двигает карту" % label,
+          dragging and moved > 0 and not player._dragging,
+          "сдвиг %.1f px" % moved)
+
+    # попадание в объект после зума — по той же трансформации: берём героя
+    # или город (верхние слои), в чьей точке попадание возвращает его самого
+    found = None
+    visible = 0
+    for item in player._hotspots():
+        if item["kind"] not in ("hero", "town"):
+            continue
+        point = screen_of(player, QPointF(item["rect"].center()))
+        if not player._map_rect().contains(QPointF(point)):
+            continue
+        visible += 1
+        got = player._hit(point)
+        if got is not None and got["text"] == item["text"]:
+            found = item
+            break
+    check("[%s] зум: попадание в объект остаётся точным" % label,
+          found is not None, "видимых героев/городов: %d" % visible)
+
+    QTest.mouseDClick(player, Qt.MouseButton.LeftButton,
+                      Qt.KeyboardModifier.NoModifier, center)
+    APP.processEvents()
+    check("[%s] зум: двойной клик возвращает масштаб 1:1" % label,
+          player.zoom == 1.0 and player.pan.isNull(),
+          "зум %.2f, пан %s" % (player.zoom, player.pan))
+    window.close()
+    pump(0.1)
+
+
+def test_mouse_controls(label, folder):
+    """Полоса дней и подписи-ссылки внизу: управление одной мышью."""
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] мышь: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(0)
+    slider = window.bar.progress
+    last = len(player.days) - 1
+    check("[%s] мышь: полоса дней — свой виджет, а не прогресс-бар" % label,
+          isinstance(slider, gm1gui.DaySlider), type(slider).__name__)
+
+    def click(x):
+        QTest.mouseClick(slider, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier,
+                         QPoint(x, slider.height() // 2))
+        APP.processEvents()
+
+    click(slider.width() - 1)
+    check("[%s] мышь: клик в конец полосы — последний день" % label,
+          player.idx == last and not player.playing, "idx %d" % player.idx)
+    click(0)
+    check("[%s] мышь: клик в начало полосы — первый день" % label,
+          player.idx == 0, "idx %d" % player.idx)
+    middle = slider.width() // 2
+    click(middle)
+    check("[%s] мышь: клик в середину полосы — день по этой точке" % label,
+          player.idx == slider.day_at(middle) - 1,
+          "idx %d, ждали %d" % (player.idx, slider.day_at(middle) - 1))
+
+    text = window.bar.hints.text()
+    check("[%s] мышь: подписи h/l, g/G и b — ссылки" % label,
+          all('href="%s"' % code in text
+              for code in ("prev", "next", "first", "last", "levels")),
+          text[:80])
+
+    player.set_index(0)
+    window.bar.hints.linkActivated.emit("next")
+    APP.processEvents()
+    check("[%s] мышь: клик по «l — день вперёд» листает вперёд" % label,
+          player.idx == 1, "idx %d" % player.idx)
+    window.bar.hints.linkActivated.emit("prev")
+    APP.processEvents()
+    check("[%s] мышь: клик по «h — день назад» листает назад" % label,
+          player.idx == 0, "idx %d" % player.idx)
+    window.bar.hints.linkActivated.emit("last")
+    APP.processEvents()
+    check("[%s] мышь: клик по «G — последний день»" % label,
+          player.idx == last, "idx %d" % player.idx)
+    window.bar.hints.linkActivated.emit("first")
+    APP.processEvents()
+    check("[%s] мышь: клик по «g — первый день»" % label,
+          player.idx == 0, "idx %d" % player.idx)
+
+    # b — уровни по кругу, a/m — слои, пробел — пауза/играть
+    levels_before = player.level_opt
+    window.bar.hints.linkActivated.emit("levels")
+    APP.processEvents()
+    if player.days[0]["levels"] > 1:
+        check("[%s] мышь: клик по «b — уровни» переключает уровень" % label,
+              player.level_opt != levels_before,
+              "%s → %s" % (levels_before, player.level_opt))
+        while player.level_opt != "both":
+            window.bar.hints.linkActivated.emit("levels")
+            APP.processEvents()
+    else:
+        check("[%s] мышь: у одноуровневой карты «b» ничего не ломает" % label,
+              player.level_opt == levels_before)
+    show_before = set(player.show)
+    window.bar.hints.linkActivated.emit("artifacts")
+    APP.processEvents()
+    toggled = "artifacts" in show_before and "artifacts" not in player.show
+    window.bar.hints.linkActivated.emit("artifacts")
+    APP.processEvents()
+    check("[%s] мышь: клик по «a — артефакты» выключает и включает слой" % label,
+          toggled and player.show == show_before and
+          "артефакты: вкл" in window.bar.hints.text())
+    window.bar.hints.linkActivated.emit("toggle")
+    APP.processEvents()
+    playing = player.playing
+    window.bar.hints.linkActivated.emit("toggle")
+    APP.processEvents()
+    check("[%s] мышь: клик по «пробел — пауза» играет и ставит на паузу" % label,
+          playing and not player.playing)
+    window.close()
+    pump(0.1)
+
+
 def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
@@ -749,6 +1170,8 @@ def main():
     test_empty_window()
     test_autoplay()
     test_errors()
+    test_chart_scale()
+    test_popup_diff()
     for label, folder in CORPUS:
         if not os.path.isdir(folder):
             print("FAIL  %s: нет корпуса %s" % (label, folder))
@@ -756,6 +1179,10 @@ def main():
             continue
         test_corpus(label, folder)
         test_animation(label, folder)
+        test_live_diff(label, folder)
+        test_chart_hover(label, folder)
+        test_zoom(label, folder)
+        test_mouse_controls(label, folder)
     print()
     if FAILS:
         print("ПРОВАЛЕНО: %d" % len(FAILS))
