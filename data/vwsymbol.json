@@ -1,11 +1,9 @@
 {
- "anchor": "center",
+ "anchor": "bottom-center",
  "cell_height": 16,
- "cell_width": 16,
- "count": 72,
+ "cell_width": 27,
+ "count": 63,
  "icons": [
-  "town",
-  "hero",
   "mine_wood",
   "mine_mercury",
   "mine_ore",
@@ -14,9 +12,8 @@
   "mine_gem",
   "mine_gold"
  ],
- "index": "цвет игрока × per_player + номер иконки",
- "note": "на вики полоса 20×16 на иконку, по 12 иконок на цвет (без ресурсов без рамки) — сжата до 16×16",
- "per_player": 9,
- "players": 8,
- "source": "heroes.thelazy.net Vwsymbol.png «Extracted/Sprites»; порядок иконок — EWorldViewIcon из VCMI"
+ "index": "цвет игрока × per_player + номер иконки; последний набор (players - 1) — нейтральный",
+ "per_player": 7,
+ "players": 9,
+ "source": "heroes.thelazy.net «Misc resources» (VwSymbol.VwSym*.H3sprite.png)"
 }

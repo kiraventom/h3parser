@@ -469,7 +469,12 @@ def hero_window(hero, spells_total=None, prev=None):
                 pool.pop(j)
                 break
         count = stack.get("count") or 0
-        if was is not None and was != count:
+        if prev is not None and was is None:
+            # отряда вчера не было — он новый: зачёркнутый 0 → число зелёным
+            # (так же показывается отряд, пополнившийся с нуля)
+            _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, 0, count,
+                       size=13, max_width=ARMY_STEP - 16)
+        elif was is not None and was != count:
             # отряд изменился: зачёркнутое старое → новое (зелёное/красное)
             _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, was, count,
                        size=13, max_width=ARMY_STEP - 16)

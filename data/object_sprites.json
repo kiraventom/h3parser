@@ -2,7 +2,7 @@
  "anchor": "bottom-center",
  "cell_height": 141,
  "cell_width": 196,
- "count": 26,
+ "count": 27,
  "index": "имя дефа объекта из сейва (нижний регистр, без .def)",
  "kinds": {
   "avsarna0": "booster",
@@ -15,6 +15,7 @@
   "avslibs0": "booster",
   "avsmarl": "booster",
   "avsmerc0": "booster",
+  "avsmgarn": "booster",
   "avsschm0": "booster",
   "avsschm1": "booster",
   "avsuniv0": "booster",
@@ -72,6 +73,10 @@
   "avsmerc0": {
    "en": "Mercenary Camp",
    "ru": "лагерь наёмников"
+  },
+  "avsmgarn": {
+   "en": "Colosseum of the Magi (HotA)",
+   "ru": "колизей магов"
   },
   "avsschm0": {
    "en": "School of Magic",
@@ -149,6 +154,7 @@
   "avslibs0": 7,
   "avsmarl": 8,
   "avsmerc0": 9,
+  "avsmgarn": 26,
   "avsschm0": 10,
   "avsschm1": 11,
   "avsuniv0": 12,

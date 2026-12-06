@@ -155,6 +155,10 @@ OBJECT_NAMES = {
     "avsmarl": ("Marletto Tower", "башня Марлетто"),
     "avxtrek0": ("Tree of Knowledge", "древо знаний"),
     "avsclvd0": ("Colosseum of the Magi", "колизей магов"),
+    # HotA 1.8 рисует колизей другим дефом (`avsmgarn`, тип объекта 144) —
+    # в сейвах он встречается в десятки раз чаще, чем старый `avsclvd0`,
+    # и без этой строки колизей на карте не рисовался вообще.
+    "avsmgarn": ("Colosseum of the Magi (HotA)", "колизей магов"),
     "avsclvg0": ("Colosseum of the Magi (grass)",
                  "колизей магов (трава)"),
     "avsclvs0": ("Colosseum of the Magi (snow)",
@@ -166,24 +170,27 @@ BANK_DEFS = ("avxbnk10", "avxbnk20", "avxbnk30", "avxbnk40", "avxbnk50",
 UTOPIA_DEFS = ("avsutop0", "avsutopw")
 
 # --- иконки «просмотра мира» (VwSymbol.def) --------------------------------
-# В игре на каждого игрока приходится по 12 иконок (`EWorldViewIcon` из VCMI):
-# 0 город, 1 герой, 2 артефакт, 3 телепорт, 4 врата, 5–11 шахты по ресурсам.
-# На вики (полоса `Vwsymbol.png`) лежат восемь наборов — по цветам игроков
-# (0 красный … 7 розовый), но в наборе первого цвета иконки идут с артефактом,
-# телепортом и вратами (19 штук), а в остальных — только город, герой и семь
-# шахт (11 штук). Нужные нам иконки есть в любом наборе, поэтому таблица —
-# 9 иконок на игрока: город, герой и семь шахт.
-VWSYMBOL_FILE = "Vwsymbol.png"
-VWSYMBOL_PITCH = 20             # шаг иконки в полосе вики, px
-VWSYMBOL_SRC_H = 16             # высота полосы вики = половина кадра 32×32
-VWSYMBOL_ICONS = ("town", "hero", "mine_wood", "mine_mercury", "mine_ore",
-                  "mine_sulfur", "mine_crystal", "mine_gem", "mine_gold")
+# На вики есть страница `Misc resources`, где иконки «просмотра мира» лежат
+# **по файлу на пару (шахта, цвет)**: `VwSymbol.VwSym<тип><цвет>.H3sprite.png`.
+# Это надёжнее общей полосы `Vwsymbol.png`: та склеена с разным шагом (у
+# первого набора 22 px на иконку, у остальных 219/9), и нарезка по среднему
+# шагу сдвигала каждый следующий цвет на пол-иконки.
+# Раньше в таблице были ещё «город» и «герой» из этой полосы, но полоса
+# оказалась сдвинутой, а сами иконки ничем не лучше рисуемых значков: на
+# мелком масштабе город и герой теперь рисуются квадратом и кружком в цвете
+# владельца (`gm1anim._paint_town`, `_paint_hero`).
+VWSYMBOL_DIR = "vw"
+VWSYMBOL_PREFIX = "VwSymbol"
+# буква файла -> ресурс; сверено с иконками без рамки (`VwSymWoo`, `VwSymGol`…)
+VWSYMBOL_LETTERS = {"wood": "L", "mercury": "M", "ore": "O", "sulfur": "S",
+                    "crystal": "C", "gem": "J", "gold": "G"}
+# суффикс файла по цвету игрока: 0 красный … 7 розовый, 8 — нейтральный
+VWSYMBOL_COLORS = ("0L", "1G", "2R", "3D", "4B", "5P", "6W", "7K", "8N")
+VWSYMBOL_ICONS = ("mine_wood", "mine_mercury", "mine_ore", "mine_sulfur",
+                  "mine_crystal", "mine_gem", "mine_gold")
 VWSYMBOL_PER_PLAYER = len(VWSYMBOL_ICONS)
-VWSYMBOL_PLAYERS = 8            # на вики лежат только цвета игроков
+VWSYMBOL_PLAYERS = len(VWSYMBOL_COLORS)
 VWSYMBOL_CELL = 16              # размер клетки в готовой таблице
-# Где иконки лежат внутри набора: в первом (19 иконок) — после города и героя
-# идут артефакт, телепорт и врата; в остальных (11 иконок) шахты идут сразу.
-VWSYMBOL_MINE_OFFSET = (5, 2)   # (набор первого цвета, остальные)
 
 # --- существа на карте ------------------------------------------------------
 # id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
@@ -1041,79 +1048,159 @@ def build_objects(raw):
     return "важные объекты: %d, клетка %d×%d" % (len(index), cell_w, cell_h)
 
 
+def append_frames(raw, kind):
+    """Дописать в конец готовой таблицы клетки, которых в ней ещё нет.
+
+    Пересобрать таблицу целиком нельзя: полной выгрузки вики в репозитории
+    нет (68 жилищ, 26 объектов), а добавлять приходится по одной-две иконки
+    (например, жилища Башни, которых раньше не было в таблице). Поэтому
+    старые клетки остаются на своих местах — индексы в json не меняются, —
+    а новые дописываются в конец.
+
+    `kind` — `dwellings` или `objects`: для жилищ считается якорь флага, для
+    объектов берутся имя и категория из `OBJECT_NAMES`.
+    """
+    if kind == "dwellings":
+        png, meta_path = (os.path.join(DATA, "dwelling_sprites.png"),
+                          os.path.join(DATA, "dwelling_sprites.json"))
+        src = os.path.join(raw, DWELLING_DIR)
+    elif kind == "objects":
+        png, meta_path = (os.path.join(DATA, "object_sprites.png"),
+                          os.path.join(DATA, "object_sprites.json"))
+        src = os.path.join(raw, OBJECT_DIR)
+    else:
+        raise ValueError("append не умеет %r" % kind)
+    if not os.path.isdir(src):
+        print("нет спрайтов (raw/%s/)" % kind)
+        return "%s: 0" % kind
+    with open(meta_path, encoding="utf-8") as fh:
+        meta = json.load(fh)
+    key = "dwellings" if kind == "dwellings" else "objects"
+    index = dict(meta.get(key) or {})
+    cell_w = int(meta["cell_width"])
+    cell_h = int(meta["cell_height"])
+    frames = {}
+    for name in sorted(os.listdir(src)):
+        if not name.lower().endswith(".png"):
+            continue
+        stem = os.path.splitext(name)[0].lower()
+        if stem in index:
+            continue
+        if kind == "objects" and stem not in OBJECT_NAMES:
+            continue
+        frame = sprite_frame(os.path.join(src, name))
+        if frame is None:
+            continue
+        if frame.width > cell_w or frame.height > cell_h:
+            print("%s: не влезает в клетку %d×%d" % (stem, cell_w, cell_h))
+            continue
+        frames[stem] = frame
+    if not frames:
+        return "%s: новых нет" % kind
+    atlas = Image.open(png).convert("RGBA")
+    count = len(index)
+    out = Image.new("RGBA", (cell_w * (count + len(frames)), cell_h),
+                    (0, 0, 0, 0))
+    out.paste(atlas.crop((0, 0, cell_w * count, cell_h)), (0, 0))
+    anchors = dict(meta.get("flag_anchors") or {})
+    names = dict(meta.get("names") or {})
+    kinds = dict(meta.get("kinds") or {})
+    for stem, frame in sorted(frames.items()):
+        i = count + list(sorted(frames)).index(stem)
+        ox = cell_w - frame.width
+        oy = cell_h - frame.height
+        out.paste(frame, (i * cell_w + ox // 2, oy), frame)
+        index[stem] = i
+        if kind == "dwellings":
+            anchor = flag_anchor(frame)
+            if anchor:
+                anchors[stem] = [anchor[0] + ox // 2, anchor[1] + oy]
+        else:
+            en, ru = OBJECT_NAMES[stem]
+            names[stem] = {"en": en, "ru": ru}
+            kinds[stem] = ("bank" if stem in BANK_DEFS
+                           else "utopia" if stem in UTOPIA_DEFS else "booster")
+    save(out, png)
+    meta["count"] = len(index)
+    meta[key] = index
+    if kind == "dwellings":
+        meta["flag_anchors"] = anchors
+    else:
+        meta["names"] = names
+        meta["kinds"] = kinds
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "%s: +%d (%d)" % (kind, len(frames), len(index))
+
+
 def build_vwsymbol(raw):
     """Иконки «просмотра мира» (VwSymbol.def) для мелкого масштаба.
 
-    В игре на каждый цвет игрока приходится 19 иконок (город, герой,
-    артефакт, телепорт, врата, семь шахт, семь ресурсов) — 8 цветов игроков,
-    то есть 152 иконки. На вики они лежат одной полосой 2137×16, где иконки
-    сжаты по ширине (шаг 14.06 px): полоса растягивается до 16 px на иконку
-    и режется по 16×16.
+    В игре на каждого игрока приходится свой набор иконок шахт: на вики они
+    лежат **отдельным файлом на пару (шахта, цвет)** —
+    `VwSymbol.VwSym<тип><цвет>.H3sprite.png` на странице `Misc resources`.
+    Брать их оттуда, а не резать общую полосу `Vwsymbol.png`, пришлось после
+    того, как выяснилось, что полоса склеена с разным шагом: у первого
+    набора иконки через 22 px, у остальных — через 219/9, и нарезка по
+    среднему шагу съезжала на пол-иконки у каждого следующего цвета (город
+    попадал на флаг, шахта — на соседнюю шахту).
+
+    В файле иконка 27×16 с прозрачными полями; обрезаем по альфе и ставим
+    в клетку 16×16 низом (в игре иконка стоит на клетке).
+
+    Цвета идут в порядке игроков: 0 красный, 1 синий, 2 жёлтый, 3 зелёный,
+    4 оранжевый, 5 фиолетовый, 6 бирюзовый, 7 розовый, 8 — нейтральный
+    (ничейная шахта).
     """
-    candidates = (os.path.join(raw, "vwsymbol", VWSYMBOL_FILE),
-                  os.path.join(raw, VWSYMBOL_FILE))
-    path = next((p for p in candidates if os.path.exists(p)), None)
-    if path is None:
-        print("нет иконок просмотра мира (raw/vwsymbol/%s)" % VWSYMBOL_FILE)
+    src = os.path.join(raw, VWSYMBOL_DIR)
+    if not os.path.isdir(src):
+        print("нет иконок просмотра мира (raw/%s/)" % VWSYMBOL_DIR)
         return "иконки просмотра мира: 0"
-    im = Image.open(path).convert("RGBA")
-    alpha = [[1 if im.getpixel((x, y))[3] else 0 for x in range(VWSYMBOL_PITCH)]
-             for y in range(VWSYMBOL_SRC_H)]
-    # начало набора узнаём по иконке города (флаг на древке) — она уникальна
-    # и повторяется ровно раз на цвет
-    starts = []
-    for x in range(im.width - VWSYMBOL_PITCH):
-        err = 0
-        for y in range(VWSYMBOL_SRC_H):
-            for i in range(VWSYMBOL_PITCH):
-                if (1 if im.getpixel((x + i, y))[3] else 0) != alpha[y][i]:
-                    err += 1
-        if err <= 6 and all(abs(x - s) > 10 for s in starts):
-            starts.append(x)
-    starts.sort()
-    count = VWSYMBOL_PER_PLAYER * VWSYMBOL_PLAYERS
-    cell = VWSYMBOL_CELL
-    out = Image.new("RGBA", (count * cell, cell), (0, 0, 0, 0))
-    for p in range(VWSYMBOL_PLAYERS):
-        if p >= len(starts):
-            print("в полосе нет набора цвета %d" % p)
-            continue
-        start = starts[p]
-        # Набор первого цвета полный (19 иконок через 20 px): после города,
-        # героя, артефакта, телепорта и врат идут семь шахт с пятого места.
-        # В остальных наборах шахты идут сразу после героя.
-        if p == 0:
-            lefts = [start + VWSYMBOL_PITCH * k
-                     for k in (0, 1, 5, 6, 7, 8, 9, 10, 11)]
-        else:
-            end = starts[p + 1] if p + 1 < len(starts) else im.width
-            pitch = (end - start) / 11.0
-            lefts = [int(round(start + pitch * k)) for k in range(9)]
-        for i, left in enumerate(lefts):
-            if left + VWSYMBOL_PITCH > im.width:
+    icons = {}
+    for color, suffix in enumerate(VWSYMBOL_COLORS):
+        for resource in VWSYMBOL_ICONS:
+            letter = VWSYMBOL_LETTERS[resource.replace("mine_", "")]
+            name = "%s.VwSym%s%s.H3sprite.png" % (VWSYMBOL_PREFIX, letter,
+                                                  suffix)
+            path = os.path.join(src, name)
+            if not os.path.exists(path):
+                print("нет иконки %s" % name)
                 continue
-            icon = im.crop((left, 0, left + VWSYMBOL_PITCH, VWSYMBOL_SRC_H))
-            # в полосе вики иконки растянуты по ширине (20×16 от кадра 32×32) —
-            # сжимаем до клетки, чтобы пропорции стали как в игре
-            icon = icon.resize((cell, cell), Image.LANCZOS)
-            out.paste(icon, ((p * VWSYMBOL_PER_PLAYER + i) * cell, 0))
+            icon = Image.open(path).convert("RGBA")
+            bbox = icon.split()[3].getbbox()
+            if bbox:
+                icon = icon.crop(bbox)
+            icons[(color, resource)] = icon
+    if not icons:
+        return "иконки просмотра мира: 0"
+    # Клетка — по самой большой иконке: у вики они не квадратные (щит с
+    # тенью — 22×15), и вписывать их в 16×16 значило бы сжать вдвое.
+    cell_w = max(i.width for i in icons.values())
+    cell_h = max(i.height for i in icons.values())
+    count = VWSYMBOL_PER_PLAYER * VWSYMBOL_PLAYERS
+    out = Image.new("RGBA", (count * cell_w, cell_h), (0, 0, 0, 0))
+    for (color, resource), icon in icons.items():
+        i = VWSYMBOL_ICONS.index(resource)
+        out.paste(icon, (color * VWSYMBOL_PER_PLAYER * cell_w + i * cell_w
+                         + (cell_w - icon.width) // 2,
+                         cell_h - icon.height), icon)
     save(out, os.path.join(DATA, "vwsymbol.png"))
     with open(os.path.join(DATA, "vwsymbol.json"), "w",
               encoding="utf-8") as fh:
-        json.dump({"cell_width": cell, "cell_height": cell,
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
                    "count": count,
                    "per_player": VWSYMBOL_PER_PLAYER,
                    "players": VWSYMBOL_PLAYERS,
-                   "icons": list(VWSYMBOL_ICONS),
-                   "index": "цвет игрока × per_player + номер иконки",
-                   "anchor": "center",
-                   "source": "heroes.thelazy.net Vwsymbol.png «Extracted/Sprites»; "
-                             "порядок иконок — EWorldViewIcon из VCMI",
-                   "note": "на вики полоса 20×16 на иконку, по 12 иконок "
-                           "на цвет (без ресурсов без рамки) — сжата до 16×16"},
+                   "icons": [name for name in VWSYMBOL_ICONS],
+                   "index": "цвет игрока × per_player + номер иконки; "
+                            "последний набор (players - 1) — нейтральный",
+                   "anchor": "bottom-center",
+                   "source": "heroes.thelazy.net «Misc resources» "
+                             "(VwSymbol.VwSym*.H3sprite.png)"},
                   fh, ensure_ascii=False, indent=1, sort_keys=True)
         fh.write("\n")
-    return "иконки просмотра мира: %d по %d×%d" % (count, cell, cell)
+    return "иконки просмотра мира: %d по %d×%d" % (len(icons), cell_w, cell_h)
 
 
 def build_spell_scroll(raw):
@@ -1240,6 +1327,10 @@ def main(argv=None):
                     help="собрать только эти шаги (через запятую: %s) — "
                          "удобно, когда скачана лишь часть выгрузки"
                          % ", ".join(name for name, _ in STEPS))
+    ap.add_argument("--append", default=None,
+                    help="дописать в конец готовой таблицы только новые "
+                         "клетки (dwellings, objects) — когда надо добавить "
+                         "пару иконок, а полной выгрузки вики под рукой нет")
     args = ap.parse_args(argv)
     if args.check:
         need = [os.path.join(DATA, "art_icons"),
@@ -1274,6 +1365,11 @@ def main(argv=None):
     if not args.raw or not os.path.isdir(args.raw):
         print("нужен каталог с сырьём: --raw /path/to/raw", file=sys.stderr)
         return 2
+    if args.append:
+        for kind in [s.strip() for s in args.append.split(",") if s.strip()]:
+            print("%-20s %s" % (STEP_TITLES.get(kind, kind),
+                                 append_frames(args.raw, kind)))
+        return 0
     steps = STEPS
     if args.only:
         wanted = {s.strip() for s in args.only.split(",") if s.strip()}

@@ -631,6 +631,24 @@ def test_corpus(label, folder):
           != winm.hero_window(died_cur).convert("RGB").crop(army_box).tobytes(),
           "красный в полосе армии")
 
+    # новый отряд в армии: зачёркнутый 0 и зелёное число (раньше новый стек
+    # просто печатался белым, и было не понять, что он появился в этот день)
+    add_prev = dict(stripped)
+    add_prev["army_stacks"] = [{"creature": 0, "name": "Pikeman",
+                                "count": 12}]
+    add_cur = dict(stripped)
+    add_cur["army_stacks"] = [{"creature": 0, "name": "Pikeman",
+                               "count": 12},
+                              {"creature": 2, "name": "Archer", "count": 7}]
+    add_img = winm.hero_window(add_cur, prev=add_prev).convert("RGB")
+    add_plain = winm.hero_window(add_cur).convert("RGB")
+    slot_box = (winm.ARMY_LEFT + winm.ARMY_STEP, winm.ARMY_TOP,
+                winm.ARMY_LEFT + 2 * winm.ARMY_STEP, winm.ARMY_COUNT_Y + 2)
+    check("%s: новый отряд — зачёркнутый 0 и зелёное число" % label,
+          has_color(add_img, slot_box, winm.ADD)
+          and not has_color(add_plain, slot_box, winm.ADD, tol=25),
+          "зелёный в слоте 2: %s" % has_color(add_img, slot_box, winm.ADD))
+
     # новый артефакт на кукле — зелёная рамка вокруг слота
     art_cur = dict(stripped)
     art_cur["artifacts"] = [{"slot": 0, "artifact": 36, "sub": -1,
@@ -839,25 +857,28 @@ def test_corpus(label, folder):
     ox0 = 0
     # горячая зона героя — тот самый спрайт, который рисует gm1anim:
     # центр по клетке, низ — низ клетки (а без спрайта — прежний кружок)
-    hero_spr = gm1anim.hero_map_sprite(day_hero.get("hero_class"),
-                                       scale / float(gm1anim.MAP_TILE))
+    # на мелком масштабе спрайта нет: окно рисует кружок с уровнем
+    hero_spr = (None if gm1anim.small_scale(scale)
+                else gm1anim.hero_map_sprite(day_hero.get("hero_class"),
+                                             scale / float(gm1anim.MAP_TILE)))
     if hero_spr is not None:
+        # обводка — по видимой части спрайта: клетка таблицы у городов и
+        # жилищ одна на все спрайты, и рамка по ней была втрое больше картинки
+        dx, dy, bw, bh = gm1anim.sprite_box(hero_spr)
         want = QRect(ox0 + day_hero["x"] * scale + scale // 2
-                     - hero_spr.width // 2,
+                     - hero_spr.width // 2 + dx,
                      player.anim.header_h + day_hero["y"] * scale
-                     + scale // 2 + scale // 2 - hero_spr.height,
-                     hero_spr.width, hero_spr.height)
+                     + scale // 2 + scale // 2 - hero_spr.height + dy,
+                     bw, bh)
         ok_rect = (abs(hero_rect.x() - want.x()) <= 1
                    and abs(hero_rect.y() - want.y()) <= 1
                    and abs(hero_rect.width() - want.width()) <= 1
                    and abs(hero_rect.height() - want.height()) <= 1)
     else:
-        want = QRect(ox0 + day_hero["x"] * scale + scale // 2
-                     - max(3, int(scale * 1.6)),
-                     player.anim.header_h + day_hero["y"] * scale + scale // 2
-                     - max(3, int(scale * 1.6)),
-                     2 * max(3, int(scale * 1.6)),
-                     2 * max(3, int(scale * 1.6)))
+        radius = gm1anim.marker_radius("hero", scale)
+        want = QRect(ox0 + day_hero["x"] * scale + scale // 2 - radius,
+                     player.anim.header_h + day_hero["y"] * scale
+                     + scale // 2 - radius, 2 * radius, 2 * radius)
         ok_rect = hero_rect == want
     check("%s: обводка героя ложится ровно на спрайт (или на кружок)" % label,
           ok_rect,
@@ -895,27 +916,28 @@ def test_corpus(label, folder):
           "idx %d, pos %.3f" % (player.idx, player.pos))
     QTest.keyClick(window, Qt.Key.Key_End)
     APP.processEvents()
-    check("%s: End — последний день и пауза" % label,
+    check("%s: End — последний день" % label,
           player.idx == len(player.days) - 1 and not player.playing,
           "idx %d из %d" % (player.idx, len(player.days)))
+    # проигрывание по времени выключено совсем: пробел ничего не делает,
+    # `play()` не запускает таймер, а h/l продолжают листать по дням
+    last_pos = player.pos
     QTest.keyClick(window, Qt.Key.Key_Space)
     APP.processEvents()
-    check("%s: space на последнем дне начинает сначала и играет" % label,
-          player.playing and player.idx == 0,
-          "idx %d, playing %s" % (player.idx, player.playing))
-    QTest.keyClick(window, Qt.Key.Key_Space)
-    APP.processEvents()
-    check("%s: space ставит на паузу" % label, not player.playing)
-    player.set_index(1)
+    check("%s: space ничего не делает (проигрывание выключено)" % label,
+          not gm1gui.PLAYBACK_ENABLED and not player.playing
+          and player.pos == last_pos,
+          "playing %s, pos %.3f" % (player.playing, player.pos))
     player.play()
-    # 0.2 с, а не 0.05: на медленном кадре (спрайтов в нём стало больше)
-    # первый тик таймера мог не успеть, и `pos` оставался ровно 1.0 - тогда
-    # «день назад» уводил на 0, а не оставался на 1
     pump(0.2)
+    check("%s: play() не запускает ленту" % label,
+          not player.playing and player.pos == last_pos,
+          "playing %s, pos %.3f" % (player.playing, player.pos))
+    player.set_index(1)
     QTest.keyClick(window, Qt.Key.Key_H)
     APP.processEvents()
-    check("%s: h во время проигрывания ставит на паузу" % label,
-          not player.playing and player.idx == 1,
+    check("%s: h листает по дням при выключенном проигрывании" % label,
+          not player.playing and player.idx == 0,
           "idx %d, playing %s" % (player.idx, player.playing))
 
     # --- g / G: перемотка на края партии ---------------------------------
@@ -1028,14 +1050,14 @@ def test_animation(label, folder):
           abs(player.pos - (len(days) - 1)) < 1e-9 and not player.playing,
           "позиция %.3f из %d" % (player.pos, len(days) - 1))
 
-    # --- играем по-настоящему: таймер двигает позицию ---------------------
+    # --- по времени лента не едет: проигрывание выключено -----------------
     player.set_index(0)
     player.play()
     pump(0.4)
     moved = player.pos > 0.0
     player.pause()
-    check("[%s] проигрывание двигает ленту" % label, moved,
-          "позиция %.3f" % player.pos)
+    check("[%s] по времени лента не едет (пробел выключен)" % label,
+          not moved and not player.playing, "позиция %.3f" % player.pos)
     window.close()
     pump(0.1)
 
@@ -1482,13 +1504,15 @@ def test_mouse_controls(label, folder):
     check("[%s] мышь: клик по «a — артефакты» выключает и включает слой" % label,
           toggled and player.show == show_before and
           "артефакты: вкл" in window.bar.hints.text())
+    # проигрывания больше нет: подписи «пробел — пауза» в полосе нет, а
+    # действие «toggle» (если в него всё же кликнуть) ничего не запускает
+    before = player.pos
     window.bar.hints.linkActivated.emit("toggle")
     APP.processEvents()
-    playing = player.playing
-    window.bar.hints.linkActivated.emit("toggle")
-    APP.processEvents()
-    check("[%s] мышь: клик по «пробел — пауза» играет и ставит на паузу" % label,
-          playing and not player.playing)
+    check("[%s] мышь: подписи «пробел — пауза» нет, toggle не играет" % label,
+          "пробел" not in window.bar.hints.text()
+          and not player.playing and player.pos == before,
+          "playing %s, pos %.3f" % (player.playing, player.pos))
     window.close()
     pump(0.1)
 
