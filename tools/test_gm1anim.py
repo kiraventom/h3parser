@@ -22,7 +22,6 @@
 import glob
 import hashlib
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +38,11 @@ import gm1map                                                     # noqa: E402
 WORK = (os.environ.get("GM1_ANIM_WORK")
         or os.path.join(os.path.dirname(HERE), ".anim-test"))
 REPO = os.path.dirname(HERE)
+# Масштаб, на котором рисуются ещё спрайты, а не значки: порог — 
+# `gm1anim.VW_ICON_MAX_S` (10). Всё, что проверяет спрайты жилищ, городов и
+# сокровищниц, должно быть выше него, иначе кадр нарисован значками и
+# подмена спрайта ничего не меняет.
+BIG = gm1anim.VW_ICON_MAX_S + 6
 CORPUS = (
     ("old 1.7.3 (180x180, 1 уровень)",
      os.environ.get("GM1_SAVES_OLD")
@@ -62,15 +66,6 @@ def md5(path):
         for chunk in iter(lambda: f.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def ffmpeg_duration(path):
-    """Длительность из вывода `ffmpeg -i` (ffprobe в контейнере нет)."""
-    res = subprocess.run(["ffmpeg", "-i", path], capture_output=True, text=True)
-    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", res.stderr)
-    if not m:
-        return None
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
 
 
 def run_corpus(label, saves_dir):
@@ -264,15 +259,16 @@ def run_corpus(label, saves_dir):
         gm1anim.artifact_map_sprite = lambda _aid, _k, **_kw: None
         gm1anim.creature_map_sprite = lambda _cid, _k, **_kw: None
         gm1anim._SPRITES.clear()
-        no_icons = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+        no_icons = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
         gm1anim.artifact_map_sprite, gm1anim.creature_map_sprite = saved
         gm1anim._SPRITES.clear()
+    with_sprites = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     check("[%s] 3g. без спрайтов рисуются прежние звёздочка и треугольник"
           % tag,
           hashlib.md5(no_icons.tobytes()).hexdigest()
-          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
-          "кадр со спрайтами и без них различается")
+          != hashlib.md5(with_sprites.tobytes()).hexdigest(),
+          "кадр со спрайтами и без них различается (масштаб %d)" % BIG)
     # 3h. спрайты существ на карте — нативного размера (не вписаны в 32×32),
     # и Titan (41) с Arch Devil (49) не «чёрные квадраты»: первый кадр полосы
     # режется по телу, а не по прозрачным колонкам (тень соседнего кадра
@@ -363,12 +359,12 @@ def run_corpus(label, saves_dir):
         gm1anim.mine_map_sprite = lambda _r, _t, _k: None
         gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
         gm1anim._SPRITES.clear()
-        no_mines = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+        no_mines = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
         gm1anim.mine_map_sprite = saved[0]
         gm1anim.vw_icon = saved[2]
         gm1anim.flag_sprite = lambda _o, _h: None
         gm1anim._SPRITES.clear()
-        no_flags = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+        no_flags = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
         (gm1anim.mine_map_sprite, gm1anim.flag_sprite,
          gm1anim.vw_icon) = saved
@@ -387,11 +383,11 @@ def run_corpus(label, saves_dir):
     try:
         gm1anim.dwelling_map_sprite = lambda _n, _k: None
         gm1anim._SPRITES.clear()
-        no_dwell = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+        no_dwell = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
         gm1anim.dwelling_map_sprite = saved
         gm1anim._SPRITES.clear()
-    full_big = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+    full_big = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     check("[%s] 3h7. без спрайтов жилищ — прежний ромб" % tag,
           hashlib.md5(no_dwell.tobytes()).hexdigest()
           != hashlib.md5(full_big.tobytes()).hexdigest(),
@@ -413,7 +409,7 @@ def run_corpus(label, saves_dir):
     try:
         gm1anim.object_map_sprite = lambda _n, _k: None
         gm1anim._SPRITES.clear()
-        no_obj = gm1anim.Anim(days, scale=8).frame(len(days) - 1)
+        no_obj = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
         gm1anim.object_map_sprite = saved
         gm1anim._SPRITES.clear()
@@ -422,18 +418,22 @@ def run_corpus(label, saves_dir):
           != hashlib.md5(full_big.tobytes()).hexdigest(),
           "кадр с объектами и без них различается")
 
-    # 3h10. мелкий масштаб — иконки «просмотра мира» (VwSymbol): город, герой,
-    # шахты по ресурсу, каждая в цвете владельца (8 наборов)
+    # 3h10. мелкий масштаб — иконки «просмотра мира» (VwSymbol): шахты по
+    # ресурсу, каждая в цвете владельца (8 цветов + нейтральный набор)
     meta = gm1anim.vw_icons()
-    owner_icons = [gm1anim.vw_icon("town", p, 16) for p in range(8)]
-    mine_icons = [gm1anim.vw_icon("mine_%s" % r, 0, 16)
-                  for r in ("wood", "mercury", "ore", "sulfur", "crystal",
-                            "gem", "gold")]
-    check("[%s] 3h10. иконки просмотра мира: 9 на игрока, 8 наборов" % tag,
-          meta.get("per_player") == 9 and meta.get("players") == 8
+    resources = ("wood", "mercury", "ore", "sulfur", "crystal", "gem", "gold")
+    mine_icons = [gm1anim.vw_icon("mine_%s" % r, 0, 16) for r in resources]
+    owner_icons = [gm1anim.vw_icon("mine_wood", p, 16) for p in range(8)]
+    neutral = gm1anim.vw_icon("mine_wood", 0xFF, 16)
+    check("[%s] 3h10. иконки просмотра мира: 7 шахт, 9 наборов (8 цветов + "
+          "нейтральный)" % tag,
+          meta.get("per_player") == 7 and meta.get("players") == 9
+          and len(meta.get("icons") or ()) == 7
+          and all(i is not None for i in mine_icons)
           and all(i is not None for i in owner_icons)
           and len({i.tobytes() for i in owner_icons if i}) == 8
-          and all(i is not None for i in mine_icons)
+          and neutral is not None
+          and neutral.tobytes() not in {i.tobytes() for i in owner_icons if i}
           and gm1anim.vw_icon("nonexistent", 0, 16) is None,
           "per_player %s, наборов %s, иконки шахт %s"
           % (meta.get("per_player"), meta.get("players"), len(mine_icons)))
@@ -478,13 +478,104 @@ def run_corpus(label, saves_dir):
           not bad and mine_anch,
           "мимо: %s, якорей шахт %d" % (bad[:3], len(mine_anch)))
 
+    big_frame = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     check("[%s] 3h5. без спрайтов шахт — прежний кружок, без флагов — без них"
           % tag,
           hashlib.md5(no_mines.tobytes()).hexdigest()
-          != hashlib.md5(frames[-1].tobytes()).hexdigest()
+          != hashlib.md5(big_frame.tobytes()).hexdigest()
           and hashlib.md5(no_flags.tobytes()).hexdigest()
-          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          != hashlib.md5(big_frame.tobytes()).hexdigest(),
           "оба кадра отличаются от полного")
+
+    # 3h13. Рамка подсветки и горячая зона — по видимому содержимому спрайта,
+    # а не по клетке таблицы: у городов, жилищ и сокровищниц клетка одна на
+    # все спрайты (192×192, 160×137, 196×141), и обводка по ней выходила
+    # вдвое-втрое больше самой картинки.
+    boxes = []
+    for name in town_defs[:4]:
+        spr = gm1anim.town_map_sprite(name, 1.0)
+        if spr is not None:
+            boxes.append((spr.size, gm1anim.sprite_box(spr)))
+    for name in dwell_defs[:4]:
+        spr = gm1anim.dwelling_map_sprite(name, 0.5)
+        if spr is not None:
+            boxes.append((spr.size, gm1anim.sprite_box(spr)))
+    for name in [o["def"] for day in days for o in day.get("objects") or ()][:4]:
+        spr = gm1anim.object_map_sprite(name, 1.0)
+        if spr is not None:
+            boxes.append((spr.size, gm1anim.sprite_box(spr)))
+    tight = [b for size, b in boxes
+             if 0 <= b[0] and 0 <= b[1] and b[0] + b[2] <= size[0]
+             and b[1] + b[3] <= size[1] and (b[2], b[3]) != size]
+    check("[%s] 3h13. клетка значков обводится по содержимому" % tag,
+          bool(boxes) and len(tight) == len(boxes),
+          "спрайтов %d, все с полями внутри клетки" % len(boxes))
+
+    # 3h14. флаг владельца вернулся к игровому размеру: в игре полотно с
+    # древком 13×20 при клетке 32, то есть 0.6 клетки (было 2.2 клетки).
+    big_flag = gm1anim.flag_sprite(0, gm1anim.flag_height(32))
+    check("[%s] 3h14. флаг — 0.6 клетки, а не две" % tag,
+          gm1anim.flag_height(32) == 20
+          and gm1anim.flag_height(4) == 6
+          and gm1anim.flag_height(100) == 40
+          and big_flag is not None and big_flag.width <= 20,
+          "высоты: 32→%d, 4→%d, 100→%d (флаг %s)"
+          % (gm1anim.flag_height(32), gm1anim.flag_height(4),
+             gm1anim.flag_height(100), big_flag.size if big_flag else None))
+
+    # 3h15. жилища Башни и алтарь желаний (HotA 1.8): раньше у них не было
+    # спрайта и на карте оставался ромб с уровнем
+    tower_defs = ("avgmage0", "avggarg0", "avggrem0", "avggeni0", "avgnaga0",
+                  "avgtitn0")
+    missing = [d for d in tower_defs
+               if gm1anim.dwelling_map_sprite(d + ".def", 0.5) is None]
+    colonnade = gm1anim.object_info("avsmgarn.def")
+    check("[%s] 3h15. у жилищ Башни и колизея HotA есть спрайты" % tag,
+          not missing and colonnade is not None
+          and gm1anim.object_map_sprite("avsmgarn.def", 0.5) is not None,
+          "нет спрайта: %s; колизей: %s"
+          % (missing, colonnade and colonnade["ru"]))
+
+    # 3h16. призраки: собранный вчера артефакт и убитый монстр ещё день
+    # рисуются полупрозрачными (30 %) — видно, что именно забрали
+    ghost_counts = [len(anim.ghosts(i).get("artifacts") or ())
+                    + len(anim.ghosts(i).get("monsters") or ())
+                    for i in range(1, len(days))]
+    ghost_anim = gm1anim.Anim(days, scale=BIG)
+    with_ghosts = ghost_anim.frame(1)
+    ghost_anim._ghost_cache[1] = {"artifacts": [], "monsters": []}
+    without_ghosts = ghost_anim.frame(1)
+    check("[%s] 3h16. что исчезло в этот день — видно полупрозрачным" % tag,
+          any(ghost_counts) and anim.ghosts(0) == {}
+          and with_ghosts.tobytes() != without_ghosts.tobytes(),
+          "исчезло по дням: %s" % ghost_counts)
+
+    # 3h17. число существ — мелким белым текстом под спрайтом; на мелком
+    # масштабе его нет (там вместо спрайтов точка)
+    saved_count = gm1anim.Anim._paste_count
+    try:
+        big_with = gm1anim.Anim(days, scale=BIG).frame(0)
+        gm1anim.Anim._paste_count = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        big_without = gm1anim.Anim(days, scale=BIG).frame(0)
+        # обратно именно staticmethod: у класса это обычная функция, и без
+        # обёртки она станет методом, которому передаётся ещё и self
+        gm1anim.Anim._paste_count = staticmethod(saved_count)
+        gm1anim._SPRITES.clear()
+        small_with = gm1anim.Anim(days, scale=4).frame(0)
+        gm1anim.Anim._paste_count = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        small_without = gm1anim.Anim(days, scale=4).frame(0)
+    finally:
+        gm1anim.Anim._paste_count = staticmethod(saved_count)
+        gm1anim._SPRITES.clear()
+    counts = [m["count"] for day in days for m in day["monsters"] if m.get("count")]
+    check("[%s] 3h17. число существ под спрайтом, на мелком масштабе — нет" % tag,
+          bool(counts)
+          and big_with.tobytes() != big_without.tobytes()
+          and small_with.tobytes() == small_without.tobytes(),
+          "отрядов с числом %d, крупный кадр меняется, мелкий — нет"
+          % len(counts))
 
     # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
     # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)
@@ -523,35 +614,38 @@ def run_corpus(label, saves_dir):
           "кадров с затемнением: %d"
           % sum(1 for d in days if "fog" in d))
 
-    # --- mp4 + сохранение кадров + детерминированность (через CLI)
+    # --- кадры через CLI + детерминированность; видео выключено совсем
     out_dir = os.path.join(WORK, tag + "-cli")
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir, exist_ok=True)
-    mp4 = os.path.join(out_dir, "clip.mp4")
     frames_dir = os.path.join(out_dir, "frames")
-    def cli(mp4_path, frames_path):
+    def cli(out_path, frames_path):
         # --quiet в конце: добавлять что-то после него нельзя, поэтому
         # дополнительные флаги вставляются перед ним (см. вызов ниже)
-        return [sys.executable, os.path.join(HERE, "gm1anim.py"), saves_dir,
+        args = [sys.executable, os.path.join(HERE, "gm1anim.py"), saves_dir,
                 "--from", os.path.basename(saves[0])[:-4],
                 "--to", os.path.basename(saves[-1])[:-4],
-                "--out", mp4_path, "--frames", frames_path,
-                "--fps", "6", "--scale", "4", "--quiet"]
+                "--frames", frames_path, "--fps", "6", "--scale", "4"]
+        if out_path:
+            args += ["--out", out_path]
+        return args + ["--quiet"]
 
-    r1 = subprocess.run(cli(mp4, frames_dir), capture_output=True, text=True)
-    ok = r1.returncode == 0 and os.path.exists(mp4)
-    dur = ffmpeg_duration(mp4) if ok else None
-    want = len(days) / 6.0
-    check("[%s] 4. mp4 создан, длительность ≈ кадрам/fps" % tag,
-          ok and dur is not None and abs(dur - want) <= 0.25,
-          "код %d, %.2f c (ожидалось %.2f)" % (r1.returncode, dur or -1, want))
-    if not ok:
-        print(r1.stderr[-600:])
+    # 4. видео выключено: --out отказывает, кадры собираются
+    mp4 = os.path.join(out_dir, "clip.mp4")
+    r0 = subprocess.run(cli(mp4, os.path.join(out_dir, "noframes")),
+                        capture_output=True, text=True)
+    check("[%s] 4. сборка видео выключена (VIDEO_ENABLED = False)" % tag,
+          gm1anim.VIDEO_ENABLED is False and r0.returncode == 2
+          and not os.path.exists(mp4) and "выключена" in r0.stderr,
+          "код %d, mp4 нет, в stderr — причина" % r0.returncode)
+    r1 = subprocess.run(cli(None, frames_dir), capture_output=True, text=True)
+    ok = r1.returncode == 0 and glob.glob(os.path.join(frames_dir, "*.png"))
+    check("[%s] 4b. кадры PNG по-прежнему собираются" % tag, bool(ok),
+          "кадров %d" % len(glob.glob(os.path.join(frames_dir, "*.png"))))
 
     # детерминированность: второй прогон в другие файлы
     frames_dir2 = os.path.join(out_dir, "frames2")
-    r2 = subprocess.run(cli(os.path.join(out_dir, "clip2.mp4"), frames_dir2),
-                        capture_output=True, text=True)
+    r2 = subprocess.run(cli(None, frames_dir2), capture_output=True, text=True)
     same = True
     detail = ""
     if r2.returncode != 0:
@@ -583,21 +677,23 @@ def run_corpus(label, saves_dir):
               all(anim.day_seconds(i) > 0 for i in range(1, len(days))),
               "дни: %s с" % [round(anim.day_seconds(i), 1)
                              for i in range(1, len(days))])
-    # плавный ролик: кадров на день больше одного
+    # плавная лента: кадров на день больше одного (на ней стоит будущее
+    # проигрывание, когда его включат; сейчас это только --frames)
     smooth_dir = os.path.join(out_dir, "smooth")
-    smooth_mp4 = os.path.join(out_dir, "smooth.mp4")
-    r3 = subprocess.run(cli(smooth_mp4, smooth_dir)[:-1]
+    r3 = subprocess.run(cli(None, smooth_dir)[:-1]
                         + ["--frames-per-day", "3", "--quiet"],
                         capture_output=True, text=True)
     want_frames = (len(days) - 1) * 3 + 1
     got_frames = sorted(glob.glob(os.path.join(smooth_dir, "*.png")))
-    dur3 = ffmpeg_duration(smooth_mp4) if r3.returncode == 0 else None
     check("[%s] 11. --frames-per-day N даёт N кадров на день" % tag,
           r3.returncode == 0 and len(got_frames) == want_frames,
           "кадров %d (ждали %d)" % (len(got_frames), want_frames))
-    check("[%s] 12. плавный ролик длиннее по кадрам" % tag,
-          dur3 is not None and abs(dur3 - want_frames / 6.0) <= 0.35,
-          "%.2f c (ждали %.2f)" % (dur3 or -1, want_frames / 6.0))
+    inside = []
+    if len(got_frames) >= 3:
+        inside = [md5(got_frames[0]) != md5(got_frames[1]),
+                  md5(got_frames[1]) != md5(got_frames[2])]
+    check("[%s] 12. внутри дня кадры разные (герои едут)" % tag,
+          all(inside), "кадры 1–3 совпадают/различаются: %s" % inside)
     if r3.returncode != 0:
         print(r3.stderr[-600:])
     print()

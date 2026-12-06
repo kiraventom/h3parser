@@ -10,26 +10,30 @@
 
   * пустое окно с единственной кнопкой **Import folder** — системный выбор
     папки; либо папка сразу из аргумента командной строки;
-  * таймлапс стартует **на паузе** на первом дне (автозапуск — флаг `--play`);
-  * день **проигрывается**, а не просто переключается: герои едут между
-    точками траектории по прямой (`gm1timeline`), по очереди хода —
-    красный → синий → коричневый → зелёный; значки городов, шахт и жилищ
-    перекрашиваются и побеждённые герои исчезают в тот момент, когда кружок
-    героя приезжает в их точку, а выбывший игрок теряет шахты и жилища
-    только после потери последнего города и гибели героев;
-  * **пробел** — пауза/играть, **h** / **l** — день назад/вперёд (шаг всегда
-    ставит на паузу, как в плеере), **g** — первый день, **G** — последний
-    (`Home` / `End` делают то же самое);
+  * окно показывает **день за днём**: **h** / **l** — день назад/вперёд,
+    **g** — первый день, **G** — последний (`Home` / `End` делают то же
+    самое). Проигрывание по времени (пробел) и сборка mp4 временно выключены
+    (`gm1gui.PLAYBACK_ENABLED`, `gm1anim.VIDEO_ENABLED`): сейчас смотрим
+    именно по дням;
+  * день можно проиграть и внутри (`gm1timeline`): герои едут между точками
+    траектории по прямой, по очереди хода — красный → синий → коричневый →
+    зелёный; значки городов, шахт и жилищ перекрашиваются и побеждённые
+    герои исчезают в тот момент, когда кружок героя приезжает в их точку, а
+    выбывший игрок теряет шахты и жилища только после потери последнего
+    города и гибели героев. Эту ленту пока никто не запускает — она ждёт
+    включения проигрывания;
   * **колесо** над картой — зум относительно курсора, **перетаскивание** —
     пан, **двойной клик** — назад к 1:1. Приближается только карта: панель
     с датой и графиками стоит на месте;
   * снизу тонкая полоса: «день N / M», **кликабельная** полоса дней (клик —
     перемотка на этот день), состояние, клавиши. Подписи клавиш в полосе —
-    ссылки (`h`, `l`, `g`, `G`, `b`, `a`, `m`, `пробел`), поэтому всем
+    ссылки (`h`, `l`, `g`, `G`, `b`, `o`, `a`, `m`), поэтому всем
     интерфейсом можно управлять одной мышью;
   * наведение на героя, город, шахту или жилище подсвечивает объект и
     показывает подсказку. Горячие зоны строятся из тех же данных и той же
     геометрии, что и кадр, поэтому попадание точное и масштаб не важен;
+    обводка идёт по видимой части спрайта (`gm1anim.sprite_box`), а не по
+    клетке таблицы, поэтому рамка облегает картинку, а не пустые поля;
     при зуме подсветка и попадание считаются по той же трансформации карты;
   * в подсказках героя, города и шахты видно, что изменилось с прошлого дня:
     добавившиеся существа, артефакты, заклинания, статы и навыки — зелёным,
@@ -83,6 +87,11 @@ HINT_LINK_COLOR = "#8ab4e8"
 ANIM_FPS = 25
 DAY_SPEED = gm1timeline.SPEED_DEFAULT      # клеток в секунду
 DAY_HOLD = gm1timeline.HOLD_SEC            # пауза на итоговом кадре дня
+# Проигрывание по времени (пробел) выключено: пока смотрим только «по дням»
+# (h/l, полоса дней, g/G). Механика прокрутки осталась в коде и рабочия
+# (её проверяют тесты), но окно её больше не запускает, а пробел ничего не
+# делает. Вернуть — PLAYBACK_ENABLED = True.
+PLAYBACK_ENABLED = False
 
 
 def hint_link(href, text):
@@ -100,8 +109,7 @@ def hints_text(show=("obstacles", "artifacts", "monsters")):
     интерфейс управляется одной мышью.
     """
     show = set(show or ())
-    parts = (("toggle", "пробел — пауза"),
-             ("prev", "h — день назад"),
+    parts = (("prev", "h — день назад"),
              ("next", "l — день вперёд"),
              ("first", "g — первый день"),
              ("last", "G — последний день"),
@@ -1034,17 +1042,24 @@ class PlayerView(QWidget):
             return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
         def sprite_rect(ox, cx, cy, spr):
-            """Прямоугольник спрайта в кадре: низ — низ клетки, центр — центр клетки.
+            """Прямоугольник ВИДИМОЙ части спрайта в кадре.
 
-            Те же формулы, что в `gm1anim._draw_map`: подсветка ложится ровно
-            на спрайт героя или города.
+            Те же формулы, что в `gm1anim._draw_map` (низ — низ клетки, центр
+            — центр клетки), но берётся содержимое спрайта: клетка таблицы у
+            городов, жилищ и сокровищниц одна на все спрайты (192×192,
+            160×137, 196×141), и обводка по клетке выходила вдвое-втрое
+            больше самой картинки.
             """
             cxx = ox + cell(cx)
             cyy = hh + cell(cy) + s // 2
-            return QRect(cxx - spr.width // 2, cyy - spr.height,
-                         spr.width, spr.height)
+            dx, dy, bw, bh = gm1anim.sprite_box(spr)
+            return QRect(cxx - spr.width // 2 + dx, cyy - spr.height + dy,
+                         bw, bh)
 
         sprite_k = s / float(gm1anim.MAP_TILE)
+        # мелкий масштаб: в кадре те же значки, что вычисляет `_draw_map`
+        marker_small = gm1anim.small_scale(s)
+        flag_h = gm1anim.flag_height(s)
 
         def add(kind, shape, rect, popup, data=None, prev=None):
             item = {"kind": kind, "shape": shape, "rect": rect,
@@ -1067,7 +1082,8 @@ class PlayerView(QWidget):
                     if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
                         continue
                     add("artifact", "circle",
-                        dot_rect(ox, a["x"], a["y"], max(2, int(round(s * 0.95)))),
+                        dot_rect(ox, a["x"], a["y"],
+                                 gm1anim.marker_radius("artifact", s)),
                         Popup().add(seg("артефакт: %s" % a["name"])))
             if "monsters" in self.anim.show:
                 for a in day["monsters"]:
@@ -1080,7 +1096,8 @@ class PlayerView(QWidget):
                     if a.get("level"):
                         text += " · уровень %d" % a["level"]
                     add("monster", "circle",
-                        dot_rect(ox, a["x"], a["y"], max(2, int(round(s * 0.95)))),
+                        dot_rect(ox, a["x"], a["y"],
+                                 gm1anim.marker_radius("monster", s)),
                         Popup().add(seg(text)))
             for m in day["mines"]:
                 if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
@@ -1090,38 +1107,51 @@ class PlayerView(QWidget):
                 # кружок с иконкой ресурса
                 terrain = gm1map.TERRAIN_NAMES.get(
                     day["terrain"][lvl * w * w + m["y"] * w + m["x"]])
+                if marker_small:
+                    # на мелком масштабе шахта — иконка в цвете владельца:
+                    # горячая зона — её клетка (иконка шире клетки в полтора раза)
+                    add("mine", "rect",
+                        dot_rect(ox, m["x"], m["y"],
+                                 max(gm1anim.marker_radius("mine", s),
+                                     int(round(1.6 * s)))),
+                        mine_popup(m, prev_mines.get(_key3(m))))
+                    continue
                 mine_spr = gm1anim.mine_map_sprite(m.get("resource"), terrain,
                                                    sprite_k)
                 if mine_spr is not None:
-                    flag_h = max(7, int(round(2.2 * s)))
                     rect = sprite_rect(ox, m["x"], m["y"], mine_spr)
+                    # флаг висит над спрайтом — включаем его в горячую зону
                     rect = rect.adjusted(-flag_h // 2, -flag_h, flag_h // 2, 0)
                     add("mine", "rect", rect,
                         mine_popup(m, prev_mines.get(_key3(m))))
                     continue
                 add("mine", "circle",
-                    dot_rect(ox, m["x"], m["y"], max(2, int(round(s * 1.15)))),
+                    dot_rect(ox, m["x"], m["y"],
+                             gm1anim.marker_radius("mine", s)),
                     mine_popup(m, prev_mines.get(_key3(m))))
             for o in day.get("objects") or ():
                 if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
                     continue
-                obj_spr = gm1anim.object_map_sprite(o.get("def"), sprite_k)
+                obj_spr = (None if marker_small
+                           else gm1anim.object_map_sprite(o.get("def"),
+                                                          sprite_k))
                 rect = (sprite_rect(ox, o["x"], o["y"], obj_spr)
                         if obj_spr is not None
                         else dot_rect(ox, o["x"], o["y"],
-                                      max(2, int(round(s * 1.15)))))
+                                      gm1anim.marker_radius("object", s)))
                 add("object", "rect", rect, object_popup(o))
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue
-                dwell_spr = gm1anim.dwelling_map_sprite(d.get("sprite"),
-                                                      sprite_k)
+                dwell_spr = (None if marker_small
+                             else gm1anim.dwelling_map_sprite(d.get("sprite"),
+                                                              sprite_k))
                 if dwell_spr is not None:
                     rect = sprite_rect(ox, d.get("sprite_x", d["x"]),
                                        d["y"], dwell_spr)
                 else:
                     rect = dot_rect(ox, d["x"], d["y"],
-                                    max(2, int(round(s * 1.15))))
+                                    gm1anim.marker_radius("dwelling", s))
                 add("dwelling", "rect" if dwell_spr is not None else "diamond",
                     rect, dwelling_popup(d))
             for t in day["towns"]:
@@ -1129,7 +1159,9 @@ class PlayerView(QWidget):
                     continue
                 # у города с спрайтом горячая зона — сам спрайт (он занимает
                 # 5–6 клеток), иначе — прежний квадрат 3×3
-                town_spr = gm1anim.town_map_sprite(t.get("sprite"), sprite_k)
+                town_spr = (None if marker_small
+                            else gm1anim.town_map_sprite(t.get("sprite"),
+                                                         sprite_k))
                 rect = (sprite_rect(ox, t["x"], t["y"], town_spr)
                         if town_spr is not None
                         else cells_rect(ox, t["x"], t["y"], 1))
@@ -1138,8 +1170,9 @@ class PlayerView(QWidget):
             for h in day["heroes"]:
                 if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                     continue
-                hero_spr = gm1anim.hero_map_sprite(h.get("hero_class"),
-                                                   sprite_k)
+                hero_spr = (None if marker_small
+                            else gm1anim.hero_map_sprite(h.get("hero_class"),
+                                                         sprite_k))
                 prev_hero = prev_heroes.get(h["hero_id"])
                 if hero_spr is not None:
                     add("hero", "rect", sprite_rect(ox, h["x"], h["y"],
@@ -1147,7 +1180,8 @@ class PlayerView(QWidget):
                         hero_popup(h, prev_hero), data=h, prev=prev_hero)
                     continue
                 add("hero", "circle",
-                    dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
+                    dot_rect(ox, h["x"], h["y"],
+                             gm1anim.marker_radius("hero", s)),
                     hero_popup(h, prev_hero), data=h, prev=prev_hero)
 
         self._hot = hot
@@ -1381,7 +1415,8 @@ class PlayerView(QWidget):
         return self.anim.day_seconds(day_no)
 
     def play(self):
-        if self.anim is None or self.playing:
+        """Начать проигрывание по времени (сейчас выключено — см. `PLAYBACK_ENABLED`)."""
+        if not PLAYBACK_ENABLED or self.anim is None or self.playing:
             return
         self.playing = True
         self._last_tick = time.monotonic()
@@ -1396,6 +1431,9 @@ class PlayerView(QWidget):
         self.playStateChanged.emit()
 
     def toggle(self):
+        """Пауза/продолжить (пробел). Пока выключено совсем."""
+        if not PLAYBACK_ENABLED:
+            return
         if self.playing:
             self.pause()
             return
@@ -1689,7 +1727,8 @@ class BottomBar(QWidget):
         self.day.setText("день %d / %d · ход %d" % (idx, total, turn))
         self.progress.setMaximum(max(1, total))
         self.progress.setValue(idx)
-        self.state.setText("играет" if playing else "пауза")
+        self.state.setText("играет" if playing
+                           else ("по дням" if not PLAYBACK_ENABLED else "пауза"))
         self.levels.setText(LEVEL_TITLES.get(levels, "") if levels else "")
         self.levels.setVisible(bool(levels))
 
@@ -1733,6 +1772,8 @@ class MainWindow(QMainWindow):
         self.bar.progress.clicked.connect(self._seek_day)
         self.bar.action.connect(self._bar_action)
 
+        # пробел больше не включает проигрывание (см. PLAYBACK_ENABLED):
+        # `toggle` там же ничего не делает
         self._shortcut("Space", self.player.toggle)
         self._shortcut("H", lambda: self.player.step(-1))
         self._shortcut("L", lambda: self.player.step(1))
@@ -1955,8 +1996,9 @@ def build_parser():
     ap.add_argument("--scale", type=int, default=None,
                     help="пикселей на клетку (по умолчанию — по размеру окна)")
     ap.add_argument("--play", action="store_true",
-                    help="начать проигрывание сразу (по умолчанию — пауза "
-                         "на первом дне)")
+                    help="оставлен для совместимости и ни на что не влияет: "
+                         "проигрывание по времени (пробел) выключено, окно "
+                         "показывает день за днём")
     ap.add_argument("--show", default=",".join(gm1anim.LAYERS_DEFAULT),
                     help="слои карты через запятую: obstacles (непроходимые "
                          "клетки), artifacts, monsters; none — выключить всё "

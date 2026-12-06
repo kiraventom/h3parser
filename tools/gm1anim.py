@@ -20,10 +20,19 @@
   * важные объекты — сокровищницы (нага-банк, сокровищница гномов и др.),
     утопия драконов и „качалки“ (башня Марлетто, колизей магов, библиотека
     Просвещения, сад Откровения и др.) — спрайтами по дефу из сейва;
-  * мелкий масштаб (≤ 6 px на клетку) — вместо спрайтов иконки „просмотра
-    мира“ (`VwSymbol`): город, герой и шахты — каждая в цвете владельца;
-  * артефакты — иконки из инвентаря (только те, что ещё лежат на карте, тип 5);
-  * монстры   — спрайты существ (тип 54);
+  * мелкий масштаб (до 10 px на клетку, `VW_ICON_MAX_S`) — вместо спрайтов
+    значки: шахты — иконки „просмотра мира“ (`VwSymbol`) в цвете владельца,
+    город — квадрат 3×3 с числом построек, герой — кружок с уровнем, жилище
+    — ромб с уровнем, важный объект — тёмный ромб с золотым рантом. Спрайт
+    жилища или сокровищницы занимает 5–6 клеток, и на таком масштабе они
+    закрывали карту целиком;
+  * артефакты — иконки из инвентаря (только те, что ещё лежат на карте,
+    тип 5), на мелком масштабе — золотая звезда;
+  * монстры   — спрайты существ (тип 54) и число существ под спрайтом
+    мелким белым текстом с чёрной обводкой; на мелком масштабе — точки без
+    числа;
+  * исчезнувшее — собранный вчера артефакт и убитый вчера монстр ещё один
+    день видны полупрозрачными (30 %, `GHOST_ALPHA`): видно, что забрали;
   * герои     — спрайт всадника по классу героя + флаг владельца над
     головой и полоска цвета владельца (у классов без спрайта — кружок
     с уровнем);
@@ -34,7 +43,8 @@
   * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
     плюс вспышка захвата города;
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
-    за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`).
+    за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`);
+  * флаг владельца — 0.6 клетки, как в игре (полотно 13×20 при клетке 32).
 
 Слои `obstacles`, `artifacts` и `monsters` включаются/выключаются флагом
 `--show` (в окне — клавишами o/a/m); по умолчанию включены все три.
@@ -44,19 +54,23 @@ Tile): они рисуются полупрозрачным чёрным (#44000
 
 Использование:
 
-    python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
+    python3 tools/gm1anim.py SAVES_DIR --frames DIR --fps 6 \\
             [--scale 4] [--level 0|1|both] \\
             [--show obstacles,artifacts,monsters] \\
-            [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p] \\
-            [--frames-per-day 12] [--speed 12] [--hold 0.3]
+            [--from 111 --to 342]
 
-Дни можно проигрывать **плавно**: позиции героев между днями интерполируются
+Сборка видео (`--out clip.mp4`) временно выключена — как и проигрывание по
+времени в окне-плеере: сейчас смотрим день за днём (`h`/`l`). Кадры PNG
+собираются как раньше, на них стоят тесты. Вернуть — `VIDEO_ENABLED = True`.
+
+Дни можно снимать **плавно**: позиции героев между днями интерполируются
 линейно, шаги идут по очереди хода, а значки объектов меняются в тот момент,
 когда кружок героя доехал до их клетки (вся эта логика — в `gm1timeline`).
 `--frames-per-day N` снимает N кадров внутри каждого дня; без флага кадров
-по одному на день и ролик получается прежним.
+по одному на день.
 
-Зависимости: только `Pillow` и `ffmpeg`; имена и сила берутся из `data/*.json`
+Зависимости: только `Pillow` (и `ffmpeg`, когда сборку видео вернут);
+имена и сила берутся из `data/*.json`
 и модели `h3parser/power.py` (чистый Python, без h3sed).
 
 Детерминированность: один и тот же вход даёт побайтово тот же набор кадров
@@ -117,6 +131,42 @@ ARTIFACT_FILL = (255, 205, 70)
 ARTIFACT_EDGE = (90, 60, 0)
 MONSTER_FILL = (160, 60, 50)
 MONSTER_EDGE = (20, 8, 8)
+# Полупрозрачные «призраки» того, что исчезло в этот день: собранный
+# артефакт и побеждённый монстр остаются на карте на один день (30 %).
+GHOST_ALPHA = 76
+# Высота флага игрока в долях клетки: в игре полотно с древком 13×20 при
+# клетке 32, то есть 0.625 клетки.
+FLAG_CELL_H_FRACTION = 20.0 / 32.0
+
+
+def small_scale(s):
+    """Мелкий масштаб: вместо спрайтов рисуются значки (см. `VW_ICON_MAX_S`)."""
+    return s < VW_ICON_MAX_S
+
+
+def flag_height(s):
+    """Высота флага владельца на кадре: около 0.6 клетки, но не меньше 6 px."""
+    return max(6, min(40, int(round(FLAG_CELL_H_FRACTION * s))))
+
+
+def marker_radius(kind, s):
+    """Радиус значка на карте (в пикселях кадра) — общая для рисования и хита.
+
+    Окно-плеер считает по ней горячие зоны, а `_draw_map` — сами значки:
+    если радиусы раз’едутся, подсветка встанет мимо объекта.
+    На мелком масштабе монстры — точки вдвое мельче, герои — маленький
+    кружок, а не кружок с запасом под цифру уровня.
+    """
+    small = small_scale(s)
+    if kind == "hero":
+        return max(3, int(s * (0.9 if small else 1.6)))
+    if kind == "monster":
+        return max(2, int(round(s * (0.6 if small else 0.95))))
+    if kind == "artifact":
+        return max(2, int(round(s * 0.95)))
+    if kind in ("mine", "dwelling", "object"):
+        return max(2, int(round(s * 1.15)))
+    return max(2, int(round(s * 0.95)))
 
 TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
 
@@ -150,8 +200,11 @@ OBJECT_SPRITES_JSON = os.path.join(DATA_DIR, "object_sprites.json")
 # иконки «просмотра мира» (VwSymbol): мелкий масштаб карты
 VWSYMBOL_PATH = os.path.join(DATA_DIR, "vwsymbol.png")
 VWSYMBOL_JSON = os.path.join(DATA_DIR, "vwsymbol.json")
-# с какого масштаба (px на клетку) рисуем иконки вместо спрайтов
-VW_ICON_MAX_S = 6
+# с какого масштаба (px на клетку) рисуем иконки вместо спрайтов.
+# Порог поднят с 6: на 108–144 клетках окно на весь экран даёт 6–9 px на
+# клетку, и при пороге 6 подмена не включалась ни разу — спрайты жилищ,
+# сокровищниц и монстров наезжали друг на друга и карту было не читать.
+VW_ICON_MAX_S = 10
 FLAG_SPRITES_PATH = os.path.join(DATA_DIR, "flags.png")
 FLAG_SPRITES_JSON = os.path.join(DATA_DIR, "flags.json")
 UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
@@ -167,6 +220,11 @@ MAP_TILE = 32                   # пикселей в клетке карты в
 ART_ICON_CELL = 40             # иконка артефакта 40×40 = спрайт в клетке 32
 UNITS_MAP_CELL = (32, 32)        # запасная клетка таблицы «существо на карте»
 PORTRAIT_SIZE = (58, 64)         # портрет существа/героя, как в игре
+
+# Сборка видео временно выключена: плеер сейчас — просмотр «по дням», и
+# mp4 из таймлапса не нужен. Кадры PNG (`--frames`) собираются как раньше —
+# на них стоят тесты и отладочные прогоны. Вернуть — VIDEO_ENABLED = True.
+VIDEO_ENABLED = False
 
 # тип шахты в сейве (u8) -> ресурс; проверено составом: 12 дерева/12 руды,
 # по 4 ртути-серы-кристалла-самоцветов и 8 золотых на стартовом дне
@@ -482,6 +540,49 @@ def _atlas_cell_k_raw(path, index, cell, k):
     return sprite
 
 
+_GHOSTS = {}
+
+
+def ghost_sprite(spr, alpha=None):
+    """Полупрозрачная копия готового значка (кеш по самой картинке).
+
+    Ключ — `id(spr)`, но в кеше лежит и сама картинка: пока она жива, `id`
+    не переиспользуется (спрайты приходят из `_SPRITES`, т.е. живут долго).
+    Картинка копируется один раз: пересобирать альфу на каждый кадр нельзя.
+    """
+    a = GHOST_ALPHA if alpha is None else int(alpha)
+    key = (id(spr), a)
+    entry = _GHOSTS.get(key)
+    if entry is not None and entry[0] is spr:
+        return entry[1]
+    ghost = spr.copy()
+    ghost.putalpha(spr.getchannel("A").point(lambda v: v * a // 255))
+    _GHOSTS[key] = (spr, ghost)
+    return ghost
+
+
+def sprite_box(spr):
+    """Видимая часть спрайта: (dx, dy, ширина, высота) от его угла.
+
+    Клетка таблицы у городов, жилищ и важных объектов — одна на все спрайты
+    (192×192, 160×137, 196×141), и вокруг маленького спрайта в ней остаётся
+    много прозрачного запаса. Рисовать по клетке целиком правильно (спрайт в
+    ней уже выровненн низом и центром), а вот подсветка и горячая зона должны
+    обводить сам спрайт, а не пустые поля — иначе белая рамка вокруг жилища
+    выходит втрое больше картинки.
+
+    Результат кешируется на самой картинке: `spr` — готовый спрайт из кеша
+    `_SPRITES`, он живёт долго, а `split()[3].getbbox()` — это проход по всем
+    пикселям.
+    """
+    box = getattr(spr, "sprite_box", None)
+    if box is None:
+        bbox = spr.split()[3].getbbox() or (0, 0, spr.width, spr.height)
+        box = (bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1])
+        spr.sprite_box = box
+    return box
+
+
 def hero_map_cell():
     """Клетка таблицы «герой на карте» (из `hero_map.json`)."""
     if "hero_map" not in _CELLS:
@@ -710,11 +811,14 @@ def vw_icons():
     return _json_meta(VWSYMBOL_JSON)
 
 
-def vw_icon(name, owner, size, crisp=True):
+def vw_icon(name, owner, size, crisp=False):
     """Иконка «просмотра мира» в цвете игрока, вписанная в квадрат `size`.
 
-    `name` — из `vwsymbol.json` (`town`, `hero`, `mine_wood` …), `owner` —
-    цвет игрока 0…7; неизвестный цвет рисуется первым набором.
+    `name` — из `vwsymbol.json` (`mine_wood` … `mine_gold`), `owner` — цвет
+    игрока 0…7 или None/`0xFF` у ничейной шахты: тогда берётся последний,
+    нейтральный набор (`players - 1`). Иконка в таблице 27×16, а на карте
+    она ужимается до 13–16 px: уменьшение идёт LANCZOS-ом (`crisp=False`),
+    иначе от щита с ресурсом остаются одни угловатые пятна.
     """
     meta = vw_icons()
     icons = list(meta.get("icons") or ())
@@ -722,7 +826,8 @@ def vw_icon(name, owner, size, crisp=True):
         return None
     per = int(meta.get("per_player") or len(icons))
     players = int(meta.get("players") or 8)
-    who = int(owner) if owner is not None and 0 <= int(owner) < players else 0
+    neutral = max(0, players - 1)
+    who = int(owner) if owner is not None and 0 <= int(owner) < neutral else neutral
     index = who * per + icons.index(name)
     cell = (int(meta.get("cell_width") or 16), int(meta.get("cell_height") or 16))
     return _atlas_cell(VWSYMBOL_PATH, index, cell, size, crisp=crisp)
@@ -1288,6 +1393,7 @@ class Anim:
         self.speed = speed                  # клеток в секунду (темп анимации)
         self.hold = hold                    # пауза на итоговом кадре дня
         self._plans = {}                    # номер дня -> план перехода (gm1timeline)
+        self._ghost_cache = {}              # номер дня -> что исчезло в этот день
         self._sprites = {}                  # значок объекта -> готовый RGBA-спрайт
         self.level_opt = level
         # `player` больше ни на что не влияет: туман войны из кадра убран,
@@ -1423,7 +1529,27 @@ class Anim:
                     draw.text((c, c), str(level), fill=TEXT, font=font,
                               anchor="mm")
             else:
-                draw.polygon(points, outline=color)
+                # мелко: рамка в 2 px съедала середину, оставались точки —
+                # рисуем сплошной ромб цвета владельца с тёмной обводкой
+                draw.polygon(points, fill=color, outline=(10, 10, 10))
+        return paint
+
+    def _paint_object(self, r):
+        """Значок важного объекта на мелком масштабе: тёмный ромб с золотом.
+
+        Спрайт сокровищницы или «качалки» — 196×141 при клетке 32, то есть
+        шесть на четыре клетки: на 6–9 px на клетку они закрывают карту
+        целиком. На мелком масштабе остаётся метка «здесь что-то есть»; что
+        именно — в подсказке под курсором. Золотой рант отличает её и от
+        жилища (ромб цвета владельца), и от артефакта (звезда без фона).
+        """
+        def paint(img, draw, c):
+            # пустой (не залитый) ромб: на мелком масштабе залитый значок
+            # читался золотым пятном и спорил с ромбом жилища и звездой
+            # артефакта — а это просто «здесь стоит объект»
+            points = [(c, c - r), (c + r, c), (c, c + r), (c - r, c)]
+            draw.polygon(points, outline=ARTIFACT_FILL,
+                         width=2 if r >= MARKER_MIN_R else 1)
         return paint
 
     def _paint_town(self, s, owner, built):
@@ -1451,6 +1577,59 @@ class Anim:
                           anchor="mm", stroke_width=1,
                           stroke_fill=(20, 20, 20))
         return paint
+
+    @staticmethod
+    def _paste_count(frame, right, bottom, count, s):
+        """Число существ под спрайтом: мелко, белым с чёрной обводкой.
+
+        В игре количество написано под существом мелким шрифтом — на 46×60
+        спрайте это ~9 px при клетке 32. `right`, `bottom` — правый нижний
+        угол спрайта: число выравнивается по нему вправо и уходит вниз,
+        в следующую строку клеток, чтобы не закрывать само существо.
+        Цвет — белый с тёмной обводкой: читается и на снегу, и в лаве.
+        """
+        if not count:
+            return
+        # В игре цифра почти в половину клетки (в кадре с вики при клетке 32
+        # число занимает ~17 px), поэтому размер — 0.5 клетки, но не мельче
+        # 8 px: меньше уже не читается.
+        size = max(8, int(round(s * 0.5)))
+        img = glyph(str(int(count)), size, fill=(255, 255, 255),
+                    stroke_fill=(10, 10, 10))
+        frame.paste(img, (right - img.width, bottom + 2), img)
+
+    def ghosts(self, day_no):
+        """Что исчезло в этот день: вчерашние артефакты и монстры.
+
+        Собранный артефакт и побеждённый монстр в новом дне уже не
+        стоят на карте, но в первый день после этого их ещё видно —
+        полупрозрачными (30 %), чтобы было понятно, что именно забрали
+        или кого убили. Сравнение — по клетке и объекту: артефакт
+        узнаётся по id, монстр — по id существа.
+
+        Записи берутся из прошлого дня: там настоящие координаты
+        того места, где они стояли. Кеш по номеру дня: кадр
+        рисуется много раз, а сравнение двух дней — проход по сотням
+        записей (на 180×180 это 400 артефактов и 700 монстров).
+        """
+        if day_no <= 0 or day_no >= len(self.days):
+            return {}
+        if day_no in self._ghost_cache:
+            return self._ghost_cache[day_no]
+
+        def key(item, kind):
+            return (item.get("z"), item.get("x"), item.get("y"),
+                    item.get("artifact") if kind == "artifacts"
+                    else item.get("creature"))
+
+        today, yesterday = self.days[day_no], self.days[day_no - 1]
+        out = {}
+        for kind in ("artifacts", "monsters"):
+            now = {key(a, kind) for a in today.get(kind) or ()}
+            out[kind] = [a for a in yesterday.get(kind) or ()
+                         if key(a, kind) not in now]
+        self._ghost_cache[day_no] = out
+        return out
 
     def _draw_map(self, frame, scene, lvl, ox, day_no, scale=None, oy=None,
                   terrain=True, label=True):
@@ -1506,61 +1685,108 @@ class Anim:
                 draw.ellipse([cx - r, cy - r, cx + r, cy + r],
                              outline=CAPTURE, width=max(2, s // 2))
 
-        # артефакты: золотая звезда (на мелком масштабе — точка); рисуются
-        # ПОД шахтами/жилищами, чтобы не закрывать стратегические объекты.
+        # Мелкий масштаб: вместо спрайтов и цифр — значки. Так кадр читается
+        # целиком, а не превращается в наложение спрайтов в четыре клетки.
+        small = small_scale(s)
+        icon_size = max(12, int(round(1.6 * s)))
+
+        def paint_artifact(a, ghost=False):
+            """Артефакт на карте: иконка из инвентаря или золотая звезда.
+
+            Размер иконки — 1:1 к пикселям карты (как в игре), NEAREST:
+            иконка пиксельная и на зуме остаётся чёткой. На мелком масштабе —
+            золотая звезда: четырёхпиксельная иконка не читается. Собранный
+            вчера артефакт рисуется так же, но полупрозрачным.
+            """
+            if a["z"] != lvl or not 0 <= a["x"] < w or not 0 <= a["y"] < w:
+                return
+            cx, cy = px(a["x"], a["y"])
+            r = marker_radius("artifact", s)
+            icon = (artifact_map_sprite(a.get("artifact"),
+                                        s / float(ART_ICON_CELL))
+                    if r >= 3 and not small else None)
+            if icon is not None:
+                if ghost:
+                    icon = ghost_sprite(icon)
+                frame.paste(icon, (cx - icon.width // 2,
+                                   cy - icon.height // 2), icon)
+                return
+            # обводка только у крупной звезды: на 4–5 px она съедает всю
+            # заливку, и артефакт читался коричневым комком
+            edge = ((ARTIFACT_EDGE + ((GHOST_ALPHA,) if ghost else (255,)))
+                    if r >= 6 else None)
+            key = ("ghost-art" if ghost else "art", r)
+            spr = self._sprite(key, 2 * r + 3, lambda img, dr, c: dr.polygon(
+                _star(c, c, r, inner=0.34),
+                fill=ARTIFACT_FILL + ((GHOST_ALPHA,) if ghost else (255,)),
+                outline=edge))
+            frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
+
+        def paint_monster(a, ghost=False):
+            """Монстр: спрайт существа (первый кадр) или красный треугольник.
+
+            На мелком масштабе спрайт существа занимает четыре клетки и
+            закрывает карту — тогда остаётся точка цвета отряда. Убитый вчера
+            монстр рисуется так же, но полупрозрачным.
+            """
+            if (a["z"] != lvl or not 0 <= a["x"] < w
+                    or not 0 <= a["y"] < w):
+                return
+            cx, cy = px(a["x"], a["y"])
+            # на мелком масштабе точка вдвое мельче значка: отряд — это
+            # просто «здесь стоит монстр», а не ещё один объект карты
+            r = marker_radius("monster", s)
+            # 1:1 к пикселям карты, как в игре: спрайт 46×60 рисуется в
+            # 46×60 пикселей карты (при клетке 32)
+            icon = (creature_map_sprite(a.get("creature"),
+                                        s / float(MAP_TILE))
+                    if r >= 3 and not small else None)
+            if icon is not None:
+                if ghost:
+                    icon = ghost_sprite(icon)
+                # существо стоит на клетке: низ спрайта — низ клетки
+                x0 = cx - icon.width // 2
+                y0 = cy + s // 2 - icon.height
+                frame.paste(icon, (x0, y0), icon)
+                # число существ — мелким белым текстом с чёрной обводкой
+                # сразу под спрайтом (как в игре); у вчерашнего убитого
+                # числа нет: его уже нет в живых
+                if not ghost:
+                    self._paste_count(frame, x0 + icon.width,
+                                      y0 + icon.height, a.get("count"), s)
+                return
+            if ghost or small:
+                key = ("ghost-mon" if ghost else "mon", r)
+                alpha = GHOST_ALPHA if ghost else 255
+                spr = self._sprite(key, 2 * r + 3, lambda img, dr, c: dr.ellipse(
+                    [c - r, c - r, c + r, c + r],
+                    fill=MONSTER_FILL + (alpha,),
+                    outline=MONSTER_EDGE + (alpha,)))
+                frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
+                return
+            points = [(cx, cy - r), (cx + r, cy + r * 0.85),
+                      (cx - r, cy + r * 0.85)]
+            draw.polygon(points, fill=MONSTER_FILL, outline=MONSTER_EDGE)
+            if r >= MARKER_MIN_R and a.get("level"):
+                draw_glyph(frame, cx, cy + r * 0.25, a["level"],
+                           max(7, int(r * 1.0)))
+
         # Сцена — то же, что день, но с прогрессом перехода (gm1timeline).
+        # Артефакты и монстры рисуются ПОД шахтами и жилищами, чтобы не
+        # закрывать стратегические объекты. Первым слоем — вчерашние: того,
+        # что собрали или убили в этот день, на карте уже нет, но весь день,
+        # пока оно только исчезло, оно видно полупрозрачным (30 %).
+        ghosts = self.ghosts(day_no)
         if "artifacts" in self.show:
+            for a in ghosts.get("artifacts") or ():
+                paint_artifact(a, ghost=True)
             for a in scene["artifacts"]:
-                if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
-                    continue
-                cx, cy = px(a["x"], a["y"])
-                r = max(2, int(round(s * 0.95)))
-                # иконка артефакта из инвентаря: она узнаваема и не требует
-                # отдельного набора «артефакт на земле» (у вики он есть, но
-                # пронумерован не по id и в паре мест без спрайтов).
-                # Порог 3, а не MARKER_MIN_R: картинка читается мельче цифры,
-                # поэтому иконки видны уже при 4 px на клетку (ролик по умолчанию).
-                # Размер — 1:1 к пикселям карты (как в игре), NEAREST: иконка
-                # пиксельная, и на зуме она остаётся чёткой
-                icon = (artifact_map_sprite(a.get("artifact"),
-                                            s / float(ART_ICON_CELL))
-                        if r >= 3 else None)
-                if icon is not None:
-                    frame.paste(icon, (cx - icon.width // 2,
-                                       cy - icon.height // 2), icon)
-                elif r >= MARKER_MIN_R - 1:
-                    draw.polygon(_star(cx, cy, r, inner=0.34),
-                                 fill=ARTIFACT_FILL, outline=ARTIFACT_EDGE)
-                else:
-                    draw.ellipse([cx - r + 1, cy - r + 1,
-                                  cx + r - 1, cy + r - 1],
-                                 fill=ARTIFACT_FILL)
-        # монстры: спрайт существа (первый кадр анимации); треугольника с
-        # уровнем больше нет, но у случайных монстров (id неизвестен) он остался
+                paint_artifact(a)
         if "monsters" in self.show:
+            for a in ghosts.get("monsters") or ():
+                paint_monster(a, ghost=True)
             for a in scene["monsters"]:
-                if (a["z"] != lvl or not 0 <= a["x"] < w
-                        or not 0 <= a["y"] < w):
-                    continue
-                cx, cy = px(a["x"], a["y"])
-                r = max(2, int(round(s * 0.95)))
-                # 1:1 к пикселям карты, как в игре: спрайт 46×60 рисуется
-                # в 46×60 пикселей карты (при клетке 32), поэтому на зуме
-                # остаётся столько же мелких пикселей, сколько в оригинале
-                icon = (creature_map_sprite(a.get("creature"),
-                                            s / float(MAP_TILE))
-                        if r >= 3 else None)
-                if icon is not None:
-                    # существо стоит на клетке: низ спрайта — низ клетки
-                    frame.paste(icon, (cx - icon.width // 2,
-                                       cy + s // 2 - icon.height), icon)
-                    continue
-                points = [(cx, cy - r), (cx + r, cy + r * 0.85),
-                          (cx - r, cy + r * 0.85)]
-                draw.polygon(points, fill=MONSTER_FILL, outline=MONSTER_EDGE)
-                if r >= MARKER_MIN_R and a.get("level"):
-                    draw_glyph(frame, cx, cy + r * 0.25, a["level"],
-                               max(7, int(r * 1.0)))
+                paint_monster(a)
         # Значки объектов — спрайтами: ромб с цифрой, квадрат города, кружок
         # героя. Раньше каждый значок рисовался в кадр заново, и на 170+
         # объектах это 25 мс на кадр — для анимации слишком много.
@@ -1572,13 +1798,12 @@ class Anim:
         def terrain_name(x, y):
             return gm1map.TERRAIN_NAMES.get(terrain_cells[lvl * per + y * w + x])
 
-        # высота флага: в игре он 13×20 при клетке 32, но на рендере 4–8 px
-        # на клетку это меньше двух пикселей, поэтому размер — от клетки кадра
-        # (около двух клеток в высоту), а не от масштаба карты
-        flag_h = max(7, int(round(2.2 * s)))
-        # мелкий масштаб: вместо спрайтов-мыла — иконки «просмотра мира»
-        small = s < VW_ICON_MAX_S
-        icon_size = max(10, int(round(1.6 * s)))
+        # Высота флага — как в игре: полотно с древком 13×20 при клетке 32,
+        # то есть примерно 0.6 клетки (было 2.2 — вдвое-втрое выше самого
+        # объекта, и флаги забивали карту). На рендере 4–6 px на клетку это
+        # 2–4 пикселя, поэтому ниже 6 px флаг не опускаем: совсем мелкий
+        # перестаёт читаться, а он — единственное, что говорит о владельце.
+        flag_h = flag_height(s)
         town_anchors = flag_anchors("town_sprites")
         dwell_anchors = flag_anchors("dwelling_sprites")
         mine_anchors = flag_anchors("mine_sprites")
@@ -1611,17 +1836,24 @@ class Anim:
         for o in scene.get("objects") or ():
             if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
                 continue
-            spr = object_map_sprite(o.get("def"), k_map)
-            if spr is None:
-                continue
             cx, cy = px(o["x"], o["y"])
-            frame.paste(spr, (cx - spr.width // 2, cy + s // 2 - spr.height),
-                        spr)
+            spr = (None if small
+                   else object_map_sprite(o.get("def"), k_map))
+            if spr is not None:
+                frame.paste(spr, (cx - spr.width // 2,
+                                  cy + s // 2 - spr.height), spr)
+                continue
+            if not small:
+                continue
+            r = marker_radius("object", s)
+            mark = self._sprite(("object", r), 2 * r + 3,
+                                self._paint_object(r))
+            frame.paste(mark, (cx - r - 1, cy - r - 1), mark)
         for m in scene["mines"]:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                 continue
             cx, cy = px(m["x"], m["y"])
-            r = max(2, int(round(s * 1.15)))
+            r = marker_radius("mine", s)
             terrain = terrain_name(m["x"], m["y"])
             if small:
                 icon = vw_icon("mine_%s" % m.get("resource"), m["owner"],
@@ -1659,11 +1891,13 @@ class Anim:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                 continue
             cx, cy = px(d["x"], d["y"])
-            r = max(2, int(round(s * 1.15)))
+            r = marker_radius("dwelling", s)
             # Спрайт жилища — по дефу из сейва (`avgpike0.def` и т. п.), низом
             # на клетке; флаг владельца цепляется за его пустое древко.
-            dwell_spr = (dwelling_map_sprite(d.get("sprite"), k_map)
-                         if r >= 3 else None)
+            # На мелком масштабе спрайт занимает 5×4 клетки и закрывает карту —
+            # остаётся ромб с уровнем существа и цветом владельца.
+            dwell_spr = (None if small
+                         else dwelling_map_sprite(d.get("sprite"), k_map))
             if dwell_spr is not None:
                 # спрайт стоит на клетке объекта, а не на клетке-входе
                 cx = px(d.get("sprite_x", d["x"]), d["y"])[0]
@@ -1686,15 +1920,10 @@ class Anim:
             # Спрайт города из самого сейва (тот .def, что нарисовала игра):
             # он уже учитывает форт/цитадель/замок. Привязан низом по центру
             # клетки — как в игре, где город занимает 5–6 клеток в ширину,
-            # а низ спрайта стоит на клетке города.
-            if small:
-                icon = vw_icon("town", t["owner"], icon_size)
-                if icon is not None:
-                    cx, cy = px(t["x"], t["y"])
-                    frame.paste(icon, (cx - icon.width // 2,
-                                       cy - icon.height // 2), icon)
-                    continue
-            town_spr = town_map_sprite(t.get("sprite"), k_map)
+            # а низ спрайта стоит на клетке города. На мелком масштабе вместо
+            # спрайта — прежний квадрат 3×3 в цвете владельца.
+            town_spr = (None if small
+                        else town_map_sprite(t.get("sprite"), k_map))
             if town_spr is not None:
                 cx, cy = px(t["x"], t["y"])
                 x0 = cx - town_spr.width // 2
@@ -1721,16 +1950,13 @@ class Anim:
             # Спрайт героя (на коне) вместо кружка. Цифры уровня на нём нет —
             # уровень в подсказке и в окне героя; зато под копытами остаётся
             # полоска цвета владельца: по силуэту не понять, чей герой.
-            if small:
-                icon = vw_icon("hero", h["owner"], icon_size)
-                if icon is not None:
-                    frame.paste(icon, (cx - icon.width // 2,
-                                       cy - icon.height // 2), icon)
-                    continue
-            hero_spr = hero_map_sprite(h.get("hero_class"), k_map)
+            # На мелком масштабе вместо спрайта — маленький кружок с уровнем:
+            # всадник 51×59 при 6–8 px на клетку занимает две клетки.
+            hero_spr = (None if small
+                        else hero_map_sprite(h.get("hero_class"), k_map))
             if hero_spr is not None:
                 # полоска цвета владельца под копытами: по силуэту не понять,
-                # чей герой (на мелком масштабе вместо неё — иконка выше)
+                # чей герой (на мелком масштабе вместо неё — кружок ниже)
                 if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
                     bw = max(3, s)
                     bh = max(1, s // 4)
@@ -1746,7 +1972,9 @@ class Anim:
                 if anchor is not None:
                     paste_flag(h["owner"], *anchor)
                 continue
-            r = max(3, int(s * 1.6))
+            # мелкий масштаб — маленький кружок, крупный — кружок с запасом
+            # под цифру уровня
+            r = marker_radius("hero", s)
             spr = self._sprite(("hero", h["owner"], h["level"], r), 2 * r + 3,
                                self._paint_hero(r, h["owner"], h["level"], s))
             frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
@@ -2089,6 +2317,8 @@ def _font(size, weight="regular"):
 
 def _encode(png_dir, out_path, fps):
     """PNG-кадры -> mp4 (yuv420p, чтобы открывалось везде)."""
+    if not VIDEO_ENABLED:
+        raise RuntimeError("сборка видео выключена (gm1anim.VIDEO_ENABLED)")
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     cmd = ["ffmpeg", "-y", "-loglevel", "error",
            "-framerate", str(fps), "-i", os.path.join(png_dir, "frame_%04d.png"),
@@ -2107,7 +2337,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Таймлапс партии по сейвам .GM1/.GM2 (поверх tools/gm1map.py)")
     ap.add_argument("saves_dir")
-    ap.add_argument("--out", help="mp4 (если не указан — только кадры)")
+    ap.add_argument("--out", help="mp4 (если не указан — только кадры); "
+                                    "сейчас выключено — см. VIDEO_ENABLED")
     ap.add_argument("--fps", type=int, default=6)
     ap.add_argument("--scale", type=int, default=None,
                     help="пикселей на клетку (по умолчанию из --preset)")
@@ -2140,6 +2371,12 @@ def main(argv=None):
         layers = parse_layers(args.show)
     except ValueError as exc:
         ap.error(str(exc))
+
+    if args.out and not VIDEO_ENABLED:
+        print("сборка видео выключена (VIDEO_ENABLED = False): пока смотрим "
+              "«по дням» в окне-плеере (h/l). Кадры PNG собираются через "
+              "--frames.", file=sys.stderr)
+        return 2
 
     saves = list_saves(args.saves_dir, args.from_, args.to_)
     if len(saves) < 2:
