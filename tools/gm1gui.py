@@ -706,6 +706,7 @@ class PlayerView(QWidget):
         self._hot_pos = None
         self._hover = None
         self._chart_hover = None
+        self._hide_hero_window()        # кадр пересобран — герой уже не тот
         self._clamp_pan()
         self.update()
 
@@ -813,6 +814,7 @@ class PlayerView(QWidget):
         self._hover = None
         self._hover_text = None
         self._chart_hover = None
+        self._hide_hero_window()        # объект под курсором сместился
         return True
 
     def reset_view(self):
@@ -1180,6 +1182,7 @@ class PlayerView(QWidget):
         if float(idx) != self.pos:
             self.pos = float(idx)
             self._hover = None
+            self._hide_hero_window()    # герой уехал из-под курсора
             self.update()
         self.indexChanged.emit()
 
@@ -1192,6 +1195,7 @@ class PlayerView(QWidget):
         if pos != self.pos:
             self.pos = pos
             self._hover = None
+            self._hide_hero_window()    # герой уехал из-под курсора
             self.update()
         self.indexChanged.emit()
 
