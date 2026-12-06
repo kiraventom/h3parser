@@ -90,13 +90,13 @@ def hint_link(href, text):
                                                      text)
 
 
-def hints_text(show=("artifacts", "monsters")):
-    """Подсказка внизу + состояние слоёв (a — артефакты, m — монстры).
+def hints_text(show=("obstacles", "artifacts", "monsters")):
+    """Подсказка внизу + состояние слоёв (o — препятствия, a — артефакты, m — монстры).
 
     Возвращается html: каждая подпись — ссылка с кодом действия (`toggle`,
-    `prev`, `next`, `first`, `last`, `levels`, `artifacts`, `monsters`).
-    Окно превращает клик в то же действие, что и клавиша, — так интерфейс
-    управляется одной мышью.
+    `prev`, `next`, `first`, `last`, `levels`, `obstacles`, `artifacts`,
+    `monsters`). Окно превращает клик в то же действие, что и клавиша, — так
+    интерфейс управляется одной мышью.
     """
     show = set(show or ())
     parts = (("toggle", "пробел — пауза"),
@@ -105,6 +105,8 @@ def hints_text(show=("artifacts", "monsters")):
              ("first", "g — первый день"),
              ("last", "G — последний день"),
              ("levels", "b — уровни"),
+             ("obstacles", "o — препятствия: %s"
+              % ("вкл" if "obstacles" in show else "выкл")),
              ("artifacts", "a — артефакты: %s"
               % ("вкл" if "artifacts" in show else "выкл")),
              ("monsters", "m — монстры: %s"
@@ -563,7 +565,7 @@ class PlayerView(QWidget):
         self.speed = float(speed)
         self.hold = float(hold)
         self.show = set(show if show is not None
-                        else ("artifacts", "monsters"))
+                        else ("obstacles", "artifacts", "monsters"))
 
         self.days = []
         self.anim = None
@@ -1019,6 +1021,19 @@ class PlayerView(QWidget):
             cyy = hh + cell(cy)
             return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
+        def sprite_rect(ox, cx, cy, spr):
+            """Прямоугольник спрайта в кадре: низ — низ клетки, центр — центр клетки.
+
+            Те же формулы, что в `gm1anim._draw_map`: подсветка ложится ровно
+            на спрайт героя или города.
+            """
+            cxx = ox + cell(cx)
+            cyy = hh + cell(cy) + s // 2
+            return QRect(cxx - spr.width // 2, cyy - spr.height,
+                         spr.width, spr.height)
+
+        sprite_k = s / float(gm1anim.MAP_TILE)
+
         def add(kind, shape, rect, popup, data=None):
             item = {"kind": kind, "shape": shape, "rect": rect,
                     "popup": popup, "text": popup.text,
@@ -1065,10 +1080,23 @@ class PlayerView(QWidget):
             for t in day["towns"]:
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                     continue
-                add("town", "rect", cells_rect(ox, t["x"], t["y"], 1),
+                # у города с спрайтом горячая зона — сам спрайт (он занимает
+                # 5–6 клеток), иначе — прежний квадрат 3×3
+                town_spr = gm1anim.town_map_sprite(t.get("sprite"), sprite_k)
+                rect = (sprite_rect(ox, t["x"], t["y"], town_spr)
+                        if town_spr is not None
+                        else cells_rect(ox, t["x"], t["y"], 1))
+                add("town", "rect", rect,
                     town_popup(t, prev_towns.get(_key3(t))))
             for h in day["heroes"]:
                 if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
+                    continue
+                hero_spr = gm1anim.hero_map_sprite(h.get("hero_class"),
+                                                   sprite_k)
+                if hero_spr is not None:
+                    add("hero", "rect", sprite_rect(ox, h["x"], h["y"],
+                                                    hero_spr),
+                        hero_popup(h, prev_heroes.get(h["hero_id"])), data=h)
                     continue
                 add("hero", "circle",
                     dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
@@ -1378,7 +1406,7 @@ class PlayerView(QWidget):
         self.set_index(len(self.days) - 1)
 
     def toggle_layer(self, name):
-        """Включить/выключить слой карты: artifacts или monsters."""
+        """Включить/выключить слой карты: obstacles, artifacts или monsters."""
         if name in self.show:
             self.show.discard(name)
         else:
@@ -1660,6 +1688,7 @@ class MainWindow(QMainWindow):
         self._shortcut("H", lambda: self.player.step(-1))
         self._shortcut("L", lambda: self.player.step(1))
         self._shortcut("B", self.player.cycle_level)
+        self._shortcut("O", lambda: self.player.toggle_layer("obstacles"))
         self._shortcut("A", lambda: self.player.toggle_layer("artifacts"))
         self._shortcut("M", lambda: self.player.toggle_layer("monsters"))
         # именно "Shift+G", а не "G": Qt хранит обе буквы без Shift и
@@ -1692,6 +1721,8 @@ class MainWindow(QMainWindow):
             player.goto_last()
         elif code == "levels":
             player.cycle_level()
+        elif code == "obstacles":
+            player.toggle_layer("obstacles")
         elif code == "artifacts":
             player.toggle_layer("artifacts")
         elif code == "monsters":

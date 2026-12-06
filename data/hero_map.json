@@ -1,0 +1,33 @@
+{
+ "anchor": "bottom-center",
+ "cell_height": 59,
+ "cell_width": 51,
+ "count": 22,
+ "files": {
+  "0": "Ah00b_.png",
+  "1": "Ah01b_.png",
+  "10": "Ah10b_.png",
+  "11": "Ah11b_.png",
+  "12": "Ah12b_.png",
+  "13": "Ah13b_.png",
+  "14": "Ah14_.png",
+  "15": "Ah15_.png",
+  "16": "Ah16b_.png",
+  "17": "Ah17b_.png",
+  "18": "Ah18b_.png",
+  "19": "Ah19b_.png",
+  "2": "Ah02b_.png",
+  "20": "Ah20b_.png",
+  "21": "Ah21b_.png",
+  "3": "Ah03b_.png",
+  "4": "Ah04b_.png",
+  "5": "Ah05b_.png",
+  "6": "Ah06b_.png",
+  "7": "Ah07b_.png",
+  "8": "Ah08b_.png",
+  "9": "Ah09b_.png"
+ },
+ "index": "hero_class (байт из записи героя)",
+ "note": "кадр — третий в листе (герой на коне боком); направление и вариант (b/без b) не важны",
+ "source": "heroes.thelazy.net Extracted/Sprites/AdventureHero и .../AdventureHero/factory"
+}

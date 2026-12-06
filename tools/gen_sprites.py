@@ -13,6 +13,8 @@
   Spellbon.png                    свиток с заклинанием     -> data/spell_scroll.png
                                   (клетка = id заклинания)
   Portraits/Hpl<idx><class>.png   портреты героев 58×64    -> data/hero_portraits.png
+  AdventureHero/Ah<nn>b_.png      герой на карте (всадник) -> data/hero_map.png
+  AdventureObjects1/Avc*0.png     города (форт/цитадель/замок) -> data/town_sprites.png
   Heroscr3.png (4/44)             фон окна героя 671×586   -> data/hero_ui/heroqscr.png
   Pskil32.png                     первичные навыки 6×32    -> data/hero_ui/pskill.png
   Secsk32.png                     вторичные навыки 88×32   -> data/hero_ui/secskill.png
@@ -22,6 +24,7 @@
 Запуск (нужен каталог с сырыми файлами, см. `--raw`):
 
     python3 tools/gen_sprites.py --raw /path/to/raw [--check]
+    python3 tools/gen_sprites.py --raw /path/to/raw --only units_map,hero_map
 
 `--check` только сверяет, что готовые файлы в `data/` совпадают с тем, что
 получилось бы из сырья (если сырья нет — проверяет, что файлы на месте).
@@ -41,6 +44,15 @@ CELL_SCROLL = (58, 64)          # свиток с заклинанием (spellb
 ART_SIZE = (40, 40)             # иконка артефакта в инвентаре
 PORTRAITS_MAX = 167             # id существ с портретом в таблице SoD (0..166)
 HERO_PORTRAITS = 144            # 18 классов × 8 героев
+# Классы героев, для которых на вики есть спрайт на карте (AdventureHero):
+# 0–15 — восемь замков SoD, 16–17 — Conflux, 18–19 — Cove, 20–21 — Factory.
+HERO_MAP_CLASSES = 22
+# Префиксы имён дефов городов на вики (`Avc<замок><форт>0.png`). Под них не
+# попадают `avcran*` (служебные) и `avcneut0` — на вики это не город, а
+# заглушка «картинки нет» (цветная сетка).
+TOWN_PREFIXES = ("avccas", "avcram", "avctow", "avcinf", "avcnec", "avcdun",
+                "avcstr", "avcfor", "avcftr", "avchfo", "avchfc", "avccov",
+                "avcfac", "avcbul")
 
 # --- существа на карте ------------------------------------------------------
 # id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
@@ -93,10 +105,12 @@ UNITS_MAP = {
     151: "seadg", 153: "nimph", 154: "ocean", 155: "swash", 156: "pr3up",
     157: "pirat", 158: "corsa", 159: "assid", 160: "assup", 161: "pries",
     162: "sorcs", 163: "nix", 164: "nixup", 165: "serpe", 166: "haspi",
-    # Factory (у Couatl 182 своего спрайта на вики нет — он берёт портрет)
+    # Factory. У Couatl (182) на странице UnitsMap/factory своего файла нет —
+    # он взят с его собственной страницы вики (`Couatl (adventure map).webp`,
+    # первый кадр) и лежит в raw как Avwcoatl.png.
     171: "hbom", 172: "mech", 173: "engn", 174: "almb", 175: "almd",
     176: "auto", 177: "auth", 178: "worm", 179: "olgo", 180: "guns",
-    181: "bhun", 183: "radc", 184: "dred", 185: "jugg",
+    181: "bhun", 182: "coatl", 183: "radc", 184: "dred", 185: "jugg",
 }
 
 # файл на вики -> каталог страницы UnitsMap
@@ -313,6 +327,165 @@ def build_units_map(raw):
         len(frames), cell_w, cell_h)
 
 
+def hero_sheet(hid, raw):
+    """Файл-лист спрайтов героя искомого класса (`AdventureHero`).
+
+    На вики это `Ah<nn>b_.png` (второй вариант того же класса) и
+    `Ah<nn>_.png` (первый); у `Ah21` есть только `Ah21.png`. Направление не
+    важно — берётся один и тот же кадр (см. `build_hero_map`).
+    """
+    for name in ("Ah%02db_.png" % hid, "Ah%02d_.png" % hid,
+                 "Ah%02d.png" % hid):
+        path = os.path.join(raw, "hero_map", name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def hero_map_frame(path):
+    """Кадр «герой едет вбок» из листа анимаций.
+
+    Лист — раскладка .def в 10 строк по равному шагу; нужный кадр в третьей
+    строке: единственный в строке, герой сидит на коне боком. Остальные
+    строки — кадры движения по восьми направлениям и вид спереди; они не
+    нужны (на карте таймлапса герой не поворачивается).
+    """
+    im = Image.open(path).convert("RGBA")
+    step = max(1, int(round(im.height / 10.0)))
+    frame = im.crop((0, 2 * step, im.width, 3 * step))
+    bbox = frame.split()[3].getbbox()
+    return frame.crop(bbox) if bbox else None
+
+
+def build_hero_map(raw):
+    """Спрайты героев на карте: клетка = `hero_class` (0..21).
+
+    В игре герой одного класса на карте выглядит одинаково, а класс — это
+    байт `hero_class` из записи героя. Нумерация вики совпадает с ним:
+    0–15 — восемь замков SoD по два класса, 16–17 — Conflux (Planeswalker и
+    Elementalist), 18–19 — Cove, 20–21 — Factory. Классов Bulwark (22–23) на
+    вики нет — у таких героев в кадре остаётся прежний кружок.
+    """
+    frames, missing = {}, []
+    for hid in range(HERO_MAP_CLASSES):
+        path = hero_sheet(hid, raw)
+        frame = hero_map_frame(path) if path else None
+        if frame is None:
+            missing.append(hid)
+            continue
+        frames[hid] = frame
+    if missing:
+        print("нет спрайтов героев: классы %s" % missing)
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    out = Image.new("RGBA", (cell_w * HERO_MAP_CLASSES, cell_h), (0, 0, 0, 0))
+    for hid, frame in frames.items():
+        out.paste(frame, (hid * cell_w + (cell_w - frame.width) // 2,
+                          cell_h - frame.height), frame)
+    save(out, os.path.join(DATA, "hero_map.png"))
+    with open(os.path.join(DATA, "hero_map.json"), "w", encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "count": HERO_MAP_CLASSES,
+                   "anchor": "bottom-center",
+                   "index": "hero_class (байт из записи героя)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/AdventureHero"
+                             " и .../AdventureHero/factory",
+                   "files": {str(k): os.path.basename(hero_sheet(k, raw) or "")
+                             for k in sorted(frames)},
+                   "note": "кадр — третий в листе (герой на коне боком); "
+                           "направление и вариант (b/без b) не важны"},
+                  fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "спрайты героев: %d классов, клетка %d×%d" % (
+        len(frames), cell_w, cell_h)
+
+
+def town_frame(path):
+    """Первый кадр спрайта города.
+
+    Часть файлов на вики — полоса кадров анимации (у Inferno 9 кадров по
+    192 px, у Fortress 7 по 160): кадры равной ширины, между ними прозрачная
+    колонка. Ширина кадра — конец первой группы прозрачных колонок; если
+    прозрачных колонок нет, файл и есть один кадр (так у большинства).
+
+    Возвращается кадр целиком по ширине (не обрезанный по альфе): спрайт
+    города привязан к клетке низом и центром кадра, а не центром картинки —
+    флаг и трубы смещают альфа-bbox в сторону.
+    """
+    im = Image.open(path).convert("RGBA")
+    alpha = im.split()[3]
+    px = alpha.load()
+    w, h = im.size
+    pitch = w
+    run_end = None
+    for x in range(w):
+        empty = True
+        for y in range(h):
+            if px[x, y]:
+                empty = False
+                break
+        if empty:
+            run_end = x
+        elif run_end is not None:
+            pitch = run_end + 1
+            break
+    frame = im.crop((0, 0, pitch, h))
+    bbox = frame.split()[3].getbbox()
+    if not bbox:
+        return None
+    return frame.crop((0, 0, pitch, bbox[3]))
+
+
+def build_town_sprites(raw):
+    """Спрайты городов на карте: клетка = имя дефа города из сейва.
+
+    В сейве у объекта города лежит ровно тот .def, который нарисовала игра —
+    он уже учитывает, построен ли форт, цитадель или замок (AVCcasf0 — форт,
+    AVCdunc0 — цитадель, AVCcasx0 — замок). Поэтому в таблице индексируется
+    имя дефа, а не пара (замок, уровень форта): подставлять ничего не нужно.
+
+    У Castle, Cove и Factory нашими буквами кончаются только частые варианты —
+    есть и такие, которых на вики нет (например, цитадель Dungeon). У таких
+    городов в кадре остаётся прежний квадрат цвета владельца.
+    """
+    src = os.path.join(raw, "town")
+    frames = {}
+    if os.path.isdir(src):
+        for name in sorted(os.listdir(src)):
+            if not name.lower().endswith(".png"):
+                continue
+            stem = os.path.splitext(name)[0].lower()
+            if not stem.startswith(TOWN_PREFIXES):
+                continue        # avcran*/avcneut* — не города (заглушки вики)
+            frame = town_frame(os.path.join(src, name))
+            if frame is not None:
+                frames[stem] = frame
+    if not frames:
+        print("нет спрайтов городов (raw/town/)")
+        return "спрайты городов: 0"
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
+    index = {}
+    for i, (stem, frame) in enumerate(sorted(frames.items())):
+        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2,
+                          cell_h - frame.height), frame)
+        index[stem] = i
+    save(out, os.path.join(DATA, "town_sprites.png"))
+    with open(os.path.join(DATA, "town_sprites.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "count": len(index),
+                   "anchor": "bottom-center",
+                   "index": "имя дефа города из сейва (нижний регистр, без .def)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/"
+                             "AdventureObjects1 (файлы Avc<замок><форт>0.png)",
+                   "towns": index}, fh, ensure_ascii=False, indent=1,
+                  sort_keys=True)
+        fh.write("\n")
+    return "спрайты городов: %d, клетка %d×%d" % (len(index), cell_w, cell_h)
+
+
 def build_spell_scroll(raw):
     """Свиток с заклинанием: клетка = id заклинания, которое лежит в свитке.
 
@@ -379,12 +552,21 @@ def build_hero_ui(raw):
     return "окно героя: фон и иконки навыков"
 
 
-STEPS = (("артефакты", build_art_icons),
-         ("портреты существ", build_units_portraits),
-         ("существа на карте", build_units_map),
-         ("портреты героев", build_hero_portraits),
-         ("свитки с заклинанием", build_spell_scroll),
-         ("окно героя", build_hero_ui))
+STEPS = (("artifacts", build_art_icons),
+         ("units_portraits", build_units_portraits),
+         ("units_map", build_units_map),
+         ("hero_portraits", build_hero_portraits),
+         ("spell_scroll", build_spell_scroll),
+         ("hero_ui", build_hero_ui),
+         ("hero_map", build_hero_map),
+         ("town_sprites", build_town_sprites))
+STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портреты существ",
+               "units_map": "существа на карте",
+               "hero_portraits": "портреты героев",
+               "spell_scroll": "свитки с заклинанием",
+               "hero_ui": "окно героя",
+               "hero_map": "герои на карте",
+               "town_sprites": "города на карте"}
 
 
 def main(argv=None):
@@ -393,15 +575,24 @@ def main(argv=None):
                     help="каталог с сырыми файлами вики (raw/)")
     ap.add_argument("--check", action="store_true",
                     help="только проверить, что готовые файлы на месте")
+    ap.add_argument("--only", default=None,
+                    help="собрать только эти шаги (через запятую: %s) — "
+                         "удобно, когда скачана лишь часть выгрузки"
+                         % ", ".join(name for name, _ in STEPS))
     args = ap.parse_args(argv)
     if args.check:
         need = [os.path.join(DATA, "art_icons"),
                 os.path.join(DATA, "units_portraits.png"),
                 os.path.join(DATA, "units_map.png"),
+                os.path.join(DATA, "units_map.json"),
                 os.path.join(DATA, "hero_portraits.png"),
                 os.path.join(DATA, "spell_scroll.png"),
                 os.path.join(DATA, "spell_scroll.json"),
                 os.path.join(DATA, "heroes.json"),
+                os.path.join(DATA, "hero_map.png"),
+                os.path.join(DATA, "hero_map.json"),
+                os.path.join(DATA, "town_sprites.png"),
+                os.path.join(DATA, "town_sprites.json"),
                 os.path.join(DATA, "hero_ui", "heroqscr.png"),
                 os.path.join(DATA, "hero_ui", "pskill.png"),
                 os.path.join(DATA, "hero_ui", "secskill.png")]
@@ -412,8 +603,17 @@ def main(argv=None):
     if not args.raw or not os.path.isdir(args.raw):
         print("нужен каталог с сырьём: --raw /path/to/raw", file=sys.stderr)
         return 2
-    for title, fn in STEPS:
-        print("%-20s %s" % (title, fn(args.raw)))
+    steps = STEPS
+    if args.only:
+        wanted = {s.strip() for s in args.only.split(",") if s.strip()}
+        unknown = wanted - {name for name, _ in STEPS}
+        if unknown:
+            print("неизвестный шаг: %s" % ", ".join(sorted(unknown)),
+                  file=sys.stderr)
+            return 2
+        steps = [(name, fn) for name, fn in STEPS if name in wanted]
+    for name, fn in steps:
+        print("%-20s %s" % (STEP_TITLES[name], fn(args.raw)))
     return 0
 
 
