@@ -20,11 +20,22 @@
   * **пробел** — пауза/играть, **h** / **l** — день назад/вперёд (шаг всегда
     ставит на паузу, как в плеере), **g** — первый день, **G** — последний
     (`Home` / `End` делают то же самое);
-  * снизу тонкая полоса: «день N / M», прогресс партии, состояние, клавиши;
+  * **колесо** над картой — зум относительно курсора, **перетаскивание** —
+    пан, **двойной клик** — назад к 1:1. Приближается только карта: панель
+    с датой и графиками стоит на месте;
+  * снизу тонкая полоса: «день N / M», **кликабельная** полоса дней (клик —
+    перемотка на этот день), состояние, клавиши. Подписи клавиш в полосе —
+    ссылки (`h`, `l`, `g`, `G`, `b`, `a`, `m`, `пробел`), поэтому всем
+    интерфейсом можно управлять одной мышью;
   * наведение на героя, город, шахту или жилище подсвечивает объект и
     показывает подсказку. Горячие зоны строятся из тех же данных и той же
-    геометрии, что и кадр, поэтому попадание точное и масштаб не важен, —
-    это заготовка под клики/выделение героев без переписывания рендера.
+    геометрии, что и кадр, поэтому попадание точное и масштаб не важен;
+    при зуме подсветка и попадание считаются по той же трансформации карты;
+  * в подсказках героя, города и шахты видно, что изменилось с прошлого дня:
+    добавившиеся существа, артефакты, заклинания, статы и навыки — зелёным,
+    исчезнувшие — красным. Если отряда стало меньше, красное только число,
+    а исчезнувший отряд зачёркнут вместе с названием;
+  * наведение на точку графика показывает её значение: «день N · игрок: число».
 
 Запуск:
 
@@ -40,6 +51,7 @@ import sys
 import textwrap
 import time
 import traceback
+from html import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -51,8 +63,8 @@ from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
                            QPen, QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
-                               QMainWindow, QMessageBox, QProgressBar,
-                               QPushButton, QStackedWidget, QToolTip,
+                               QMainWindow, QMessageBox, QPushButton,
+                               QSizePolicy, QStackedWidget, QToolTip,
                                QVBoxLayout, QWidget)
 
 BG = gm1anim.BG
@@ -61,8 +73,8 @@ TEXT = gm1anim.TEXT
 DIM = gm1anim.DIM_TEXT
 
 BAR_H = 28
-HINTS = ("пробел — пауза · h / l — день назад / вперёд · "
-         "g / G — первый / последний день · b — уровни")
+CHART_HIT_R = 7        # px кадра: насколько близко к точке графика считается наведение
+HINT_LINK_COLOR = "#8ab4e8"
 
 # Сколько кадров в секунду перерисовывать и с какой скоростью едут герои.
 # `--fps` теперь именно кадры: день состоит из шагов, а не из одного кадра.
@@ -71,12 +83,32 @@ DAY_SPEED = gm1timeline.SPEED_DEFAULT      # клеток в секунду
 DAY_HOLD = gm1timeline.HOLD_SEC            # пауза на итоговом кадре дня
 
 
+def hint_link(href, text):
+    """Подпись-ссылка в нижней полосе: по ней можно кликнуть мышью."""
+    return '<a href="%s" style="color:%s">%s</a>' % (href, HINT_LINK_COLOR,
+                                                     text)
+
+
 def hints_text(show=("artifacts", "monsters")):
-    """Подсказка внизу + состояние слоёв (a — артефакты, m — монстры)."""
+    """Подсказка внизу + состояние слоёв (a — артефакты, m — монстры).
+
+    Возвращается html: каждая подпись — ссылка с кодом действия (`toggle`,
+    `prev`, `next`, `first`, `last`, `levels`, `artifacts`, `monsters`).
+    Окно превращает клик в то же действие, что и клавиша, — так интерфейс
+    управляется одной мышью.
+    """
     show = set(show or ())
-    return (HINTS + " · a — артефакты: %s · m — монстры: %s"
-            % ("вкл" if "artifacts" in show else "выкл",
-               "вкл" if "monsters" in show else "выкл"))
+    parts = (("toggle", "пробел — пауза"),
+             ("prev", "h — день назад"),
+             ("next", "l — день вперёд"),
+             ("first", "g — первый день"),
+             ("last", "G — последний день"),
+             ("levels", "b — уровни"),
+             ("artifacts", "a — артефакты: %s"
+              % ("вкл" if "artifacts" in show else "выкл")),
+             ("monsters", "m — монстры: %s"
+              % ("вкл" if "monsters" in show else "выкл")))
+    return " · ".join(hint_link(href, text) for href, text in parts)
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
 
@@ -150,6 +182,11 @@ def owner_name(owner):
     return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
 
 
+def _key3(obj):
+    """Ключ объекта карты: координаты (город/шахта живут в одной клетке)."""
+    return (obj["x"], obj["y"], obj["z"])
+
+
 def stacks_text(stacks):
     """[{'name','count'}] -> '64 Nymph, 9 Sea Witch'; пусто — 'пусто'."""
     if not stacks:
@@ -166,6 +203,298 @@ def wrapped(prefix, items, width=76):
     lines = textwrap.wrap(body, width=width, initial_indent=prefix,
                           subsequent_indent=" " * len(prefix))
     return "\n".join(lines)
+
+
+# --- подсказки: что изменилось с прошлого дня -------------------------------
+# По тикету: добавившееся — зелёным, исчезнувшее — красным; у отряда, которого
+# стало меньше, красное только число, а исчезнувший отряд — целиком зачёркнут.
+ADD_COLOR = "#79d97f"
+GONE_COLOR = "#ff6f6a"
+SKILL_ORDER = {name: i for i, name in enumerate(gm1anim.SKILL_LEVELS)}
+
+
+def seg(text, color=None, strike=False):
+    """Кусок строки подсказки: текст, цвет и признак зачёркивания."""
+    return (str(text), color, strike)
+
+
+def line_text(line):
+    return "".join(piece[0] for piece in line)
+
+
+def line_html(line):
+    out = []
+    for text, color, strike in line:
+        piece = escape(text)
+        if color:
+            piece = '<span style="color:%s">%s</span>' % (color, piece)
+        if strike:
+            piece = "<s>%s</s>" % piece
+        out.append(piece)
+    return "".join(out)
+
+
+class Popup:
+    """Подсказка объекта: строки из кусков + плоский и html-вид.
+
+    Плоский вид (`text`) — тот же текст, что был до цветов: по нему удобно
+    искать, и его проверяют тесты. `html` — то же самое для показа в окне,
+    с зелёным/красным и зачёркиванием у того, что изменилось с прошлого дня.
+    """
+
+    def __init__(self):
+        self.lines = []
+
+    def add(self, *pieces):
+        self.lines.append(list(pieces))
+        return self
+
+    def extend(self, lines):
+        self.lines.extend(lines)
+        return self
+
+    def append_last(self, *pieces):
+        """Дописать куски в последнюю строку (хвост той же фразы)."""
+        if not self.lines:
+            self.lines.append([])
+        self.lines[-1].extend(pieces)
+        return self
+
+    @property
+    def text(self):
+        return "\n".join(line_text(line) for line in self.lines)
+
+    @property
+    def html(self):
+        return ("<div>%s</div>"
+                % "<br>".join(line_html(line) for line in self.lines))
+
+
+def wrap_segments(prefix, items, width=76):
+    """Список кусков по строкам с отступом — как `textwrap`, но с цветом.
+
+    Перенос — только между элементами списка, поэтому цветной кусок никогда
+    не рвётся посередине.
+    """
+    if not items:
+        return [[seg(prefix + "—")]]
+    lines = []
+    current = [seg(prefix)]
+    used = len(prefix)
+    for index, item in enumerate(items):
+        text = line_text(item)
+        joiner = ", " if index else ""
+        if used > len(prefix) and used + len(joiner) + len(text) > width:
+            lines.append(current)
+            current = [seg(" " * len(prefix))]
+            used = len(prefix)
+            joiner = ""
+        if joiner:
+            current.append(seg(joiner))
+            used += len(joiner)
+        current.extend(item)
+        used += len(text)
+    lines.append(current)
+    return lines
+
+
+def stacked(prefix, items, width=76):
+    """Тот же список строк, но на обычных строках (постройки и пр.)."""
+    return wrap_segments(prefix, [[seg(x)] for x in items if x], width)
+
+
+def _by_name(items):
+    out = {}
+    for item in items or ():
+        out[item.get("name")] = item
+    return out
+
+
+def stack_items(now, prev):
+    """Стеки отряда с отметкой изменений с прошлого дня.
+
+    `prev is None` — сравнивать не с чем (первый день), цветов нет.
+    Добавившийся стек — зелёным; стало меньше — красным только число;
+    стек исчез целиком — красным вместе с названием и зачёркнутым.
+    """
+    prev_by = None if prev is None else _by_name(prev)
+    items = []
+    seen = set()
+    for stack in now or ():
+        name = stack.get("name")
+        count = stack.get("count") or 0
+        seen.add(name)
+        old = (prev_by or {}).get(name)
+        if prev_by is None:
+            items.append([seg("%d %s" % (count, name))])
+        elif old is None:
+            items.append([seg("%d %s" % (count, name), ADD_COLOR)])
+        else:
+            old_count = old.get("count") or 0
+            color = (ADD_COLOR if count > old_count
+                     else GONE_COLOR if count < old_count else None)
+            items.append([seg("%d" % count, color), seg(" %s" % name)])
+    for stack in prev or ():
+        name = stack.get("name")
+        if name in seen:
+            continue
+        items.append([seg("%d %s" % (stack.get("count") or 0, name),
+                          GONE_COLOR, True)])
+    return items
+
+
+def stack_lines(prefix, now, prev):
+    """Строки отряда с диффом; пустой отряд — «пусто», как раньше."""
+    items = stack_items(now, prev)
+    if not items:
+        return [[seg(prefix + "пусто")]]
+    return wrap_segments(prefix, items)
+
+
+def artifact_items(now, prev):
+    """Надетые артефакты: новые — зелёным, снятые — красным."""
+    now = now or []
+    prev_names = None if prev is None else {a.get("name") for a in prev}
+    now_names = {a.get("name") for a in now}
+    items = []
+    for art in now:
+        text = "%s — %s" % (art.get("slot_name"), art.get("name"))
+        color = (ADD_COLOR if prev_names is not None
+                 and art.get("name") not in prev_names else None)
+        items.append([seg(text, color)])
+    for art in prev or ():
+        if art.get("name") in now_names:
+            continue
+        items.append([seg("%s — %s" % (art.get("slot_name"), art.get("name")),
+                          GONE_COLOR)])
+    return items
+
+
+def skill_items(now, prev):
+    """Навыки: новый или выросший уровень — зелёным, упавший — красным."""
+    prev_by = None if prev is None else _by_name(prev)
+    items = []
+    seen = set()
+    for skill in now or ():
+        name = skill.get("name")
+        level = skill.get("level")
+        seen.add(name)
+        color = None
+        if prev_by is not None:
+            old = prev_by.get(name)
+            if old is None:
+                color = ADD_COLOR
+            elif old.get("level") != level:
+                grown = (SKILL_ORDER.get(level, 0)
+                         > SKILL_ORDER.get(old.get("level"), 0))
+                color = ADD_COLOR if grown else GONE_COLOR
+        items.append([seg("%s (%s)" % (name, level), color)])
+    for skill in prev or ():
+        if skill.get("name") in seen:
+            continue
+        items.append([seg("%s (%s)" % (skill.get("name"), skill.get("level")),
+                          GONE_COLOR)])
+    return items
+
+
+def spell_items(now, prev):
+    """Книга заклинаний: новые — зелёным, пропавшие — красным."""
+    now = now or []
+    prev_names = None if prev is None else set(prev)
+    now_names = set(now)
+    items = [[seg(name, ADD_COLOR if prev_names is not None
+                  and name not in prev_names else None)] for name in now]
+    for name in prev or ():
+        if name not in now_names:
+            items.append([seg(name, GONE_COLOR)])
+    return items
+
+
+def stat_segments(now, prev):
+    """«статы A/D/P/K: …» с цветом на каждом выросшем/упавшем числе."""
+    pieces = [seg("статы A/D/P/K: ")]
+    for i, value in enumerate(now):
+        if i:
+            pieces.append(seg("/"))
+        color = None
+        if prev is not None and i < len(prev):
+            color = (ADD_COLOR if value > prev[i]
+                     else GONE_COLOR if value < prev[i] else None)
+        pieces.append(seg("%d" % value, color))
+    return pieces
+
+
+def hero_popup(hero, prev=None):
+    """Подсказка героя: армия, статы, артефакты, навыки, заклинания."""
+    name = (hero["name"] or "").strip() or "без имени"
+    prim = list(hero.get("prim") or [0, 0, 0, 0])
+    prev_prim = None if prev is None else list(prev.get("prim") or [0, 0, 0, 0])
+    popup = Popup()
+    popup.add(seg("герой %s (слот %d)" % (name, hero["hero_id"])))
+    popup.add(seg("владелец: %s · уровень %d · армия %d"
+                  % (owner_name(hero["owner"]), hero["level"], hero["army"])))
+    popup.add(*(stat_segments(prim, prev_prim)
+                + [seg(" · мощь %d" % sum(prim))]))
+    popup.extend(wrap_segments("армия: ", stack_items(
+        hero.get("army_stacks"),
+        None if prev is None else prev.get("army_stacks"))))
+    popup.add(seg("артефакты: всего %d (надето %d, в рюкзаке %d)"
+                  % (hero.get("artifacts_total", 0),
+                     len(hero.get("artifacts") or []),
+                     len(hero.get("backpack") or []))))
+    popup.extend(wrap_segments("надето: ", artifact_items(
+        hero.get("artifacts"),
+        None if prev is None else prev.get("artifacts"))))
+    popup.extend(wrap_segments("навыки: ", skill_items(
+        hero.get("skills"), None if prev is None else prev.get("skills"))))
+    spells = hero.get("spells") or []
+    popup.extend(wrap_segments("заклинания (%d): " % len(spells), spell_items(
+        spells, None if prev is None else prev.get("spells"))))
+    return popup
+
+
+def town_popup(town, prev=None):
+    """Подсказка города: фракция, владелец, гарнизон, постройки."""
+    name = (town["name"] or "").strip()
+    line = [seg("город%s" % ((": " + name) if name else ""))]
+    faction = gm1anim.town_faction(town.get("type"))
+    if faction:
+        line.append(seg(" · фракция: %s" % faction))
+    line.append(seg(" · владелец: %s" % owner_name(town["owner"])))
+    if town.get("buildings_count"):
+        line.append(seg(" · зданий: %d" % town["buildings_count"]))
+    popup = Popup().add(*line)
+    popup.extend(stack_lines("гарнизон: ", town.get("garrison"),
+                             None if prev is None else prev.get("garrison")))
+    popup.extend(stacked("постройки: ", town.get("buildings_names") or []))
+    return popup
+
+
+def mine_popup(mine, prev=None):
+    """Подсказка шахты: ресурс, владелец, заброшенность, гарнизон."""
+    popup = Popup().add(seg("шахта: %s · владелец: %s"
+                            % (mine.get("resource") or "?",
+                               owner_name(mine["owner"]))))
+    popup.extend(stack_lines("гарнизон: ", mine.get("guards"),
+                             None if prev is None else prev.get("guards")))
+    if mine.get("abandoned"):
+        popup.append_last(seg(" · заброшена"))
+    return popup
+
+
+def dwelling_popup(dwelling):
+    """Подсказка жилища: существо, уровень, владелец."""
+    name = dwelling.get("creature_name")
+    level = dwelling.get("creature_level")
+    if name and level:
+        text = "жилище: %s (уровень %d) · владелец: %s" % (
+            name, level, owner_name(dwelling["owner"]))
+    elif name:
+        text = "жилище: %s · владелец: %s" % (name,
+                                              owner_name(dwelling["owner"]))
+    else:
+        text = "жилище · владелец: %s" % owner_name(dwelling["owner"])
+    return Popup().add(seg(text))
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +536,14 @@ class PlayerView(QWidget):
         self._frame_rect = QRect(0, 0, 0, 0)
         self._factor = 1.0
         self._factor_y = 1.0
+        # зум и пан карты: панель с датой и графиками при этом не двигается
+        self.zoom = 1.0
+        self.max_zoom = 8.0
+        self.pan = QPointF(0.0, 0.0)
+        self._dragging = False
+        self._drag_from = QPoint()
+        self._drag_pan = QPointF(0.0, 0.0)
+        self._chart_hover = None
 
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -225,6 +562,9 @@ class PlayerView(QWidget):
         self.pos = 0.0
         self.anim = None
         self._hover = None
+        self._chart_hover = None
+        self.zoom = 1.0                  # новая партия — карта снова 1:1
+        self.pan = QPointF(0.0, 0.0)
         self._refit(force=True)
         self.indexChanged.emit()
 
@@ -318,6 +658,8 @@ class PlayerView(QWidget):
         self._hot = []
         self._hot_pos = None
         self._hover = None
+        self._chart_hover = None
+        self._clamp_pan()
         self.update()
 
     def resizeEvent(self, event):
@@ -340,6 +682,14 @@ class PlayerView(QWidget):
         img = self._frame()
         if img is None:
             return
+        self._draw_frame(painter, img)
+        if self._hover is not None:
+            self._draw_hover(painter)
+        if self._chart_hover is not None:
+            self._draw_chart_point(painter)
+
+    def _draw_frame(self, painter, img):
+        """Кадр в холсте: карта — с зумом и паном, панель — как есть."""
         avail_w, avail_h = self.width(), self.height()
         factor = min(1.0, avail_w / float(img.width()),
                      avail_h / float(img.height()))
@@ -352,50 +702,153 @@ class PlayerView(QWidget):
         # подсветка уезжает от объекта на 1–2 px (было видно на мелких значках).
         self._factor = target_w / float(img.width())
         self._factor_y = target_h / float(img.height())
+        # окно могло измениться при приближенной карте — пан подрезаем
+        # по новым границам, иначе карта уедет в пустоту
+        self._clamp_pan()
         if factor < 1.0:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.drawImage(self._frame_rect, img)
-        if self._hover is not None:
-            # Подсветка рисуется в координатах кадра через трансформацию холста:
-            # никаких ручных пересчётов и усечений, поэтому она всегда сидит
-            # ровно на объекте (в т.ч. при уменьшенном кадре).
-            painter.save()
-            painter.translate(x, y)
-            painter.scale(self._factor, self._factor_y)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            pen = QPen(QColor(255, 255, 255), 2)
-            pen.setCosmetic(True)                 # толщина — в экранных px
-            painter.setPen(pen)
-            painter.setBrush(QColor(255, 255, 255, 20))   # только чтобы значок «вспыхнул», цифра остаётся читаемой
-            # обводка — на 2 экранных px наружу от значка: так видно и цвет
-            # владельца, и саму подсветку, а не белое кольцо поверх красного
-            pad = 2.0 / max(self._factor, 0.01)
-            rect = QRectF(self._hover["rect"]).adjusted(-pad, -pad, pad, pad)
-            shape = self._hover.get("shape", "rect")
-            if shape == "circle":
-                painter.drawEllipse(rect)
-            elif shape == "diamond":
-                cx, cy = rect.center().x(), rect.center().y()
-                r = rect.width() / 2.0
-                painter.drawPolygon(QPolygonF([
-                    QPointF(cx, cy - r), QPointF(cx + r, cy),
-                    QPointF(cx, cy + r), QPointF(cx - r, cy)]))
-            else:
-                painter.drawRoundedRect(rect, 3, 3)
-            painter.restore()
+        if self.zoom == 1.0 and not self.pan.x() and not self.pan.y():
+            return
+        # Карта приближается отдельно: панель с датой и графиками стоит на
+        # месте, а карта ходит под курсором и обрезается по своим границам.
+        rect = self._map_rect()
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(QRectF(rect.x() - self.pan.x(),
+                                 rect.y() - self.pan.y(),
+                                 rect.width() * self.zoom,
+                                 rect.height() * self.zoom),
+                          img,
+                          QRectF(0, self.anim.header_h,
+                                 self.anim.map_w, self.anim.map_h))
+        painter.restore()
+
+    def _map_rect(self):
+        """Где на холсте лежит карта при зуме 1:1 (панель сюда не входит)."""
+        if self.anim is None:
+            return QRectF()
+        return QRectF(self._frame_rect.x(),
+                      self._frame_rect.y() + self.anim.header_h * self._factor_y,
+                      self.anim.map_w * self._factor,
+                      self.anim.map_h * self._factor_y)
+
+    def _map_scale(self):
+        """Пикселей холста на пиксель кадра по карте (с учётом зума)."""
+        return self._factor * self.zoom, self._factor_y * self.zoom
+
+    def _clamp_pan(self):
+        """Пан не даёт утащить карту: она всегда закрывает свой прямоугольник."""
+        rect = self._map_rect()
+        self.pan = QPointF(
+            min(max(0.0, self.pan.x()), max(0.0, rect.width() * (self.zoom - 1.0))),
+            min(max(0.0, self.pan.y()), max(0.0, rect.height() * (self.zoom - 1.0))))
+
+    def zoom_at(self, point, factor):
+        """Приблизить карту в `factor` раз, оставив `point` на месте."""
+        if self.anim is None:
+            return False
+        rect = self._map_rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return False
+        before = self.zoom
+        after = min(self.max_zoom, max(1.0, before * float(factor)))
+        if abs(after - before) < 1e-6:
+            return False
+        # доля точки под курсором внутри карты — её и держим на месте
+        fx = (point.x() - rect.x() + self.pan.x()) / (rect.width() * before)
+        fy = (point.y() - rect.y() + self.pan.y()) / (rect.height() * before)
+        self.zoom = after
+        self.pan = QPointF(fx * rect.width() * after - (point.x() - rect.x()),
+                           fy * rect.height() * after - (point.y() - rect.y()))
+        self._clamp_pan()
+        self._hover = None
+        self._hover_text = None
+        self._chart_hover = None
+        return True
+
+    def reset_view(self):
+        """Вернуть карту к масштабу 1:1 (двойной клик по карте)."""
+        if self.zoom == 1.0 and not self.pan.x() and not self.pan.y():
+            return False
+        self.zoom = 1.0
+        self.pan = QPointF(0.0, 0.0)
+        self.update()
+        return True
+
+    def _draw_hover(self, painter):
+        """Подсветка объекта — в координатах кадра через трансформацию карты."""
+        rect = self._map_rect()
+        sx, sy = self._map_scale()
+        if sx <= 0 or sy <= 0:
+            return
+        painter.save()
+        painter.translate(rect.x() - self.pan.x(), rect.y() - self.pan.y())
+        painter.scale(sx, sy)
+        painter.translate(0, -self.anim.header_h)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(255, 255, 255), 2)
+        pen.setCosmetic(True)                 # толщина — в экранных px
+        painter.setPen(pen)
+        painter.setBrush(QColor(255, 255, 255, 20))   # только чтобы значок «вспыхнул», цифра остаётся читаемой
+        # обводка — на 2 экранных px наружу от значка: так видно и цвет
+        # владельца, и саму подсветку, а не белое кольцо поверх красного
+        pad = 2.0 / max(min(sx, sy), 0.01)
+        box = QRectF(self._hover["rect"]).adjusted(-pad, -pad, pad, pad)
+        shape = self._hover.get("shape", "rect")
+        if shape == "circle":
+            painter.drawEllipse(box)
+        elif shape == "diamond":
+            cx, cy = box.center().x(), box.center().y()
+            r = box.width() / 2.0
+            painter.drawPolygon(QPolygonF([
+                QPointF(cx, cy - r), QPointF(cx + r, cy),
+                QPointF(cx, cy + r), QPointF(cx - r, cy)]))
+        else:
+            painter.drawRoundedRect(box, 3, 3)
+        painter.restore()
+
+    def _draw_chart_point(self, painter):
+        """Кружок вокруг точки графика, значение которой видно в подсказке."""
+        point = self._chart_hover["point"]
+        painter.save()
+        painter.translate(self._frame_rect.x(), self._frame_rect.y())
+        painter.scale(self._factor, self._factor_y)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(255, 255, 255), 2)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(point, 5, 5)
+        painter.restore()
 
     # --- горячие зоны ------------------------------------------------------
     def _hotspots(self):
-        """Объекты текущей сцены в координатах кадра: (rect, текст, кто).
+        """Объекты текущей сцены в координатах кадра: rect, подсказка, тип.
 
         Берутся координаты из той же сцены, что рисует gm1anim, поэтому
-        во время анимации подсветка едет вместе с кружком героя.
+        во время анимации подсветка едет вместе с кружком героя. Подсказки
+        сравнивают объект с прошлым днём: герой — с уходящим днём (`floor`),
+        города и шахты — с приходящим (`ceil`), потому что в сцене они уже
+        из нового дня. Сравнивать есть с чем только со второго дня, а у
+        только что нанятого героя прошлого дня нет вовсе — тогда без цветов.
         """
         if self.anim is None:
             return []
         if self._hot_pos == self.pos and self._hot is not None:
             return self._hot
         day = self.anim.scene_at(self.pos)
+        base = int(math.floor(self.pos + 1e-9))
+        today = int(math.ceil(self.pos - 1e-9))
+        prev_day_heroes = self.days[base - 1] if base >= 1 else None
+        prev_day_objects = self.days[today - 1] if today >= 1 else None
+        prev_heroes = ({h["hero_id"]: h for h in prev_day_heroes["heroes"]}
+                       if prev_day_heroes is not None else {})
+        prev_towns = ({_key3(t): t for t in prev_day_objects["towns"]}
+                      if prev_day_objects is not None else {})
+        prev_mines = ({_key3(t): t for t in prev_day_objects["mines"]}
+                      if prev_day_objects is not None else {})
         s = self.anim.scale
         w = self.anim.w
         hh = self.anim.header_h
@@ -419,16 +872,20 @@ class PlayerView(QWidget):
             cyy = hh + cell(cy)
             return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
+        def add(kind, shape, rect, popup):
+            hot.append({"kind": kind, "shape": shape, "rect": rect,
+                        "popup": popup, "text": popup.text,
+                        "html": popup.html})
+
         for li, lvl in enumerate(self.anim.shown):
             ox = li * w * s
             if "artifacts" in self.anim.show:
                 for a in day["artifacts"]:
                     if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
                         continue
-                    hot.append({"kind": "artifact", "shape": "circle",
-                                "rect": dot_rect(ox, a["x"], a["y"],
-                                                 max(2, int(round(s * 0.95)))),
-                                "text": "артефакт: %s" % a["name"]})
+                    add("artifact", "circle",
+                        dot_rect(ox, a["x"], a["y"], max(2, int(round(s * 0.95)))),
+                        Popup().add(seg("артефакт: %s" % a["name"])))
             if "monsters" in self.anim.show:
                 for a in day["monsters"]:
                     if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
@@ -438,99 +895,60 @@ class PlayerView(QWidget):
                         text += " · %d существ" % a["count"]
                     if a.get("level"):
                         text += " · уровень %d" % a["level"]
-                    hot.append({"kind": "monster", "shape": "circle",
-                                "rect": dot_rect(ox, a["x"], a["y"],
-                                                 max(2, int(round(s * 0.95)))),
-                                "text": text})
+                    add("monster", "circle",
+                        dot_rect(ox, a["x"], a["y"], max(2, int(round(s * 0.95)))),
+                        Popup().add(seg(text)))
             for m in day["mines"]:
                 if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                     continue
-                text = ("шахта: %s · владелец: %s\nгарнизон: %s"
-                        % (m.get("resource") or "?", owner_name(m["owner"]),
-                           stacks_text(m.get("guards"))))
-                if m.get("abandoned"):
-                    text += " · заброшена"
-                hot.append({"kind": "mine", "shape": "circle",
-                            "rect": dot_rect(ox, m["x"], m["y"],
-                                             max(2, int(round(s * 1.15)))),
-                            "text": text})
+                add("mine", "circle",
+                    dot_rect(ox, m["x"], m["y"], max(2, int(round(s * 1.15)))),
+                    mine_popup(m, prev_mines.get(_key3(m))))
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue
-                name = d.get("creature_name")
-                level = d.get("creature_level")
-                if name and level:
-                    text = "жилище: %s (уровень %d) · владелец: %s" % (
-                        name, level, owner_name(d["owner"]))
-                elif name:
-                    text = "жилище: %s · владелец: %s" % (
-                        name, owner_name(d["owner"]))
-                else:
-                    text = "жилище · владелец: %s" % owner_name(d["owner"])
-                hot.append({"kind": "dwelling", "shape": "diamond",
-                            "rect": dot_rect(ox, d["x"], d["y"],
-                                             max(2, int(round(s * 1.15)))),
-                            "text": text})
+                add("dwelling", "diamond",
+                    dot_rect(ox, d["x"], d["y"], max(2, int(round(s * 1.15)))),
+                    dwelling_popup(d))
             for t in day["towns"]:
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                     continue
-                name = (t["name"] or "").strip()
-                text = "город%s" % ((": " + name) if name else "")
-                faction = gm1anim.town_faction(t.get("type"))
-                if faction:
-                    text += " · фракция: %s" % faction
-                text += " · владелец: %s" % owner_name(t["owner"])
-                if t.get("buildings_count"):
-                    text += " · зданий: %d" % t["buildings_count"]
-                text += "\nгарнизон: %s" % stacks_text(t.get("garrison"))
-                text += "\n" + wrapped("постройки: ", t.get("buildings_names") or [])
-                hot.append({"kind": "town", "shape": "rect",
-                            "rect": cells_rect(ox, t["x"], t["y"], 1),
-                            "text": text})
+                add("town", "rect", cells_rect(ox, t["x"], t["y"], 1),
+                    town_popup(t, prev_towns.get(_key3(t))))
             for h in day["heroes"]:
                 if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                     continue
-                name = (h["name"] or "").strip() or "без имени"
-                prim = h.get("prim") or [0, 0, 0, 0]
-                lines = [
-                    "герой %s (слот %d)" % (name, h["hero_id"]),
-                    "владелец: %s · уровень %d · армия %d"
-                    % (owner_name(h["owner"]), h["level"], h["army"]),
-                    "статы A/D/P/K: %d/%d/%d/%d · мощь %d"
-                    % (prim[0], prim[1], prim[2], prim[3], sum(prim)),
-                    wrapped("армия: ", ["%d %s" % (s["count"], s["name"])
-                                            for s in h.get("army_stacks") or []]),
-                    "артефакты: всего %d (надето %d, в рюкзаке %d)"
-                    % (h.get("artifacts_total", 0), len(h.get("artifacts") or []),
-                       len(h.get("backpack") or [])),
-                    wrapped("надето: ", ["%s — %s" % (a["slot_name"], a["name"])
-                                             for a in h.get("artifacts") or []]),
-                    wrapped("навыки: ", ["%s (%s)" % (s["name"], s["level"])
-                                             for s in h.get("skills") or []]),
-                    wrapped("заклинания (%d): " % len(h.get("spells") or []),
-                            h.get("spells") or []),
-                ]
-                text = "\n".join(lines)
-                hot.append({"kind": "hero", "shape": "circle",
-                            "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
-                            "text": text})
+                add("hero", "circle",
+                    dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
+                    hero_popup(h, prev_heroes.get(h["hero_id"])))
         self._hot = hot
         self._hot_pos = self.pos
         return hot
 
+    def _map_point(self, pt):
+        """Точка холста -> координата кадра на карте (с зумом и паном)."""
+        rect = self._map_rect()
+        sx, sy = self._map_scale()
+        if sx <= 0 or sy <= 0:
+            return QPointF(0, 0)
+        return QPointF((pt.x() - rect.x() + self.pan.x()) / sx,
+                       (pt.y() - rect.y() + self.pan.y()) / sy
+                       + self.anim.header_h)
+
+    def _panel_point(self, pt):
+        """Точка холста -> координата кадра на панели (она не зумится)."""
+        return QPointF((pt.x() - self._frame_rect.x()) / (self._factor or 1.0),
+                       (pt.y() - self._frame_rect.y()) / (self._factor_y or 1.0))
+
     def _hit(self, pt):
-        """Точка холста -> объект кадра (учитывая уменьшение кадра в окне)."""
+        """Точка холста -> объект карты (учитывая зум, пан и сжатие кадра)."""
         if self.anim is None:
             return None
-        rect = self._frame_rect
-        if not rect.contains(pt):
+        if not self._frame_rect.contains(pt):
             return None
-        factor = self._factor or 1.0
-        fx = (pt.x() - rect.x()) / factor
-        fy = (pt.y() - rect.y()) / factor
-        point = QPoint(int(fx), int(fy))
-        if not (0 <= point.x() < self.anim.width and 0 <= point.y() < self.anim.height):
-            return None
+        if not self._map_rect().contains(QPointF(pt)):
+            return None                     # шапка и панель — не объекты карты
+        point = self._map_point(pt).toPoint()
         for item in reversed(self._hotspots()):         # герои поверх городов
             # допуск 2 px: прямоугольники ровно по значку, но тыкать в 6-пиксельный
             # кружок мышью иначе слишком трудно
@@ -538,24 +956,129 @@ class PlayerView(QWidget):
                 return item
         return None
 
+    def _chart_hit(self, pt):
+        """Точка графика под курсором (график, игрок, день, значение, пиксель)."""
+        if self.anim is None:
+            return None
+        if not self._frame_rect.contains(pt):
+            return None
+        if self._qimg_pos != self.pos:
+            self._frame()                   # self.anim.charts — от этого кадра
+        if not self.anim.charts:
+            return None
+        point = self._panel_point(pt)
+        best = None
+        best_dist = None
+        for chart in self.anim.charts:
+            x, y, w, h = chart["rect"]
+            if not QRectF(x, y, w, h).adjusted(-2, -2, 2, 2).contains(point):
+                continue
+            for player, day_no, value, px, py in chart["points"]:
+                dist = math.hypot(px - point.x(), py - point.y())
+                if dist <= CHART_HIT_R and (best_dist is None or dist < best_dist):
+                    best_dist = dist
+                    best = {"chart": chart, "player": player, "day": day_no,
+                            "value": value, "point": QPointF(px, py)}
+        return best
+
+    def _chart_text(self, hit):
+        """Подсказка точки графика: что за график, день, игрок и значение."""
+        value = hit["value"]
+        if abs(value - round(value)) < 1e-6:
+            shown = "%d" % int(round(value))
+        else:
+            shown = "%.1f" % value
+        return "%s\nдень %d · %s: %s" % (hit["chart"]["label"], hit["day"],
+                                         owner_name(hit["player"]), shown)
+
+    def _show_tooltip(self, event, text):
+        """Показать/сменить подсказку (только когда текст реально изменился)."""
+        if text == self._hover_text:
+            return
+        self._hover_text = text
+        if text:
+            QToolTip.showText(event.globalPosition().toPoint(), text, self)
+        else:
+            QToolTip.hideText()
+
+    def _hide_tooltip(self):
+        if self._hover_text is not None:
+            self._hover_text = None
+            QToolTip.hideText()
+
     def mouseMoveEvent(self, event):
         pt = event.position().toPoint()
+        if self._dragging:
+            delta = pt - self._drag_from
+            self.pan = QPointF(self._drag_pan.x() - delta.x(),
+                               self._drag_pan.y() - delta.y())
+            self._clamp_pan()
+            self._hide_tooltip()
+            self.update()
+            return
+        chart = self._chart_hit(pt)
+        if chart is not None:
+            if self._hover is not None:
+                self._hover = None
+                self.update()
+            self._chart_hover = chart
+            self.update()
+            self._show_tooltip(event, self._chart_text(chart))
+            event.accept()
+            return
+        self._chart_hover = None
         item = self._hit(pt)
         if item is not self._hover:
             self._hover = item
             self.update()
-        text = item["text"] if item else None
-        if text != self._hover_text:
-            self._hover_text = text
-            if text:
-                QToolTip.showText(event.globalPosition().toPoint(), text, self)
-            else:
-                QToolTip.hideText()
+        self._show_tooltip(event, item["html"] if item else None)
         event.accept()
+
+    def mousePressEvent(self, event):
+        """Зажать карту можно только приближенной — тогда тянется пан."""
+        if event.button() == Qt.MouseButton.LeftButton and self.zoom > 1.0:
+            pt = event.position().toPoint()
+            if self._map_rect().contains(QPointF(pt)):
+                self._dragging = True
+                self._drag_from = pt
+                self._drag_pan = QPointF(self.pan)
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                self._hide_tooltip()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._dragging and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = False
+            self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """Двойной клик по карте — сброс зума и пана."""
+        if event.button() == Qt.MouseButton.LeftButton and self.reset_view():
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event):
+        """Колесо над картой — зум относительно курсора; панель не зумится."""
+        if self.anim is None:
+            return
+        pt = event.position().toPoint()
+        steps = event.angleDelta().y() / 120.0
+        if not steps or not self._map_rect().contains(QPointF(pt)):
+            return
+        event.accept()
+        if self.zoom_at(pt, 1.25 ** steps):
+            self.update()
 
     def leaveEvent(self, event):
         self._hover = None
-        self._hover_text = None
+        self._chart_hover = None
+        self._hide_tooltip()
         self.update()
         super().leaveEvent(event)
 
@@ -779,7 +1302,75 @@ class EmptyView(QWidget):
             self.button.setEnabled(True)
 
 
+class DaySlider(QWidget):
+    """Полоса дней внизу: клик по ней перематывает на этот день.
+
+    Заменяет `QProgressBar`, потому что задача — мышиное управление: клик
+    в любом месте полосы ставит таймлапс на соответствующий день.
+    """
+
+    clicked = Signal(int)               # номер дня, 1-based
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._maximum = 1
+        self._value = 1
+        self.setFixedHeight(10)
+        self.setMinimumWidth(120)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("клик по полосе — перейти на этот день")
+
+    def setMaximum(self, value):
+        self._maximum = max(1, int(value))
+        self._value = min(self._value, self._maximum)
+        self.update()
+
+    def maximum(self):
+        return self._maximum
+
+    def setValue(self, value):
+        self._value = max(1, min(self._maximum, int(value)))
+        self.update()
+
+    def value(self):
+        return self._value
+
+    def day_at(self, x):
+        """Номер дня под точкой `x` полосы (1..maximum)."""
+        if self._maximum <= 1:
+            return 1
+        width = max(1, self.width() - 1)
+        frac = min(1.0, max(0.0, float(x) / width))
+        return int(round(1 + frac * (self._maximum - 1)))
+
+    def _fraction(self):
+        if self._maximum <= 1:
+            return 0.0
+        return (self._value - 1) / float(self._maximum - 1)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        height = self.height() - 2
+        painter.setBrush(QColor(0x33, 0x33, 0x3c))
+        painter.drawRoundedRect(QRectF(0, 1, self.width(), height), 2, 2)
+        filled = self.width() * self._fraction()
+        if filled > 0:
+            painter.setBrush(QColor(0x5b, 0x8d, 0xd0))
+            painter.drawRoundedRect(QRectF(0, 1, max(1.0, filled), height), 2, 2)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._maximum > 1:
+            self.clicked.emit(self.day_at(event.position().x()))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class BottomBar(QWidget):
+    action = Signal(str)               # код действия из клика по подписи
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(BAR_H)
@@ -792,13 +1383,7 @@ class BottomBar(QWidget):
         self.day = QLabel("")
         self.day.setStyleSheet("color: #ebebf0; font-size: 12px;")
 
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(4)
-        self.progress.setStyleSheet(
-            "QProgressBar { border: none; background: #33333c;"
-            " border-radius: 2px; }"
-            "QProgressBar::chunk { background: #5b8dd0; border-radius: 2px; }")
+        self.progress = DaySlider()
 
         self.levels = QLabel("")
         self.levels.setStyleSheet("color: #9a9aa8; font-size: 12px;")
@@ -807,10 +1392,20 @@ class BottomBar(QWidget):
         self.state.setStyleSheet("color: #9a9aa8; font-size: 12px;")
 
         self.hints = QLabel(hints_text())
-        # длинная подсказка не должна раздувать минимальную ширину окна:
-        # иначе Qt растягивает окно и масштаб карты выбирается иначе
-        self.hints.setWordWrap(True)
-        self.hints.setStyleSheet("color: #6f6f7c; font-size: 11px;")
+        # подписи — ссылки: клик по подписи делает то же, что клавиша
+        self.hints.setTextFormat(Qt.TextFormat.RichText)
+        self.hints.setOpenExternalLinks(False)
+        self.hints.linkActivated.connect(self.action.emit)
+        # подписи идут одной строкой: перенос внутри 28-пиксельной полосы
+        # обрезался. Ширину подсказка не навязывает (Ignored), поэтому окно
+        # не растягивается, а на узком окне хвост просто уходит за край
+        self.hints.setWordWrap(False)
+        self.hints.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                 QSizePolicy.Policy.Preferred)
+        # минимальную ширину задаём сами: иначе однострочная подсказка
+        # требует всю свою длину и растягивает минимальную ширину окна
+        self.hints.setMinimumWidth(120)
+        self.hints.setStyleSheet("color: #6f6f7c; font-size: 10px;")
 
         layout.addWidget(self.day)
         layout.addWidget(self.progress, 1)
@@ -866,6 +1461,9 @@ class MainWindow(QMainWindow):
         self.player.playStateChanged.connect(self._sync_bar)
         self.player.layersChanged.connect(self._sync_layers)
         self.bar.set_layers(self.player.show)
+        # мышь: клик по полосе дней и по подписи-ссылке внизу
+        self.bar.progress.clicked.connect(self._seek_day)
+        self.bar.action.connect(self._bar_action)
 
         self._shortcut("Space", self.player.toggle)
         self._shortcut("H", lambda: self.player.step(-1))
@@ -887,6 +1485,33 @@ class MainWindow(QMainWindow):
 
     def _sync_layers(self):
         self.bar.set_layers(self.player.show)
+
+    def _bar_action(self, code):
+        """Клик по подписи в нижней полосе — то же действие, что клавиша."""
+        player = self.player
+        if code == "toggle":
+            player.toggle()
+        elif code == "prev":
+            player.step(-1)
+        elif code == "next":
+            player.step(1)
+        elif code == "first":
+            player.goto_first()
+        elif code == "last":
+            player.goto_last()
+        elif code == "levels":
+            player.cycle_level()
+        elif code == "artifacts":
+            player.toggle_layer("artifacts")
+        elif code == "monsters":
+            player.toggle_layer("monsters")
+
+    def _seek_day(self, day):
+        """Клик по полосе дней: встать на день `day` (1-based) и на паузу."""
+        if self.player.anim is None:
+            return
+        self.player.pause()
+        self.player.set_index(day - 1)
 
     def _shortcut(self, key, slot):
         sc = QShortcut(QKeySequence(key), self)

@@ -660,7 +660,9 @@ class Anim:
         self.font_big = _font(24, "semibold")     # заголовок карты и дата
         self.font = _font(16)
         self.font_small = _font(12)
-        self.peak = self._peaks()
+        # геометрия графиков последнего отрисованного кадра: окно-плеер по ней
+        # находит точку под курсором и показывает её значение
+        self.charts = []
 
     def _levels_to_show(self):
         if self.levels == 1:
@@ -678,15 +680,6 @@ class Anim:
             buf.extend(TERRAIN_COLORS.get(v, (255, 0, 255)))
         img = Image.frombytes("RGB", (w, w), bytes(buf))
         return img.resize((w * self.scale, w * self.scale), Image.NEAREST)
-
-    def _peaks(self):
-        gold = max(max(d["gold_per"]) for d in self.days) or 1
-        towns = max(max(d["towns_per"]) for d in self.days) or 1
-        army = max(max(d["army_per"]) for d in self.days) or 1
-        strength = max(max(d["army_power_per"]) for d in self.days) or 1
-        power = max(max(d["power_per"]) for d in self.days) or 1
-        return {"gold": gold, "towns": towns, "army": army,
-                "strength": strength, "power": power}
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -892,19 +885,29 @@ class Anim:
         draw.text((ox + 8, self.header_h - self.font.size - 6), label,
                   fill=DIM_TEXT, font=self.font)
 
-    def _draw_graph(self, draw, x, y, w, h, series, peak, label):
-        """Мини-график: несколько линий (по игрокам) в одном поле."""
+    def _draw_graph(self, draw, x, y, w, h, series, peak, label, key=None):
+        """Мини-график: несколько линий (по игрокам) в одном поле.
+
+        `series` — `[(игрок, значения, номера дней)]`, `peak` — максимум по
+        этим значениям **на этот кадр**: график масштабируется по максимуму
+        к данному моменту, а не по всей партии, иначе первый день прижат
+        к нулю из-за накоплений четвёртого месяца.
+
+        Координаты нарисованных точек складываются в `self.charts`: по ним
+        окно-плеер находит точку под курсором и показывает её значение.
+        """
         draw.rectangle([x, y, x + w, y + h], outline=(70, 70, 80))
         draw.text((x + 4, y - self.font_small.size - 3), label, fill=DIM_TEXT,
                   font=self.font_small)
-        txt = str(peak)
+        txt = str(int(round(peak)))
         tw = int(draw.textlength(txt, font=self.font_small))
         draw.text((x + w - 6 - tw, y + 2), txt, fill=DIM_TEXT,
                   font=self.font_small)
         for k in (1, 2):
             gy = y + h * k // 3
             draw.line([(x + 1, gy), (x + w - 1, gy)], fill=(52, 52, 62))
-        for p, values in series:
+        dots = []
+        for p, values, day_numbers in series:
             n = len(values)
             if n < 2 or not any(values):
                 continue
@@ -913,13 +916,18 @@ class Anim:
                 px = x + 2 + (w - 4) * i // (n - 1)
                 py = y + h - 2 - int((h - 4) * min(1.0, v / peak))
                 pts.append((px, py))
+                dots.append((p, day_numbers[i], v, px, py))
             draw.line(pts, fill=player_color(p), width=2)
             draw.ellipse([pts[-1][0] - 2, pts[-1][1] - 2,
                           pts[-1][0] + 2, pts[-1][1] + 2],
                          fill=player_color(p))
+        self.charts.append({"key": key, "label": label,
+                            "rect": (x, y, w, h), "peak": peak,
+                            "points": dots})
 
     def _draw_panel(self, frame, scene, day_no):
         draw = ImageDraw.Draw(frame)
+        self.charts = []                 # геометрия графиков — заново на кадр
         x0 = self.map_w + 8
         width = self.width - self.map_w - 16
         cur_y = self.header_h + 4
@@ -971,11 +979,16 @@ class Anim:
                  - (len(charts) - 1) * gap - 6)      # 6 px — нижний отступ
         gh = max(26, avail // len(charts))
         for label, key, field in charts:
-            series = [(p, [d_[field][p] for d_ in hist])
-                      for p in range(gm1map.PLAYER_COUNT)
-                      if any(d_[field][p] for d_ in self.days)]
-            self._draw_graph(draw, x0, cur_y, width - 4, gh, series,
-                             self.peak[key], label)
+            players = [p for p in range(gm1map.PLAYER_COUNT)
+                       if any(d_[field][p] for d_ in self.days)]
+            series = [(p, [d_[field][p] for d_ in hist],
+                       [i + 1 for i in range(len(hist))]) for p in players]
+            # масштаб — по максимуму к этому дню включительно, а не по всей
+            # партии: на седьмом дне потолок графика тот, что был достигнут
+            # к седьмому дню, а не к четвертому месяцу
+            peak = max([v for _p, vals, _d in series for v in vals] or [0]) or 1
+            self._draw_graph(draw, x0, cur_y, width - 4, gh, series, peak,
+                             label, key=key)
             cur_y += gh + gap
 
     # --- время дня и сцена --------------------------------------------------
