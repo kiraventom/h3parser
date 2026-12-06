@@ -818,17 +818,19 @@ class PlayerView(QWidget):
         fy1 = (self.pan.y() + rect.height()) / sy
         cy = int(math.floor(fy0 / s)) - 1
         rows = int(math.ceil(fy1 / s)) + 2 - cy
+        # видимые клетки в координатах карты: уровни идут колонками,
+        # [i*w, (i+1)*w) — колонка уровня i
+        c0 = int(math.floor(fx0 / s)) - 1
+        c1 = int(math.ceil(fx1 / s)) + 1
         boxes = []
         for i, lvl in enumerate(self.anim.shown):
-            # колонка уровня занимает клетки [i*w, (i+1)*w) в координатах карты
-            lo = max(int(math.floor(fx0 / s)) - 1, 0)
-            hi = min(int(math.ceil(fx1 / s)) + 1, w)
+            lo, hi = max(c0, i * w), min(c1, (i + 1) * w)
             if hi <= lo:
                 continue
-            dest = QRectF(rect.x() - self.pan.x() + (i * w + lo) * s * sx,
+            dest = QRectF(rect.x() - self.pan.x() + lo * s * sx,
                           rect.y() - self.pan.y() + cy * s * sy,
                           (hi - lo) * s * sx, rows * s * sy)
-            boxes.append((lvl, lo, cy, hi - lo, rows, dest))
+            boxes.append((lvl, lo - i * w, cy, hi - lo, rows, dest))
         return boxes
 
     def _render_view(self):
