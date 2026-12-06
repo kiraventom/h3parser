@@ -1,0 +1,8 @@
+{
+ "anchor": "bottom-center",
+ "cell_height": 20,
+ "cell_width": 13,
+ "count": 8,
+ "index": "номер цвета игрока (0 красный … 7 розовый)",
+ "source": "heroes.thelazy.net Extracted/Sprites/AdventureFlags (Itgflgsm.png)"
+}

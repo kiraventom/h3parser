@@ -11,11 +11,13 @@
     полупрозрачным чёрным (`Tile+7`, бит 0); для двухуровневой карты два
     ряда (уровень 0 и уровень 1) либо один выбранный уровень;
   * города    — спрайт из сейва (`AVCforf0` и т.п.: форт/цитадель/замок) +
-    полоска цвета владельца; без спрайта (Factory, Bulwark) — квадрат 3×3
-    с числом зданий;
-  * шахты/жилища — точки и ромбы цвета владельца (`object_properties`);
-  * артефакты — золотые звёзды (только те, что ещё лежат на карте, тип 5);
-  * монстры   — тёмно-красные треугольники с уровнем существа (тип 54);
+    флаг владельца над башнями; без спрайта (Factory, Bulwark) — квадрат
+    3×3 с числом зданий;
+  * шахты     — спрайт под террейн клетки (`mine_sprites`) + флаг
+    владельца; без спрайта — кружок с иконкой ресурса; жилища — ромбы с
+    уровнем существа (`object_properties`);
+  * артефакты — иконки из инвентаря (только те, что ещё лежат на карте, тип 5);
+  * монстры   — спрайты существ (тип 54);
   * герои     — спрайт всадника по классу героя + полоска цвета владельца
     (у классов без спрайта — прежний кружок с уровнем);
   * плашка    — месяц/неделя/день и номер хода;
@@ -30,8 +32,8 @@
 Слои `obstacles`, `artifacts` и `monsters` включаются/выключаются флагом
 `--show` (в окне — клавишами o/a/m); по умолчанию включены все три.
 Препятствия — непроходимые клетки из самого сейва (флаг доступа в записи
-Tile): они рисуются полупрозрачным чёрным (#AA000000) поверх террейна, так
-что виден и цвет террейна, и то, что сюда войти нельзя.
+Tile): они рисуются полупрозрачным чёрным (#44000000, альфа 0x44) поверх
+террейна, так что виден и цвет террейна, и то, что сюда войти нельзя.
 
 Использование:
 
@@ -90,10 +92,11 @@ PLAYER_COLORS = {
 NEUTRAL_COLOR = (170, 170, 170)
 PLAYER_NAMES = {0: "Красный", 1: "Синий", 2: "Жёлтый", 3: "Зелёный",
                 4: "Оранжевый", 5: "Фиолетовый", 6: "Бирюзовый", 7: "Розовый"}
-# Непроходимая клетка: полупрозрачный чёрный поверх террейна (#AA000000 —
-# альфа AA, цвет 000000), чтобы было видно и цвет террейна, и то, что сюда
-# нельзя войти. Источник — флаг доступа из самого сейва (gm1map.tiles_blocked).
-BLOCKED_OVERLAY = (0, 0, 0, 0xAA)
+# Непроходимая клетка: полупрозрачный чёрный поверх террейна (#44000000 —
+# альфа 44, цвет 000000): цвет террейна виден, но видно и то, что сюда войти
+# нельзя. Раньше стояло AA — на тёмных террейнах подложка выглядела почти
+# чёрной и спорила с объектами карты.
+BLOCKED_OVERLAY = (0, 0, 0, 0x44)
 BG = (24, 24, 28)
 PANEL_BG = (32, 32, 38)
 DARK_MARKER = (26, 26, 30)      # подложка значков на карте: иконка/цифра читается
@@ -127,6 +130,12 @@ HERO_MAP_PATH = os.path.join(DATA_DIR, "hero_map.png")
 HERO_MAP_JSON = os.path.join(DATA_DIR, "hero_map.json")
 TOWN_SPRITES_PATH = os.path.join(DATA_DIR, "town_sprites.png")
 TOWN_SPRITES_JSON = os.path.join(DATA_DIR, "town_sprites.json")
+# шахты: клетка = (ресурс, террейн клетки), террейн берётся из сейва; флаги
+# игроков — полоса 13×20 по цветам (заменяют прежние полоски под объектами)
+MINE_SPRITES_PATH = os.path.join(DATA_DIR, "mine_sprites.png")
+MINE_SPRITES_JSON = os.path.join(DATA_DIR, "mine_sprites.json")
+FLAG_SPRITES_PATH = os.path.join(DATA_DIR, "flags.png")
+FLAG_SPRITES_JSON = os.path.join(DATA_DIR, "flags.json")
 UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
 HERO_PORTRAITS_PATH = os.path.join(DATA_DIR, "hero_portraits.png")
 HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
@@ -507,6 +516,69 @@ def town_map_sprite(def_name, k):
     if index is None:
         return None
     return _atlas_cell_k_raw(TOWN_SPRITES_PATH, index, town_sprites_cell(), k)
+
+
+def mine_sprites():
+    """Таблица «ресурс → террейн → клетка» из `mine_sprites.json`."""
+    if "mines" not in _CELLS:
+        table = {}
+        try:
+            with open(MINE_SPRITES_JSON, encoding="utf-8") as fh:
+                table = dict(json.load(fh).get("mines") or {})
+        except (OSError, ValueError):
+            table = {}
+        _CELLS["mines"] = table
+    return _CELLS["mines"]
+
+
+def mine_sprites_cell():
+    """Клетка таблицы шахт (из `mine_sprites.json`)."""
+    if "mine_sprites" not in _CELLS:
+        _CELLS["mine_sprites"] = _json_cell(MINE_SPRITES_JSON, (142, 96))
+    return _CELLS["mine_sprites"]
+
+
+def mine_map_sprite(resource, terrain, k):
+    """Спрайт шахты в масштабе карты (`k` = scale / 32).
+
+    `resource` — ресурс из `MINE_RESOURCES` (`wood`, `gold`, ...), `terrain` —
+    имя террейна клетки, на которой стоит шахта: в игре шахта нарисована
+    по-разному на снегу, в лаве, в пустоши. Если варианта для террейна нет
+    (у лесопилки нет болота, у серы и кристаллов — один на все террейны),
+    берётся `grass`; если нет и его — None, и вызывающий рисует прежний
+    кружок с иконкой ресурса.
+
+    В клетке спрайт прижат низом, а сверху может остаться прозрачный запас
+    (клетка одна на все шахты: самая большая из них — 142×96), поэтому
+    картинка обрезается по альфе: привязка идёт к самому спрайту, а не к
+    пустому верху клетки.
+    """
+    by_terrain = mine_sprites().get(resource)
+    if not by_terrain:
+        return None
+    index = by_terrain.get(terrain)
+    if index is None:
+        index = by_terrain.get("grass")
+    if index is None:
+        return None
+    return _atlas_cell_k(MINE_SPRITES_PATH, index, mine_sprites_cell(), k)
+
+
+def flag_sprite(owner, height):
+    """Флаг владельца объекта высотой `height` пикселей.
+
+    `owner` — номер цвета игрока (0 — красный … 7 — розовый), `height` —
+    высота флага на кадре. Пропорции держатся от полотна 13×20 с древком:
+    в игре флаг нарисован 13×20 при клетке 32×32, то есть на мелком рендере
+    был бы меньше двух пикселей и не читался.
+    """
+    if owner is None or owner < 0:
+        return None
+    if "flags" not in _CELLS:
+        _CELLS["flags"] = _json_cell(FLAG_SPRITES_JSON, (13, 20))
+    cell = _CELLS["flags"]
+    k = float(height) / cell[1]
+    return _atlas_cell_k(FLAG_SPRITES_PATH, int(owner), cell, k)
 
 
 def creature_portrait(cid, size):
@@ -1282,24 +1354,56 @@ class Anim:
                 if r >= MARKER_MIN_R and a.get("level"):
                     draw_glyph(frame, cx, cy + r * 0.25, a["level"],
                                max(7, int(r * 1.0)))
-        # Значки объектов — спрайтами: круг с иконкой, ромб с цифрой, квадрат
-        # города, кружок героя. Раньше каждый значок рисовался в кадр заново,
-        # и на 170+ объектах это 25 мс на кадр — для анимации слишком много.
+        # Значки объектов — спрайтами: ромб с цифрой, квадрат города, кружок
+        # героя. Раньше каждый значок рисовался в кадр заново, и на 170+
+        # объектах это 25 мс на кадр — для анимации слишком много.
+        # Террейн клетки нужен шахтам: в игре они нарисованы по-разному на
+        # снегу, в лаве, в пустоши, а в сейве от шахты есть только ресурс.
+        per = w * w
+        terrain_cells = self.days[0]["terrain"]
+
+        def terrain_name(x, y):
+            return gm1map.TERRAIN_NAMES.get(terrain_cells[lvl * per + y * w + x])
+
+        # высота флага: в игре он 13×20 при клетке 32, но на рендере 4–8 px
+        # на клетку это меньше двух пикселей, поэтому размер — от клетки кадра
+        # (около двух клеток в высоту), а не от масштаба карты
+        flag_h = max(7, int(round(2.2 * s)))
         for m in scene["mines"]:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                 continue
             cx, cy = px(m["x"], m["y"])
             r = max(2, int(round(s * 1.15)))
-            spr = self._sprite(("mine", m["owner"], r), 2 * r + 3,
-                               self._paint_mine(r, m["owner"]))
-            frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
-            if r >= MARKER_MIN_R:
-                # иконка — отдельно и прямо в кадр: у неё своя частичная
-                # прозрачность по краям, и через RGBA-спрайт она бы потемнела
-                icon = resource_icon(m.get("resource"), max(4, int(r * 1.7)))
-                if icon is not None:
-                    frame.paste(icon, (cx - icon.width // 2,
-                                       cy - icon.height // 2), icon)
+            mine_spr = (mine_map_sprite(m.get("resource"),
+                                        terrain_name(m["x"], m["y"]),
+                                        s / float(MAP_TILE))
+                        if r >= 3 else None)
+            if mine_spr is not None:
+                # низ спрайта — низ клетки, как у городов и существ
+                frame.paste(mine_spr, (cx - mine_spr.width // 2,
+                                       cy + s // 2 - mine_spr.height),
+                            mine_spr)
+                flag_top = cy + s // 2 - mine_spr.height
+            else:
+                spr = self._sprite(("mine", m["owner"], r), 2 * r + 3,
+                                   self._paint_mine(r, m["owner"]))
+                frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
+                if r >= MARKER_MIN_R:
+                    # иконка — отдельно и прямо в кадр: у неё своя частичная
+                    # прозрачность по краям, и через RGBA-спрайт она бы потемнела
+                    icon = resource_icon(m.get("resource"),
+                                         max(4, int(r * 1.7)))
+                    if icon is not None:
+                        frame.paste(icon, (cx - icon.width // 2,
+                                           cy - icon.height // 2), icon)
+                flag_top = cy - r
+            # владельца показывает настоящий флаг (была цветная полоска):
+            # он стоит над шахтой, как знамя на крыше в самой игре; древко
+            # чуть заходит на крышу, чтобы не казалось, что флаг висит в воздухе
+            flag = flag_sprite(m["owner"], flag_h)
+            if flag is not None:
+                frame.paste(flag, (cx - flag.width // 2,
+                                   flag_top - flag_h + flag_h // 4), flag)
         for d in scene["dwellings"]:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                 continue
@@ -1322,13 +1426,16 @@ class Anim:
                 frame.paste(town_spr, (cx - town_spr.width // 2,
                                        cy + s // 2 - town_spr.height),
                             town_spr)
-                # владельца видно по полоске цвета под городом
-                if 0 <= t["owner"] < gm1map.PLAYER_COUNT:
-                    bw = max(3, int(round(3 * s)))
-                    bh = max(1, s // 4)
-                    draw.rectangle([cx - bw // 2, cy + s // 2 - bh,
-                                    cx + bw // 2 - 1, cy + s // 2 - 1],
-                                   fill=player_color(t["owner"]))
+                # владельца видно по флагу: он стоит над городом (снизу его
+                # закрывали бы стены) и чуть заходит на крыши. Верх спрайта —
+                # не верх клетки: город прижат к её низу, поэтому берём
+                # реальный верх содержимого по альфе
+                flag = flag_sprite(t["owner"], flag_h)
+                if flag is not None:
+                    bbox = town_spr.getchannel("A").getbbox()
+                    top = cy + s // 2 - town_spr.height + (bbox[1] if bbox else 0)
+                    frame.paste(flag, (cx - flag.width // 2,
+                                       top - flag_h + flag_h // 4), flag)
                 continue
             x0 = ox + (t["x"] - 1) * s
             y0 = oy + (t["y"] - 1) * s
