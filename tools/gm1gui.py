@@ -763,7 +763,13 @@ class PlayerView(QWidget):
         rect = self._map_rect()
         painter.save()
         painter.setClipRect(rect)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        # Зум — это увеличение уже отрисованного кадра, поэтому тянем пиксели
+        # без сглаживания: SmoothPixmapTransform на увеличении размывал
+        # спрайты существ и артефактов в «мыло». На уменьшении (factor*zoom < 1)
+        # сглаживание, наоборот, нужно.
+        sx, sy = self._map_scale()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                              min(sx, sy) <= 1.0)
         painter.drawImage(QRectF(rect.x() - self.pan.x(),
                                  rect.y() - self.pan.y(),
                                  rect.width() * self.zoom,

@@ -52,6 +52,7 @@ os.environ["QT_QPA_PLATFORM"] = os.environ.get("GM1_GUI_TEST_PLATFORM",
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+from PIL import ImageChops                                        # noqa: E402
 import gm1anim                                                       # noqa: E402
 import gm1gui                                                        # noqa: E402
 import gm1map                                                        # noqa: E402
@@ -583,6 +584,62 @@ def test_corpus(label, folder):
           "артефактов %d, стеков %d"
           % (len(hero_data.get("artifacts") or []),
              len(hero_data.get("army_stacks") or [])))
+
+    # --- слоты куклы: места как в игре -----------------------------------
+    # 1. позиция каждого слота — рамка на фоне: её угол светлее тёмной
+    #    заливки внутри. Так ловится сдвиг слота на соседнюю кожу или на куклу.
+    win = gm1gui.hero_window
+    bg_px = win._bg().load()
+    off = []
+    for s, (sx, sy) in sorted(win.SLOT_POS.items()):
+        corner = sum(bg_px[sx, sy]) / 3.0
+        middle = sum(bg_px[sx + 22, sy + 21]) / 3.0
+        if corner <= middle:
+            off.append(s)
+    check("%s: все слоты куклы стоят в рамках фона" % label, not off,
+          "мимо рамки: %s" % off)
+
+    # 2. артефакт рисуется ровно в своей рамке и не задевает чужие: одна и та
+    #    же иконка по очереди в каждом слоте, разница с пустым окном должна
+    #    уложиться в прямоугольник этого слота.
+    base = dict(stripped)
+    base["artifacts"] = []
+    bare_png = win.hero_window(base).convert("RGB")
+    far = []
+    for s, pos in sorted(win.SLOT_POS.items()):
+        one = dict(base)
+        one["artifacts"] = [{"slot": s, "artifact": 36, "sub": -1,
+                             "name": "Helm of Heavenly Enlightenment"}]
+        diff = ImageChops.difference(win.hero_window(one).convert("RGB"),
+                                     bare_png).getbbox()
+        # у книги заклинаний (17) ещё бейдж с числом заклинаний — он в правом
+        # нижнем углу слота и вылезает на пару пикселей
+        pad = 16 if s == 17 else 0
+        if diff is None or diff[0] < pos[0] or diff[1] < pos[1] \
+                or diff[2] > pos[0] + 44 + pad or diff[3] > pos[1] + 43 + pad:
+            far.append((s, diff))
+    check("%s: каждый артефакт встаёт в свой слот, не задевая соседние"
+          % label, not far, "мимо: %s" % (far[:3],))
+
+    # 3. у вторичных навыков есть подписи (уровень и название) — текстом, а не
+    #    только иконкой: без навыков те же пиксели справа от иконки — фон.
+    texts = []
+    for i, slot in enumerate(win.SKILL_SLOTS):
+        no_skill = dict(base)
+        no_skill["skills"] = []
+        with_skill = dict(base)
+        with_skill["skills"] = [{"id": 6, "name": "Leadership",
+                                 "level": "Expert"}]
+        a = win.hero_window(no_skill).convert("RGB")
+        b = win.hero_window(with_skill).convert("RGB")
+        diff = ImageChops.difference(a, b).getbbox()
+        # разница — иконка слева и подписи справа: текст должен выходить
+        # правее иконки, иначе снова «иконка без подписи»
+        if diff is None or diff[2] <= slot[0] + 44 + 10:
+            texts.append((i, diff))
+        break          # хватает первого слота: остальные рисуются тем же кодом
+    check("%s: у вторичного навыка есть подпись справа от иконки" % label,
+          not texts, "без текста: %s" % (texts[:2],))
 
     # наведение мышью реально показывает окно, а не текст
     point = hero_item["rect"].center()
