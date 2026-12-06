@@ -37,6 +37,7 @@ import argparse
 import math
 import os
 import sys
+import textwrap
 import time
 import traceback
 
@@ -68,6 +69,14 @@ HINTS = ("пробел — пауза · h / l — день назад / впе�
 ANIM_FPS = 25
 DAY_SPEED = gm1timeline.SPEED_DEFAULT      # клеток в секунду
 DAY_HOLD = gm1timeline.HOLD_SEC            # пауза на итоговом кадре дня
+
+
+def hints_text(show=("artifacts", "monsters")):
+    """Подсказка внизу + состояние слоёв (a — артефакты, m — монстры)."""
+    show = set(show or ())
+    return (HINTS + " · a — артефакты: %s · m — монстры: %s"
+            % ("вкл" if "artifacts" in show else "выкл",
+               "вкл" if "monsters" in show else "выкл"))
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
 
@@ -141,6 +150,24 @@ def owner_name(owner):
     return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
 
 
+def stacks_text(stacks):
+    """[{'name','count'}] -> '64 Nymph, 9 Sea Witch'; пусто — 'пусто'."""
+    if not stacks:
+        return "пусто"
+    return ", ".join("%d %s" % (s.get("count") or 0, s.get("name"))
+                     for s in stacks)
+
+
+def wrapped(prefix, items, width=76):
+    """Длинный список в одну строку с переносом по словам и отступом."""
+    body = ", ".join(str(x) for x in items if x)
+    if not body:
+        return prefix + "—"
+    lines = textwrap.wrap(body, width=width, initial_indent=prefix,
+                          subsequent_indent=" " * len(prefix))
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # 3. Кадр и хит-карта
 # ---------------------------------------------------------------------------
@@ -149,15 +176,18 @@ class PlayerView(QWidget):
 
     indexChanged = Signal()
     playStateChanged = Signal()
+    layersChanged = Signal()
 
     def __init__(self, fps=ANIM_FPS, level="both", scale=None,
-                 speed=DAY_SPEED, hold=DAY_HOLD, parent=None):
+                 speed=DAY_SPEED, hold=DAY_HOLD, show=None, parent=None):
         super().__init__(parent)
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.forced_scale = scale
         self.speed = float(speed)
         self.hold = float(hold)
+        self.show = set(show if show is not None
+                        else ("artifacts", "monsters"))
 
         self.days = []
         self.anim = None
@@ -281,7 +311,8 @@ class PlayerView(QWidget):
             return
         self.anim = gm1anim.Anim(self.days, scale=scale, level=self.level_opt,
                                  fps=self.fps, panel_w=self._panel_w(scale),
-                                 speed=self.speed, hold=self.hold)
+                                 speed=self.speed, hold=self.hold,
+                                 show=self.show)
         self._qimg = None
         self._qimg_pos = None
         self._hot = []
@@ -390,15 +421,39 @@ class PlayerView(QWidget):
 
         for li, lvl in enumerate(self.anim.shown):
             ox = li * w * s
+            if "artifacts" in self.anim.show:
+                for a in day["artifacts"]:
+                    if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                        continue
+                    hot.append({"kind": "artifact", "shape": "circle",
+                                "rect": dot_rect(ox, a["x"], a["y"],
+                                                 max(2, int(round(s * 0.95)))),
+                                "text": "артефакт: %s" % a["name"]})
+            if "monsters" in self.anim.show:
+                for a in day["monsters"]:
+                    if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                        continue
+                    text = "монстр: %s" % a["name"]
+                    if a.get("count"):
+                        text += " · %d существ" % a["count"]
+                    if a.get("level"):
+                        text += " · уровень %d" % a["level"]
+                    hot.append({"kind": "monster", "shape": "circle",
+                                "rect": dot_rect(ox, a["x"], a["y"],
+                                                 max(2, int(round(s * 0.95)))),
+                                "text": text})
             for m in day["mines"]:
                 if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                     continue
+                text = ("шахта: %s · владелец: %s\nгарнизон: %s"
+                        % (m.get("resource") or "?", owner_name(m["owner"]),
+                           stacks_text(m.get("guards"))))
+                if m.get("abandoned"):
+                    text += " · заброшена"
                 hot.append({"kind": "mine", "shape": "circle",
                             "rect": dot_rect(ox, m["x"], m["y"],
                                              max(2, int(round(s * 1.15)))),
-                            "text": "шахта: %s · владелец: %s"
-                                    % (m.get("resource") or "?",
-                                       owner_name(m["owner"]))})
+                            "text": text})
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue
@@ -427,6 +482,8 @@ class PlayerView(QWidget):
                 text += " · владелец: %s" % owner_name(t["owner"])
                 if t.get("buildings_count"):
                     text += " · зданий: %d" % t["buildings_count"]
+                text += "\nгарнизон: %s" % stacks_text(t.get("garrison"))
+                text += "\n" + wrapped("постройки: ", t.get("buildings_names") or [])
                 hot.append({"kind": "town", "shape": "rect",
                             "rect": cells_rect(ox, t["x"], t["y"], 1),
                             "text": text})
@@ -435,11 +492,25 @@ class PlayerView(QWidget):
                     continue
                 name = (h["name"] or "").strip() or "без имени"
                 prim = h.get("prim") or [0, 0, 0, 0]
-                text = ("герой %s (слот %d)\nвладелец: %s · уровень %d · армия %d\n"
-                        "статы A/D/P/K: %d/%d/%d/%d · мощь %d"
-                        % (name, h["hero_id"], owner_name(h["owner"]),
-                           h["level"], h["army"], prim[0], prim[1], prim[2],
-                           prim[3], sum(prim)))
+                lines = [
+                    "герой %s (слот %d)" % (name, h["hero_id"]),
+                    "владелец: %s · уровень %d · армия %d"
+                    % (owner_name(h["owner"]), h["level"], h["army"]),
+                    "статы A/D/P/K: %d/%d/%d/%d · мощь %d"
+                    % (prim[0], prim[1], prim[2], prim[3], sum(prim)),
+                    wrapped("армия: ", ["%d %s" % (s["count"], s["name"])
+                                            for s in h.get("army_stacks") or []]),
+                    "артефакты: всего %d (надето %d, в рюкзаке %d)"
+                    % (h.get("artifacts_total", 0), len(h.get("artifacts") or []),
+                       len(h.get("backpack") or [])),
+                    wrapped("надето: ", ["%s — %s" % (a["slot_name"], a["name"])
+                                             for a in h.get("artifacts") or []]),
+                    wrapped("навыки: ", ["%s (%s)" % (s["name"], s["level"])
+                                             for s in h.get("skills") or []]),
+                    wrapped("заклинания (%d): " % len(h.get("spells") or []),
+                            h.get("spells") or []),
+                ]
+                text = "\n".join(lines)
                 hot.append({"kind": "hero", "shape": "circle",
                             "rect": dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
                             "text": text})
@@ -592,6 +663,24 @@ class PlayerView(QWidget):
         self.pause()
         self.set_index(len(self.days) - 1)
 
+    def toggle_layer(self, name):
+        """Включить/выключить слой карты: artifacts или monsters."""
+        if name in self.show:
+            self.show.discard(name)
+        else:
+            self.show.add(name)
+        if self.anim is not None:
+            self.anim.show = set(self.show)
+        # кадр и горячие зоны пересобираются: состав маркеров изменился
+        self._qimg = None
+        self._qimg_pos = None
+        self._hot = []
+        self._hot_pos = None
+        self._hover = None
+        self.update()
+        self.layersChanged.emit()
+        return True
+
     def cycle_level(self):
         """Режим карты по кругу: оба → поверхность → подземелье → оба.
 
@@ -717,7 +806,10 @@ class BottomBar(QWidget):
         self.state = QLabel("")
         self.state.setStyleSheet("color: #9a9aa8; font-size: 12px;")
 
-        self.hints = QLabel(HINTS)
+        self.hints = QLabel(hints_text())
+        # длинная подсказка не должна раздувать минимальную ширину окна:
+        # иначе Qt растягивает окно и масштаб карты выбирается иначе
+        self.hints.setWordWrap(True)
         self.hints.setStyleSheet("color: #6f6f7c; font-size: 11px;")
 
         layout.addWidget(self.day)
@@ -725,6 +817,10 @@ class BottomBar(QWidget):
         layout.addWidget(self.levels)
         layout.addWidget(self.state)
         layout.addWidget(self.hints)
+
+    def set_layers(self, show):
+        """Показать в подсказке, какие слои маркеров включены."""
+        self.hints.setText(hints_text(show))
 
     def set_state(self, idx, total, turn, playing, levels=None):
         self.day.setText("день %d / %d · ход %d" % (idx, total, turn))
@@ -741,13 +837,13 @@ class BottomBar(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self, folder=None, fps=ANIM_FPS, level="both",
                  scale=None, play=False, speed=DAY_SPEED, hold=DAY_HOLD,
-                 parent=None):
+                 show=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Таймлапс HoMM3")
         self.setStyleSheet("QMainWindow { background: #18181c; }")
 
         self.player = PlayerView(fps=fps, level=level, scale=scale,
-                                 speed=speed, hold=hold)
+                                 speed=speed, hold=hold, show=show)
         self.empty = EmptyView()
         self.bar = BottomBar()
         self.stack = QStackedWidget()
@@ -768,11 +864,15 @@ class MainWindow(QMainWindow):
         self.empty.importRequested.connect(self.pick_folder)
         self.player.indexChanged.connect(self._sync_bar)
         self.player.playStateChanged.connect(self._sync_bar)
+        self.player.layersChanged.connect(self._sync_layers)
+        self.bar.set_layers(self.player.show)
 
         self._shortcut("Space", self.player.toggle)
         self._shortcut("H", lambda: self.player.step(-1))
         self._shortcut("L", lambda: self.player.step(1))
         self._shortcut("B", self.player.cycle_level)
+        self._shortcut("A", lambda: self.player.toggle_layer("artifacts"))
+        self._shortcut("M", lambda: self.player.toggle_layer("monsters"))
         # именно "Shift+G", а не "G": Qt хранит обе буквы без Shift и
         # последовательности становятся одинаковыми (шорткат не сработает вовсе)
         self._shortcut("g", self.player.goto_first)
@@ -784,6 +884,9 @@ class MainWindow(QMainWindow):
         self.resize(900, 560)
         if folder:
             QTimer.singleShot(0, lambda: self.load_folder(folder))
+
+    def _sync_layers(self):
+        self.bar.set_layers(self.player.show)
 
     def _shortcut(self, key, slot):
         sc = QShortcut(QKeySequence(key), self)
@@ -958,17 +1061,25 @@ def build_parser():
     ap.add_argument("--play", action="store_true",
                     help="начать проигрывание сразу (по умолчанию — пауза "
                          "на первом дне)")
+    ap.add_argument("--show", default="artifacts,monsters",
+                    help="слои маркеров на карте через запятую: "
+                         "artifacts, monsters; none — выключить оба")
     return ap
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        layers = gm1anim.parse_layers(args.show)
+    except ValueError as exc:
+        parser.error(str(exc))
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("h3parser timelapse")
     apply_dark_theme(app)
     window = MainWindow(folder=args.folder, fps=args.fps, level=args.level,
                         scale=args.scale, play=args.play,
-                        speed=args.speed, hold=args.hold)
+                        speed=args.speed, hold=args.hold, show=layers)
     window.show()
     return app.exec()
 

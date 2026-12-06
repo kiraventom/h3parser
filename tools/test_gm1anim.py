@@ -26,6 +26,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
+import gm1map                                                     # noqa: E402
 
 # каталоги можно переопределить окружением (GM1_SAVES_OLD / GM1_SAVES_NEW),
 # иначе берутся рабочие пути автора
@@ -106,7 +107,51 @@ def run_corpus(label, saves_dir):
     check("[%s] 3. на кадре есть маркеры игроков (цвета владельцев)" % tag,
           found > 50, "пикселей цвета игроков: %d" % found)
 
-    # --- тумана нет: --player остался заглушкой и кадр не меняет
+    # --- слои артефактов/монстров и сила армии
+    first_day, last_day = days[0], days[-1]
+    check("[%s] 3b. артефакты и монстры на карте убывают за партию" % tag,
+          len(first_day["artifacts"]) > len(last_day["artifacts"])
+          and len(first_day["monsters"]) > len(last_day["monsters"]),
+          "артефакты %d→%d, монстры %d→%d"
+          % (len(first_day["artifacts"]), len(last_day["artifacts"]),
+             len(first_day["monsters"]), len(last_day["monsters"])))
+    unnamed = [a for day in days for a in day["artifacts"] if not a["name"]]
+    bad_mon = [m for day in days for m in day["monsters"]
+               if not m["name"] or not m["count"]]
+    check("[%s] 3c. у маркеров есть имя (и размер отряда у монстров)" % tag,
+          not unnamed and not bad_mon,
+          "безымянных артефактов %d, монстров без имени/числа %d"
+          % (len(unnamed), len(bad_mon)))
+
+    # сила армии цвета = герои (с множителями) + гарнизоны городов и шахт
+    expected = [0] * gm1map.PLAYER_COUNT
+    for h in last_day["heroes"]:
+        expected[h["owner"]] += h["strength"]
+    for t in last_day["towns"]:
+        if 0 <= t["owner"] < gm1map.PLAYER_COUNT:
+            expected[t["owner"]] += t["garrison_ai"]
+    for m in last_day["mines"]:
+        if 0 <= m["owner"] < gm1map.PLAYER_COUNT:
+            expected[m["owner"]] += m["guards_ai"]
+    garrisons = sum(t["garrison_ai"] for t in last_day["towns"])
+    check("[%s] 3d. army_power_per = герои + гарнизоны городов и шахт" % tag,
+          all(abs(a - b) < 1e-6 for a, b in
+              zip(expected, last_day["army_power_per"])) and garrisons > 0,
+          "городов с гарнизоном на %.0f AI, шахт с охраной %.0f"
+          % (garrisons, sum(m["guards_ai"] for m in last_day["mines"])))
+
+    # слои: выключенный слой меняет кадр; разбор --show
+    plain = gm1anim.Anim(days, scale=4, show=()).frame(len(days) - 1)
+    only_art = gm1anim.Anim(days, scale=4, show=("artifacts",)).frame(len(days) - 1)
+    only_mon = gm1anim.Anim(days, scale=4, show=("monsters",)).frame(len(days) - 1)
+    hashes = {hashlib.md5(img.tobytes()).hexdigest()
+              for img in (plain, only_art, only_mon, frames[-1])}
+    check("[%s] 3e. слои артефактов/монстров включаются и выключаются" % tag,
+          len(hashes) == 4
+          and gm1anim.parse_layers("artifacts,monsters") == {"artifacts", "monsters"}
+          and gm1anim.parse_layers("none") == set()
+          and gm1anim.parse_layers(" monsters ") == {"monsters"},
+          "четыре разных кадра, --show разбирается")
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
     check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
           % tag,

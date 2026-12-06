@@ -2,8 +2,8 @@
 """gm1anim — таймлапс партии HoMM3/HotA по набору сейвов `.GM1`.
 
 Инструмент работает **поверх** готового парсера (`tools/gm1map.py`) и ничего
-не переразбирает сам: берёт террейн, города, шахты/жилища, героев, ресурсы
-игроков, дату и журнал прошлого хода.
+не переразбирает сам: берёт террейн, города, шахты/жилища, артефакты и
+монстров на карте, героев, ресурсы игроков, дату и журнал прошлого хода.
 
 Что на кадре:
 
@@ -11,18 +11,25 @@
     ряда (уровень 0 и уровень 1) либо один выбранный уровень;
   * города    — квадрат цвета владельца (3×3 клетки, как спрайт замка) + обводка;
   * шахты/жилища — точки и ромбы цвета владельца (`object_properties`);
-  * герои     — кружки цвета игрока с номером героя (id);
+  * артефакты — золотые звёзды (только те, что ещё лежат на карте, тип 5);
+  * монстры   — тёмно-красные треугольники с уровнем существа (тип 54);
+  * герои     — кружки цвета игрока с уровнем;
   * плашка    — месяц/неделя/день и номер хода;
-  * сбоку     — графики по дням: золото, число городов, суммарная армия;
+  * сбоку     — графики по дням: золото, число городов, сила армии цвета
+    (AI value героев с множителями + гарнизоны городов и шахт, как в отчёте)
+    и мощь героев;
   * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
     плюс вспышка захвата города;
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
     за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`).
 
+Слои `artifacts` и `monsters` включаются/выключаются флагом `--show`
+(в окне — клавишами a/m); по умолчанию включены оба.
+
 Использование:
 
     python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
-            [--scale 4] [--level 0|1|both] \\
+            [--scale 4] [--level 0|1|both] [--show artifacts,monsters] \\
             [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p] \\
             [--frames-per-day 12] [--speed 12] [--hold 0.3]
 
@@ -32,7 +39,8 @@
 `--frames-per-day N` снимает N кадров внутри каждого дня; без флага кадров
 по одному на день и ролик получается прежним.
 
-Зависимости: только `Pillow` и `ffmpeg`.
+Зависимости: только `Pillow` и `ffmpeg`; имена и сила берутся из `data/*.json`
+и модели `h3parser/power.py` (чистый Python, без h3sed).
 
 Детерминированность: один и тот же вход даёт побайтово тот же набор кадров
 (нет случайности, нет времени в тексте, фиксированный порядок рисования).
@@ -78,6 +86,11 @@ TEXT = (235, 235, 240)
 DIM_TEXT = (150, 150, 160)
 ARROW = (255, 255, 255)
 CAPTURE = (255, 80, 80)
+# маркеры слоёв: артефакт — золотая звезда, монстр — тёмно-красный треугольник
+ARTIFACT_FILL = (255, 205, 70)
+ARTIFACT_EDGE = (90, 60, 0)
+MONSTER_FILL = (160, 60, 50)
+MONSTER_EDGE = (20, 8, 8)
 
 TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
 
@@ -93,6 +106,60 @@ MINE_RESOURCES = {0: "wood", 1: "mercury", 2: "ore", 3: "sulfur",
 
 _CREATURES = None
 _ICONS = {}
+_TABLES = {}
+_AI = None
+
+# --- имена и слоты из data/ (генерируются tools/gen_tables.py) --------------
+CREATURE_AI_PATH = os.path.join(DATA_DIR, "creature_ai.json")
+
+# Слоты тела героя: порядок из 19 записей по 8 байт с artifacts_body.
+# Сверено с h3sed (`hero_byte_positions`): 0 шлем … 12 side4, 13–16 — машины,
+# 17 — книга заклинаний, 18 — side5. Машины и книгу артефактами не считаем.
+ARTIFACT_SLOTS = {0: "шлем", 1: "плащ", 2: "амулет", 3: "оружие", 4: "щит",
+                  5: "доспех", 6: "левая рука", 7: "правая рука",
+                  8: "сапоги", 9: "слот 1", 10: "слот 2", 11: "слот 3",
+                  12: "слот 4", 18: "слот 5"}
+# 13–17 (машины и книга заклинаний) сюда не входят — они не артефакты.
+SKILL_LEVELS = ("Basic", "Advanced", "Expert")
+
+# Тип объекта из шаблона (+26): 5 — артефакт, 54 — монстр, 72–75 и 162–164 —
+# случайные монстры 1–4 и 5–7 уровня. В корпусе встречается только 54, но
+# остальные разобраны по той же записи (h3save-parser, SOD_OBJECT_TYPES).
+ARTIFACT_OBJECT = 5
+MONSTER_LEVELS = {54: None, 71: None, 72: 1, 73: 2, 74: 3, 75: 4,
+                  162: 5, 163: 6, 164: 7}
+SHOW_LAYERS = ("artifacts", "monsters")
+
+
+def parse_layers(text):
+    """Строка `artifacts,monsters` (или `none`) -> множество слоёв."""
+    layers = {s.strip() for s in (text or "").split(",")
+              if s.strip() and s.strip() != "none"}
+    unknown = layers - set(SHOW_LAYERS)
+    if unknown:
+        raise ValueError("неизвестный слой: %s (есть %s, none)"
+                         % (", ".join(sorted(unknown)), ", ".join(SHOW_LAYERS)))
+    return layers
+
+
+# Идентификаторы построек (0..43) — стандартные H3/VCMI BuildingID; русские
+# подписи общие, а не по фракциям: у фракции своё имя только у special1–4
+# (17, 21–23) и жилищ, поэтому они названы по уровню, а не выдуманным именем.
+BUILDING_NAMES = {
+    0: "гильдия магов 1", 1: "гильдия магов 2", 2: "гильдия магов 3",
+    3: "гильдия магов 4", 4: "гильдия магов 5", 5: "таверна",
+    6: "верфь", 7: "форт", 8: "цитадель", 9: "замок",
+    10: "деревня", 11: "ратуша", 12: "городская ратуша",
+    13: "капитолий", 14: "рынок", 15: "амбар", 16: "кузница",
+    17: "особое здание 1", 18: "орда 1", 19: "орда 1 (улучш.)",
+    20: "корабль", 21: "особое здание 2", 22: "особое здание 3",
+    23: "особое здание 4", 24: "орда 2", 25: "орда 2 (улучш.)",
+    26: "грааль", 27: "доп. ратуша", 28: "доп. городская ратуша",
+    29: "доп. капитолий",
+}
+for _level in range(1, 8):
+    BUILDING_NAMES[29 + _level] = "жилище %d ур." % _level
+    BUILDING_NAMES[36 + _level] = "жилище %d ур. (улучш.)" % _level
 
 
 def creature_table():
@@ -123,6 +190,109 @@ def resource_icon(name, size):
     return icon
 
 
+def _json_table(name):
+    """Таблица «id → имя» из data/*.json (кеш на процесс)."""
+    if name not in _TABLES:
+        try:
+            with open(os.path.join(DATA_DIR, name), encoding="utf-8") as fh:
+                _TABLES[name] = {int(k): v for k, v in json.load(fh).items()}
+        except (OSError, ValueError):
+            _TABLES[name] = {}
+    return _TABLES[name]
+
+
+def creature_name(cid):
+    return (creature_table().get(cid) or {}).get("name") or ("creature %d" % cid)
+
+
+def creature_level(cid):
+    return (creature_table().get(cid) or {}).get("level")
+
+
+def spell_name(sid):
+    return _json_table("spells.json").get(sid) or ("spell %d" % sid)
+
+
+def skill_name(sid):
+    return _json_table("skills.json").get(sid) or ("skill %d" % sid)
+
+
+def artifact_name(aid, sub=-1):
+    """Имя артефакта; свиток (artifact 1) называется по заклинанию в `sub`."""
+    if aid == 1 and sub is not None and sub >= 0:
+        return "Spell Scroll: %s" % spell_name(sub)
+    return _json_table("artifacts.json").get(aid) or ("artifact %d" % aid)
+
+
+def building_name(bid):
+    return BUILDING_NAMES.get(bid, "здание %d" % bid)
+
+
+def power_model():
+    """Модуль модели силы (`h3parser.power`) с путём к корню репозитория."""
+    root = os.path.dirname(HERE)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import h3parser.power as power
+    return power
+
+
+def ai_values():
+    """Модель силы — точно та же, что в отчёте (`h3parser.power`)."""
+    global _AI
+    if _AI is None:
+        _AI = power_model().CreatureValues(CREATURE_AI_PATH)
+    return _AI
+
+
+def army_ai(stacks):
+    """AI value стопки [{'name','count'}] (гарнизоны — без множителей)."""
+    cv = ai_values()
+    return sum((s.get("count") or 0) * cv.ai(s.get("name"))
+               for s in stacks or ())
+
+
+def hero_strength(stacks, attack, defense):
+    """Сила армии героя: AI value × множители атаки/защиты (как в отчёте)."""
+    return power_model().hero_eff(army_ai(stacks), attack, defense)
+
+
+_GLYPHS = {}
+
+
+def glyph(text, size, weight="regular", stroke=1, fill=TEXT,
+          stroke_fill=(20, 20, 20)):
+    """Готовая RGBA-картинка цифры/буквы (кеш по всем параметрам).
+
+    На кадре до трёхсот цифр (уровни жилищ/героев, число зданий), и каждый
+    `draw.text` с обводкой растрирует глиф заново — это половина времени
+    рендера. Цифра рисуется один раз на (текст, размер, начертание, цвета),
+    затем вставляется как картинка с прозрачным фоном.
+    """
+    key = (str(text), int(size), weight, int(stroke), tuple(fill),
+           tuple(stroke_fill))
+    if key not in _GLYPHS:
+        font = _font(int(size), weight)
+        box = font.getbbox(str(text), stroke_width=int(stroke))
+        w = max(1, box[2] - box[0])
+        h = max(1, box[3] - box[1])
+        img = Image.new("RGBA", (w + 2, h + 2), (0, 0, 0, 0))
+        ImageDraw.Draw(img).text((1 - box[0], 1 - box[1]), str(text),
+                                 fill=tuple(fill) + (255,), font=font,
+                                 stroke_width=int(stroke),
+                                 stroke_fill=tuple(stroke_fill) + (255,))
+        _GLYPHS[key] = img
+    return _GLYPHS[key]
+
+
+def draw_glyph(frame, cx, cy, text, size, fill=TEXT):
+    """Цифра/буква по центру (cx, cy) с тёмной обводкой, из кеша картинок."""
+    img = glyph(text, size, fill=fill)
+    x = int(round(cx - img.width / 2.0))
+    y = int(round(cy - img.height / 2.0))
+    frame.paste(img, (x, y), img)
+
+
 def dwelling_creature(rec):
     """Жилище -> (id существа, имя, уровень); в сейве id лежат в creature_types."""
     for cid in rec.get("creature_types") or ():
@@ -144,6 +314,28 @@ TOWN_TYPES = {0: "Castle", 1: "Rampart", 2: "Tower", 3: "Inferno",
 def town_faction(typ):
     """Фракция города по типу (None, если тип незнакомый)."""
     return TOWN_TYPES.get(typ)
+
+
+_STAR_CACHE = {}
+
+
+def _star(cx, cy, r, inner=0.45):
+    """Восемь точек четырёхконечной звезды радиуса r вокруг (cx, cy).
+
+    Смещения кешируются по (r, inner): на кадре до четырёхсот артефактов,
+    синусы-косинусы для каждой звезды не нужны.
+    """
+    key = (r, round(inner, 2))
+    offsets = _STAR_CACHE.get(key)
+    if offsets is None:
+        offsets = []
+        for k in range(8):
+            angle = -math.pi / 2 + k * math.pi / 4
+            radius = r if k % 2 == 0 else r * inner
+            offsets.append((radius * math.cos(angle),
+                            radius * math.sin(angle)))
+        _STAR_CACHE[key] = offsets
+    return [(cx + dx, cy + dy) for dx, dy in offsets]
 
 
 def player_color(owner):
@@ -247,11 +439,31 @@ def extract_day(path):
         # иначе с дня смерти и до конца партии висит серый кружок.
         if not h["on_map"] or not (0 <= h["owner"] < gm1map.PLAYER_COUNT):
             continue
-        army = sum(s["count"] for s in h["army_filled"])
+        stacks = [{"creature": s["creature"],
+                   "name": creature_name(s["creature"]),
+                   "count": s["count"]} for s in h["army_filled"]]
+        army = sum(s["count"] for s in stacks)
         prim = list(h["primary_skills"])         # attack, defence, power, knowledge
+        worn = [{"slot": a["slot"], "slot_name": ARTIFACT_SLOTS[a["slot"]],
+                 "artifact": a["artifact"], "sub": a["sub"],
+                 "name": artifact_name(a["artifact"], a["sub"])}
+                for a in h["artifacts"] if a["slot"] in ARTIFACT_SLOTS]
+        backpack = [{"artifact": a["artifact"], "sub": a["sub"],
+                     "name": artifact_name(a["artifact"], a["sub"])}
+                    for a in h["backpack"]]
+        skills = [{"id": s["id"], "name": skill_name(s["id"]),
+                   "level": (SKILL_LEVELS[s["level"] - 1]
+                             if 1 <= s["level"] <= 3 else "?")}
+                  for s in h["skills"]]
+        spells = [spell_name(sid) for sid in h["spells_learned"]]
         heroes.append({"slot": h["slot"], "hero_id": h["hero_id"],
                        "owner": h["owner"], "x": h["x"], "y": h["y"],
                        "z": h["z"], "level": h["level"], "army": army,
+                       "army_stacks": stacks,
+                       "strength": hero_strength(stacks, prim[0], prim[1]),
+                       "artifacts": worn, "backpack": backpack,
+                       "artifacts_total": len(worn) + len(backpack),
+                       "skills": skills, "spells": spells,
                        "prim": prim, "power": sum(prim),
                        "name": h["name"]})
 
@@ -274,6 +486,73 @@ def extract_day(path):
                               "creature_name": cname,
                               "creature_level": clevel})
 
+    town_rows = []
+    for t in res["towns"]["list"]:
+        garrison = [{"creature": s["creature"],
+                     "name": creature_name(s["creature"]),
+                     "count": s["count"]} for s in t.get("garrison") or ()]
+        town_rows.append({"owner": t["owner"], "type": t["type"],
+                          "x": t["x"], "y": t["y"], "z": t["z"],
+                          "name": t["name"],
+                          "buildings": list(t.get("buildings") or ()),
+                          "buildings_names": [building_name(b) for b in
+                                              t.get("buildings") or ()],
+                          "buildings_count": t.get("buildings_count", 0),
+                          "garrison": garrison,
+                          "garrison_ai": army_ai(garrison)})
+
+    mine_rows = []
+    for m in op["mines"]["entries"]:
+        guards = [{"creature": s["creature"],
+                   "name": creature_name(s["creature"]),
+                   "count": s["count"]} for s in m["guards"]["stacks"]]
+        mine_rows.append({"owner": m["owner"], "type": m["type"],
+                          "resource": MINE_RESOURCES.get(m["type"]),
+                          "abandoned": bool(m.get("abandoned")),
+                          "x": m["x"], "y": m["y"], "z": m["z"],
+                          "guards": guards, "guards_ai": army_ai(guards)})
+
+    # Артефакты и монстры на карте: только те, что ещё стоят — индекс объекта
+    # встречается в записях отрисовки Tile (gm1map.tile_objects). Так за партию
+    # пропадают подобранные артефакты и убитые монстры.
+    snap = gm1map.tile_objects(res)
+    present = set(snap["present"])
+    tpl_types = res["templates"]["types"]
+    tpl_subs = res["templates"]["subtypes"]
+    # Размер отряда в HotA лежит не в клетке, а в 33-байтных записях журнала
+    # хода (`state.monsters`, +0 u32 количество). Записи идут в том же
+    # порядке, что и объекты типа 54 в списке objects; проверено: все 258
+    # записей с count 0 — это отсутствующие на карте монстры.
+    records = res["tail"]["state"]["monsters"]["entries"]
+    monster_idx = [i for i, o in enumerate(res["objects"]["list"])
+                   if tpl_types[o["def"]] == 54]
+    counts = {}
+    if len(records) == len(monster_idx):
+        for idx, rec in zip(monster_idx, records):
+            counts[idx] = struct.unpack_from("<I", bytes(rec), 0)[0]
+    artifact_rows, monster_rows = [], []
+    for idx, o in enumerate(res["objects"]["list"]):
+        if idx not in present:
+            continue
+        typ, sub = tpl_types[o["def"]], tpl_subs[o["def"]]
+        if typ == ARTIFACT_OBJECT:
+            artifact_rows.append({"x": o["x"], "y": o["y"], "z": o["z"],
+                                  "artifact": sub,
+                                  "name": artifact_name(sub)})
+        elif typ in MONSTER_LEVELS:
+            if typ == 54:
+                count = counts.get(idx, 0)
+            else:
+                # у случайных монстров своих записей в журнале нет, а поле
+                # клетки количество не хранит — размер неизвестен
+                count = 0
+            cid = sub if sub < 0x80000000 else -1
+            name = creature_name(cid) if cid >= 0 else "случайные монстры"
+            level = MONSTER_LEVELS[typ] or creature_level(cid)
+            monster_rows.append({"x": o["x"], "y": o["y"], "z": o["z"],
+                                 "creature": cid, "name": name,
+                                 "level": level, "count": count})
+
     day = {
         "file": path,
         "stem": os.path.splitext(os.path.basename(path))[0],
@@ -282,14 +561,10 @@ def extract_day(path):
         "map_size": w,
         "levels": levels,
         "terrain": res["terrain"],
-        "towns": [{"owner": t["owner"], "type": t["type"], "x": t["x"],
-                   "y": t["y"], "z": t["z"], "name": t["name"],
-                   "buildings_count": t.get("buildings_count", 0)}
-                  for t in res["towns"]["list"]],
-        "mines": [{"owner": m["owner"], "type": m["type"],
-                   "resource": MINE_RESOURCES.get(m["type"]),
-                   "x": m["x"], "y": m["y"], "z": m["z"]}
-                  for m in op["mines"]["entries"]],
+        "towns": town_rows,
+        "mines": mine_rows,
+        "artifacts": artifact_rows,
+        "monsters": monster_rows,
         "dwellings": dwelling_rows,
         "heroes": heroes,
         "players": players,
@@ -306,6 +581,18 @@ def extract_day(path):
     for h in heroes:
         if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
             army_per[h["owner"]] += h["army"]
+    # сила армии цвета: AI value армий героев (с множителями атаки/защиты)
+    # плюс гарнизоны городов и шахт без множителей — как в отчёте h3parser
+    army_power_per = [0] * gm1map.PLAYER_COUNT
+    for h in heroes:
+        if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
+            army_power_per[h["owner"]] += h["strength"]
+    for t in day["towns"]:
+        if 0 <= t["owner"] < gm1map.PLAYER_COUNT:
+            army_power_per[t["owner"]] += t["garrison_ai"]
+    for m in day["mines"]:
+        if 0 <= m["owner"] < gm1map.PLAYER_COUNT:
+            army_power_per[m["owner"]] += m["guards_ai"]
     # мощь героев: сумма первичных статов (A+D+P+K) по живым героям игрока
     power_per = [0] * gm1map.PLAYER_COUNT
     for h in heroes:
@@ -313,6 +600,7 @@ def extract_day(path):
             power_per[h["owner"]] += h["power"]
     day["towns_per"] = towns_per
     day["army_per"] = army_per
+    day["army_power_per"] = army_power_per
     day["power_per"] = power_per
     day["gold_per"] = [p["resources"][6] for p in players]
     return day
@@ -324,7 +612,7 @@ def extract_day(path):
 class Anim:
     def __init__(self, days, scale=4, level="both", player=None, fps=6,
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
-                 hold=gm1timeline.HOLD_SEC):
+                 hold=gm1timeline.HOLD_SEC, show=None):
         self.days = days
         self.scale = scale
         self.fps = fps
@@ -336,11 +624,19 @@ class Anim:
         # `player` больше ни на что не влияет: туман войны из кадра убран,
         # аргумент остался только чтобы не ломать старые вызовы
         self.player = player
+        # Слои маркеров: по умолчанию включены оба (--show / клавиши a, m).
+        self.show = set(show if show is not None
+                        else ("artifacts", "monsters"))
         self.title = title or (days[0]["map_name"] or "HoMM3")
         self.w = days[0]["map_size"]
         self.levels = days[0]["levels"]
         self.shown = self._levels_to_show()
         self.base = {lvl: self._terrain_image(lvl) for lvl in self.shown}
+        # иконки шахт нужны в каждом кадре — грузим сразу, чтобы первый кадр
+        # не платил за открытие семи PNG
+        icon_r = max(2, int(round(scale * 1.15)))
+        for res in MINE_RESOURCES.values():
+            resource_icon(res, max(4, int(icon_r * 1.7)))
         # ширина панели: по умолчанию от масштаба карты, но её содержимое
         # (дата 24 px, счётчики, три графика) требует ~430 px — иначе дата
         # обрезается, а графики наезжают на счётчики (интерактивное окно
@@ -380,8 +676,10 @@ class Anim:
         gold = max(max(d["gold_per"]) for d in self.days) or 1
         towns = max(max(d["towns_per"]) for d in self.days) or 1
         army = max(max(d["army_per"]) for d in self.days) or 1
+        strength = max(max(d["army_power_per"]) for d in self.days) or 1
         power = max(max(d["power_per"]) for d in self.days) or 1
-        return {"gold": gold, "towns": towns, "army": army, "power": power}
+        return {"gold": gold, "towns": towns, "army": army,
+                "strength": strength, "power": power}
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -507,6 +805,35 @@ class Anim:
                 draw.ellipse([cx - r, cy - r, cx + r, cy + r],
                              outline=CAPTURE, width=max(2, s // 2))
 
+        # артефакты: золотая звезда (на мелком масштабе — точка); рисуются
+        # ПОД шахтами/жилищами, чтобы не закрывать стратегические объекты.
+        # Сцена — то же, что день, но с прогрессом перехода (gm1timeline).
+        if "artifacts" in self.show:
+            for a in scene["artifacts"]:
+                if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                    continue
+                cx, cy = px(a["x"], a["y"])
+                r = max(2, int(round(s * 0.95)))
+                if r >= MARKER_MIN_R - 1:
+                    draw.polygon(_star(cx, cy, r, inner=0.34),
+                                 fill=ARTIFACT_FILL, outline=ARTIFACT_EDGE)
+                else:
+                    draw.ellipse([cx - r + 1, cy - r + 1,
+                                  cx + r - 1, cy + r - 1],
+                                 fill=ARTIFACT_FILL)
+        # монстры: тёмно-красный треугольник с уровнем существа внутри
+        if "monsters" in self.show:
+            for a in scene["monsters"]:
+                if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
+                    continue
+                cx, cy = px(a["x"], a["y"])
+                r = max(2, int(round(s * 0.95)))
+                points = [(cx, cy - r), (cx + r, cy + r * 0.85),
+                          (cx - r, cy + r * 0.85)]
+                draw.polygon(points, fill=MONSTER_FILL, outline=MONSTER_EDGE)
+                if r >= MARKER_MIN_R and a.get("level"):
+                    draw_glyph(frame, cx, cy + r * 0.25, a["level"],
+                               max(7, int(r * 1.0)))
         # Значки объектов — спрайтами: круг с иконкой, ромб с цифрой, квадрат
         # города, кружок героя. Раньше каждый значок рисовался в кадр заново,
         # и на 170+ объектах это 25 мс на кадр — для анимации слишком много.
@@ -619,7 +946,8 @@ class Anim:
         hist = self.days[:day_no] + [scene]
         charts = (("золото по игрокам", "gold", "gold_per"),
                   ("городов у игрока", "towns", "towns_per"),
-                  ("армия (сумма существ)", "army", "army_per"),
+                  ("сила армии (AI value, с гарнизонами)", "strength",
+                   "army_power_per"),
                   ("мощь героев (сумма A+D+P+K)", "power", "power_per"))
         # + подпись графика: она рисуется НАД его рамкой, иначе на низкой
         # карте наезжает на счётчики игроков
@@ -876,8 +1204,15 @@ def main(argv=None):
                     help="пауза на итоговом кадре дня, секунд")
     ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
     ap.add_argument("--title", default=None)
+    ap.add_argument("--show", default="artifacts,monsters",
+                    help="слои маркеров на карте через запятую: "
+                         "artifacts, monsters; none — выключить оба")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
+    try:
+        layers = parse_layers(args.show)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     saves = list_saves(args.saves_dir, args.from_, args.to_)
     if len(saves) < 2:
@@ -898,7 +1233,7 @@ def main(argv=None):
 
     anim = Anim(days, scale=scale, level=args.level,
                 fps=args.fps, title=args.title, speed=args.speed,
-                hold=args.hold)
+                hold=args.hold, show=layers)
     # кадров не «по одному на день»: с --frames-per-day на день приходится N
     frames = len(anim.positions(args.frames_per_day))
     seconds = frames / float(args.fps)

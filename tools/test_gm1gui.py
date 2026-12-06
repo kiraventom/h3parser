@@ -252,6 +252,15 @@ def test_cli():
     check("CLI: автозапуск выключен по умолчанию", args.play is False)
     check("CLI: --play включает автозапуск",
           parser.parse_args(["/tmp/saves", "--play"]).play is True)
+    check("CLI: --show по умолчанию — оба слоя, none выключает",
+          gm1anim.parse_layers(parser.parse_args([]).show)
+          == {"artifacts", "monsters"}
+          and gm1anim.parse_layers(
+              parser.parse_args(["/tmp", "--show", "none"]).show) == set()
+          and gm1anim.parse_layers(
+              parser.parse_args(["/tmp", "--show", "monsters"]).show)
+          == {"monsters"},
+          parser.parse_args([]).show)
 
 
 def test_fonts():
@@ -454,18 +463,25 @@ def test_corpus(label, folder):
         check("%s: хит-карта — герои есть в кадре" % label, False, "героев нет")
 
     def hover(kind):
-        items = [h for h in hot if h["kind"] == kind]
-        if not items:
-            return None
-        point = items[0]["rect"].center()
-        screen = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
-                        int(player._frame_rect.y() + point.y() * player._factor))
-        QTest.mouseMove(player, screen)
-        wait_for(lambda: player._hover is not None, timeout=2.0)
-        got = player._hover
-        QTest.mouseMove(player, QPoint(1, 1))
-        wait_for(lambda: player._hover is None, timeout=2.0)
-        return got
+        """Навести мышь на первый НЕ перекрытый объект этого вида.
+
+        Артефакты и монстры рисуются под шахтами/жилищами/городами/героями,
+        и в _hit первым идёт верхний слой — поэтому берём объект, который
+        сверху именно в своей точке.
+        """
+        for item in [h for h in hot if h["kind"] == kind]:
+            point = item["rect"].center()
+            screen = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
+                            int(player._frame_rect.y() + point.y() * player._factor))
+            if player._hit(screen) is not item:
+                continue
+            QTest.mouseMove(player, screen)
+            wait_for(lambda: player._hover is not None, timeout=2.0)
+            got = player._hover
+            QTest.mouseMove(player, QPoint(1, 1))
+            wait_for(lambda: player._hover is None, timeout=2.0)
+            return got
+        return None
 
     dwell = hover("dwelling")
     check("%s: у жилища в подсказке имя существа и уровень" % label,
@@ -488,6 +504,47 @@ def test_corpus(label, folder):
     check("%s: у города в подсказке есть фракция" % label,
           town is not None and "фракция: %s" % want_faction in town["text"],
           (town or {}).get("text", ""))
+
+    # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
+    check("%s: у замка в подсказке гарнизон и список построек" % label,
+          town is not None and "\nгарнизон: " in town["text"]
+          and "\nпостройки: " in town["text"],
+          (town or {}).get("text", "").replace("\n", " / ")[:90])
+    check("%s: у шахты в подсказке гарнизон" % label,
+          mine is not None and "гарнизон: " in mine["text"],
+          (mine or {}).get("text", "").replace("\n", " / "))
+    if heroes:
+        hero_text = heroes[0]["text"]
+        check("%s: у героя артефакты (надето/рюкзак), навыки и заклинания" % label,
+              "артефакты: всего" in hero_text
+              and "в рюкзаке" in hero_text and "\nнадето: " in hero_text
+              and "\nнавыки: " in hero_text and "\nзаклинания (" in hero_text,
+              hero_text.replace("\n", " / ")[:100])
+
+    art = hover("artifact")
+    check("%s: у артефакта на карте есть имя в подсказке" % label,
+          art is not None and art["text"].startswith("артефакт: ")
+          and len(art["text"]) > len("артефакт: "),
+          (art or {}).get("text", ""))
+    mon = hover("monster")
+    check("%s: у монстра в подсказке имя и число существ" % label,
+          mon is not None and mon["text"].startswith("монстр: ")
+          and "существ" in mon["text"],
+          (mon or {}).get("text", ""))
+
+    # слои: выключенный слой убирает маркеры и горячие зоны
+    before = kinds.get("monster", 0)
+    player.toggle_layer("monsters")
+    hot_off = player._hotspots()
+    no_mon = sum(1 for h in hot_off if h["kind"] == "monster")
+    check("%s: переключатель m убирает монстров с кадра и из хит-карты" % label,
+          before > 0 and no_mon == 0
+          and "монстры: выкл" in window.bar.hints.text(),
+          "до %d, после %d" % (before, no_mon))
+    player.toggle_layer("monsters")
+    check("%s: повторное m возвращает монстров" % label,
+          sum(1 for h in player._hotspots() if h["kind"] == "monster") == before
+          and "монстры: вкл" in window.bar.hints.text())
 
     # --- геометрия подсветки --------------------------------------------
     # прямоугольники хит-карты строятся ровно по тем же формулам, что и значки

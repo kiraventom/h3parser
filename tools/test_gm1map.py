@@ -546,6 +546,81 @@ def run_corpus(tag):
     for b in bad[:5]:
         print("      ", b)
 
+    # 15d. состояние объектов (что ещё стоит), данные героя/города
+    bad = []
+    timeline = []
+    for name, res in parsed.items():
+        objects = res["objects"]["list"]
+        count = res["objects"]["count"]
+        types = res["templates"]["types"]
+        subtypes = res["templates"]["subtypes"]
+        if len(types) != len(res["templates"]["names"]):
+            bad.append("%s: типов шаблонов %d" % (name, len(types)))
+            continue
+        snap = gm1map.tile_objects(res)
+        present = set(snap["present"])
+        if not present or max(present) >= count:
+            bad.append("%s: снимок объектов %d значений"
+                       % (name, len(present)))
+            continue
+        monsters = [i for i, o in enumerate(objects) if types[o["def"]] == 54]
+        record_count = res["tail"]["state"]["monsters"]["count"]
+        if record_count != len(monsters):
+            bad.append("%s: записей монстров %d, объектов-монстров %d"
+                       % (name, record_count, len(monsters)))
+        # у живых монстров тип из шаблона совпадает с подтипом клетки
+        for idx in monsters:
+            if idx in snap["main"]:
+                main = snap["main"][idx]
+                if main[0] != 54 or main[1] != subtypes[objects[idx]["def"]]:
+                    bad.append("%s: у монстра %d тип/подтип %s"
+                               % (name, idx, main[:2]))
+                    break
+        arts = sum(1 for i, o in enumerate(objects)
+                   if i in present and types[o["def"]] == 5)
+        mons = sum(1 for i in monsters if i in present)
+        timeline.append((res["turn"]["number"], arts, mons))
+        for h in res["heroes"]["list"]:
+            if not h["on_map"]:
+                continue
+            if len(h["skills"]) != h["num_secondary_skills"]:
+                bad.append("%s: у %s навыков %d != %d"
+                           % (name, h["name"], len(h["skills"]),
+                              h["num_secondary_skills"]))
+            if len({s["id"] for s in h["skills"]}) != len(h["skills"]):
+                bad.append("%s: у %s повторяются навыки" % (name, h["name"]))
+            if any(not 1 <= s["level"] <= 3 for s in h["skills"]):
+                bad.append("%s: у %s уровень навыка вне 1..3"
+                           % (name, h["name"]))
+            slots = [a["slot"] for a in h["artifacts"]]
+            if len(set(slots)) != len(slots) or any(not 0 <= s < 19 for s in slots):
+                bad.append("%s: у %s слоты артефактов %s"
+                           % (name, h["name"], slots))
+            if not 0 <= len(h["backpack"]) <= 64:
+                bad.append("%s: у %s рюкзак %d"
+                           % (name, h["name"], len(h["backpack"])))
+        for t in res["towns"]["list"]:
+            if len(t["buildings"]) != t["buildings_count"]:
+                bad.append("%s: у города %s список построек %d != %d"
+                           % (name, t["name"], len(t["buildings"]),
+                              t["buildings_count"]))
+            if any(s["creature"] < 0 or s["count"] <= 0
+                   for s in t["garrison"]):
+                bad.append("%s: у города %s гарнизон %s"
+                           % (name, t["name"], t["garrison"]))
+    timeline.sort()
+    drops = [(a, b) for a, b in zip(timeline, timeline[1:])
+             if b[1] > a[1] or b[2] > a[2]]
+    if drops:
+        bad.append("артефакты/монстры прибыли: %s" % (drops[:2],))
+    check("[%s] 15d. объекты на карте, навыки/артефакты героя, гарнизон и постройки"
+          % tag, not bad,
+          "" if bad else "%d сейвов, артефакты %d→%d, монстры %d→%d"
+          % (len(timeline), timeline[0][1], timeline[-1][1],
+             timeline[0][2], timeline[-1][2]))
+    for b in bad[:5]:
+        print("      ", b)
+
 
 def _write_gm1(raw, path):
     """Пишет байты сейва в один gzip-мембер (формат нашего `gunzip_save`)."""
