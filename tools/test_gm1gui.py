@@ -546,6 +546,67 @@ def test_corpus(label, folder):
           and "существ" in mon["text"],
           (mon or {}).get("text", ""))
 
+    # --- окно героя картинкой вместо текстовой подсказки ------------------
+    hero_item = [h for h in hot if h["kind"] == "hero"][0]
+    hero_data = hero_item.get("hero") or {}
+    check("%s: у горячей зоны героя есть его данные (для окна)" % label,
+          bool(hero_data) and "artifacts" in hero_data
+          and "experience" in hero_data and "mana" in hero_data
+          and "machines" in hero_data,
+          "полей %d" % len(hero_data))
+    image = player.hero_image(hero_item)
+    check("%s: окно героя собирается картинкой 671×586" % label,
+          image is not None and not image.isNull()
+          and (image.width(), image.height()) == gm1gui.hero_window.SIZE,
+          "%sx%s" % (image.width() if image else 0,
+                     image.height() if image else 0))
+    # картинка — не пустой фон: на ней есть иконки артефактов/портреты
+    bare = gm1gui.pil_to_qimage(gm1gui.hero_window._bg())
+    check("%s: на окне героя что-то нарисовано поверх фона" % label,
+          bare.size() == image.size()
+          and bare.constBits()[:len(bare.bits())] != image.constBits()[:len(image.bits())],
+          "окно отличается от пустого фона")
+
+    # та же картинка без артефактов/армии — окно обязано измениться
+    stripped = dict(hero_data)
+    stripped["artifacts"] = []
+    stripped["backpack"] = []
+    stripped["machines"] = []
+    stripped["army_stacks"] = []
+    stripped["skills"] = []
+    empty_img = gm1gui.hero_window.hero_window(stripped)
+    full_img = gm1gui.hero_window.hero_window(hero_data)
+    check("%s: артефакты, навыки и армия рисуются на кукле" % label,
+          empty_img is not None and full_img is not None
+          and empty_img.tobytes() != full_img.tobytes()
+          and (hero_data.get("artifacts") or hero_data.get("army_stacks")),
+          "артефактов %d, стеков %d"
+          % (len(hero_data.get("artifacts") or []),
+             len(hero_data.get("army_stacks") or [])))
+
+    # наведение мышью реально показывает окно, а не текст
+    point = hero_item["rect"].center()
+    screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
+                          int(player._frame_rect.y() + point.y() * player._factor))
+    QTest.mouseMove(player, screen_point)
+    wait_for(lambda: player._hero_popup is not None
+             and player._hero_popup.isVisible(), timeout=2.0)
+    popup = player._hero_popup
+    ok = popup is not None and popup.isVisible()
+    inside = True
+    if ok:
+        area = popup.screen().availableGeometry()
+        inside = (area.contains(popup.geometry().topLeft())
+                  and area.contains(popup.geometry().bottomRight()))
+    check("%s: при наведении на героя видно окно героя и оно влезает в экран"
+          % label, ok and inside,
+          "окно %s, экран %s" % (popup.geometry() if popup else None,
+                                  popup.screen().availableGeometry() if popup else None))
+    QTest.mouseMove(player, QPoint(1, 1))
+    wait_for(lambda: player._hover is None, timeout=2.0)
+    check("%s: уход мыши прячет окно героя" % label,
+          player._hero_popup is None or not player._hero_popup.isVisible())
+
     # слои: выключенный слой убирает маркеры и горячие зоны
     before = kinds.get("monster", 0)
     player.toggle_layer("monsters")

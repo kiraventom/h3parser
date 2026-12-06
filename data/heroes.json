@@ -1,0 +1,29 @@
+{
+ "cell_width": 58,
+ "cell_height": 64,
+ "count": 144,
+ "per_class": 8,
+ "classes": [
+  "Knight",
+  "Cleric",
+  "Ranger",
+  "Druid",
+  "Alchemist",
+  "Wizard",
+  "Demoniac",
+  "Heretic",
+  "Death Knight",
+  "Necromancer",
+  "Overlord",
+  "Warlock",
+  "Barbarian",
+  "Battle Mage",
+  "Beastmaster",
+  "Witch",
+  "Planeswalker",
+  "Elementalist"
+ ],
+ "index": "hero_id = 8 * номер класса + номер героя в классе",
+ "source": "heroes.thelazy.net Extracted/Sprites/Portraits",
+ "note": "герои с id >= 144 (кампании, HotA-замки) портретов не имеют"
+}

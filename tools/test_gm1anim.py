@@ -155,6 +155,33 @@ def run_corpus(label, saves_dir):
           and gm1anim.parse_layers("none") == set()
           and gm1anim.parse_layers(" monsters ") == {"monsters"},
           "четыре разных кадра, --show разбирается")
+    # значки слоёв — спрайтами: у артефактов иконка из инвентаря, у монстров
+    # первый кадр спрайта с карты. Проверяем две вещи: файлы читаются и кадр
+    # меняется, если иконок нет (то есть слой рисуется именно ими, а не
+    # прежними звёздочкой и треугольником)
+    art_icon = gm1anim.artifact_icon(0, 16)
+    mon_icon = gm1anim.creature_map_icon(0, 18)
+    check("[%s] 3f. иконка артефакта и спрайт существа загружаются" % tag,
+          art_icon is not None and mon_icon is not None
+          and gm1anim.artifact_icon(-1, 16) is None
+          and gm1anim.creature_map_icon(9999, 18) is None,
+          "артефакт %s, существо %s"
+          % (art_icon.size if art_icon else None,
+             mon_icon.size if mon_icon else None))
+    saved = (gm1anim.artifact_icon, gm1anim.creature_map_icon)
+    try:
+        gm1anim.artifact_icon = lambda _aid, _size: None
+        gm1anim.creature_map_icon = lambda _cid, _size: None
+        gm1anim._SPRITES.clear()
+        no_icons = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+    finally:
+        gm1anim.artifact_icon, gm1anim.creature_map_icon = saved
+        gm1anim._SPRITES.clear()
+    check("[%s] 3g. без спрайтов рисуются прежние звёздочка и треугольник"
+          % tag,
+          hashlib.md5(no_icons.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          "кадр со спрайтами и без них различается")
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
     check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
           % tag,
