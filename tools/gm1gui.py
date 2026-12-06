@@ -56,6 +56,7 @@ from html import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
+import gm1map                                                     # noqa: E402
 import gm1timeline                                                # noqa: E402
 import hero_window                                                # noqa: E402
 
@@ -1069,6 +1070,20 @@ class PlayerView(QWidget):
             for m in day["mines"]:
                 if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                     continue
+                # у шахты со спрайтом горячая зона — сам спрайт плюс флаг
+                # над ним (он шире кружка и выше клетки), иначе — прежний
+                # кружок с иконкой ресурса
+                terrain = gm1map.TERRAIN_NAMES.get(
+                    day["terrain"][lvl * w * w + m["y"] * w + m["x"]])
+                mine_spr = gm1anim.mine_map_sprite(m.get("resource"), terrain,
+                                                   sprite_k)
+                if mine_spr is not None:
+                    flag_h = max(7, int(round(2.2 * s)))
+                    rect = sprite_rect(ox, m["x"], m["y"], mine_spr)
+                    rect = rect.adjusted(-flag_h // 2, -flag_h, flag_h // 2, 0)
+                    add("mine", "rect", rect,
+                        mine_popup(m, prev_mines.get(_key3(m))))
+                    continue
                 add("mine", "circle",
                     dot_rect(ox, m["x"], m["y"], max(2, int(round(s * 1.15)))),
                     mine_popup(m, prev_mines.get(_key3(m))))
@@ -1909,9 +1924,10 @@ def build_parser():
     ap.add_argument("--play", action="store_true",
                     help="начать проигрывание сразу (по умолчанию — пауза "
                          "на первом дне)")
-    ap.add_argument("--show", default="artifacts,monsters",
-                    help="слои маркеров на карте через запятую: "
-                         "artifacts, monsters; none — выключить оба")
+    ap.add_argument("--show", default=",".join(gm1anim.LAYERS_DEFAULT),
+                    help="слои карты через запятую: obstacles (непроходимые "
+                         "клетки), artifacts, monsters; none — выключить всё "
+                         "(по умолчанию включены все)")
     return ap
 
 
