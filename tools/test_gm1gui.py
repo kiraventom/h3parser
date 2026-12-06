@@ -1180,6 +1180,52 @@ def test_zoom(label, folder):
           player._map_scale()[0] > player._factor,
           "%.2f против %.2f" % (player._map_scale()[0], player._factor))
 
+    # 3. на зуме карта не растягивается, а рисуется заново в масштабе зума
+    #    (`Anim.map_view`): иначе каждая клетка — это 8 одинаковых пикселей,
+    #    а спрайт существа — те же 16 огромных квадратов, что и без зума.
+    player.repaint()
+    pump(0.3)
+    view_ready = player._view_ready == player._view_key()
+    scale_z = max(1, int(round(player.anim.scale * player.zoom)))
+    view_ok = view_ready and player._view
+    if view_ok:
+        img, dest = player._view[0]
+        # картинка вида — в масштабе зума, то есть на клетку scale_z пикселей
+        boxes = player._view_boxes()
+        view_ok = (boxes and img.height() == boxes[0][4] * scale_z
+                   and abs(dest.width() - boxes[0][3] * player.anim.scale
+                           * player._map_scale()[0]) <= 1.5)
+    check("%s: зум рисует карту в масштабе зума, а не растягивает кадр"
+          % label, bool(view_ok),
+          "кадров вида %d, масштаб зума %d" % (len(player._view), scale_z))
+
+    # 4. на двухуровневой карте каждый уровень рисуется в своей колонке:
+    #    клетки берутся из колонки уровня, а не из общего диапазона
+    if len(player.anim.shown) == 2:
+        player.pan = QPointF(player._map_rect().width() * 0.5, 0.0)
+        player._clamp_pan()
+        player.repaint()
+        pump(0.2)
+        player.repaint()
+        pump(0.3)
+        s = player.anim.scale
+        sx = player._map_scale()[0]
+        rect = player._map_rect()
+        inside = []
+        for lvl, cx, cy, cols, rows, dest in player._view_boxes():
+            i = player.anim.shown.index(lvl)
+            left = rect.x() - player.pan.x() + i * player.anim.w * s * sx
+            right = left + player.anim.w * s * sx
+            ok = (0 <= cx and cx + cols <= player.anim.w
+                  and dest.x() >= left - 1.5
+                  and dest.x() + dest.width() <= right + 1.5)
+            inside.append((lvl, ok))
+        check("%s: на стыке уровней каждый уровень в своей колонке" % label,
+              bool(inside) and all(ok for _lvl, ok in inside),
+              "%s" % (inside,))
+        player.pan = QPointF(0.0, 0.0)
+        player._clamp_pan()
+
     # пан мышью: зажать карту и потянуть
     center = player._map_rect().center().toPoint()
     pan_before = QPointF(player.pan)

@@ -118,6 +118,8 @@ HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
 SPELL_SCROLL_PATH = os.path.join(DATA_DIR, "spell_scroll.png")
 SPELL_SCROLL_JSON = os.path.join(DATA_DIR, "spell_scroll.json")
 SCROLL_ARTIFACT = 1             # id артефакта «Spell Scroll» в сейве
+MAP_TILE = 32                   # пикселей в клетке карты в самой игре
+ART_ICON_CELL = 40             # иконка артефакта 40×40 = спрайт в клетке 32
 UNITS_MAP_CELL = (32, 32)        # запасная клетка таблицы «существо на карте»
 PORTRAIT_SIZE = (58, 64)         # портрет существа/героя, как в игре
 
@@ -328,14 +330,74 @@ def spell_scroll_cell():
 
 
 def creature_map_icon(cid, size):
-    """Существо на карте (первый кадр спрайта) по id из сейва.
+    """Существо на карте (первый кадр спрайта), вписанное в квадрат `size`.
 
-    `crisp=True`: спрайт — пиксельная графика карты, сглаживать его нельзя,
-    иначе на зуме видно мыло. Возвращённый спрайт прижат `низ-по-центру`
-    к клетке — так его и надо вставлять в кадр.
+    Это вариант «в квадрат» — нужен там, где размер задаётся слотом (портрет
+    в окне героя). На карте спрайт рисуется в масштабе карты — см.
+    `creature_map_sprite`.
     """
     return _atlas_cell(UNITS_MAP_PATH, cid, units_map_cell(), size,
                        crisp=True)
+
+
+def _atlas_cell_k(path, index, cell, k):
+    """Клетка `index` в масштабе `k` пикселей картинки на пиксель спрайта.
+
+    На карте один пиксель спрайта — это один пиксель карты (в игре существа
+    и артефакты нарисованы пиксель в пиксель при клетке 32×32), а в кадре
+    пикселей на клетку `scale`, то есть `k = scale / 32`. Так спрайт на зуме
+    остаётся таким же пиксельным, как в игре, а не раздувается в десяток
+    огромных квадратов.
+    """
+    cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
+    key = (path, index, cell_w, cell_h, round(float(k), 4))
+    if key in _SPRITES:
+        return _SPRITES[key]
+    sheet = _atlas(path)
+    sprite = None
+    if (sheet is not None and index is not None and index >= 0
+            and (index + 1) * cell_w <= sheet.width):
+        sprite = sheet.crop((index * cell_w, 0, (index + 1) * cell_w, cell_h))
+        bbox = sprite.split()[3].getbbox()
+        if bbox:
+            sprite = sprite.crop(bbox)
+        sprite = sprite.resize(
+            (max(1, int(round(sprite.width * k))),
+             max(1, int(round(sprite.height * k)))), Image.NEAREST)
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def creature_map_sprite(cid, k):
+    """Спрайт существа на карте в масштабе карты (`k` = scale / 32)."""
+    return _atlas_cell_k(UNITS_MAP_PATH, cid, units_map_cell(), k)
+
+
+def artifact_map_sprite(aid, k, sub=-1):
+    """Иконка артефакта на карте в масштабе карты.
+
+    `k` — пикселей картинки на пиксель иконки. Иконка из инвентаря 40×40 — это
+    тот же спрайт, что в игре рисуется в клетке 32×32, поэтому на карте ей
+    даётся `k = scale / ART_ICON_CELL` (примерно клетка).
+    """
+    key = ("artk", aid, sub if aid == SCROLL_ARTIFACT else None,
+           round(float(k), 4))
+    if key in _SPRITES:
+        return _SPRITES[key]
+    sprite = None
+    if aid == SCROLL_ARTIFACT and sub is not None and sub >= 0:
+        sprite = _atlas_cell_k(SPELL_SCROLL_PATH, sub, spell_scroll_cell(), k)
+    if sprite is None and aid is not None and aid >= 0:
+        try:
+            icon = Image.open(os.path.join(ART_ICON_DIR, "%s.png" % int(aid)))
+            icon = icon.convert("RGBA")
+            sprite = icon.resize(
+                (max(1, int(round(icon.width * k))),
+                 max(1, int(round(icon.height * k)))), Image.NEAREST)
+        except (OSError, ValueError):
+            sprite = None
+    _SPRITES[key] = sprite
+    return sprite
 
 
 def creature_portrait(cid, size):
@@ -819,6 +881,8 @@ class Anim:
         self.w = days[0]["map_size"]
         self.levels = days[0]["levels"]
         self.shown = self._levels_to_show()
+        # террейн в масштабе кадра — прогреваем сразу, чтобы первый кадр не
+        # платил за разбор клеток; в масштабе зума он дорисуется по запросу
         self.base = {lvl: self._terrain_image(lvl) for lvl in self.shown}
         # иконки шахт нужны в каждом кадре — грузим сразу, чтобы первый кадр
         # не платил за открытие семи PNG
@@ -852,7 +916,19 @@ class Anim:
             return [0, 1]
         return [int(self.level_opt)]
 
-    def _terrain_image(self, lvl):
+    def _terrain_image(self, lvl, scale=None):
+        """Террейн уровня, растянутый на `scale` пикселей на клетку.
+
+        Кешируется по (уровень, масштаб): при зуме окно просит террейн в
+        масштабе зума каждый раз, а разбор клеток — одна и та же работа.
+        """
+        scale = self.scale if scale is None else scale
+        cache = getattr(self, "_terrain", None)
+        if cache is None:
+            cache = self._terrain = {}
+        key = (lvl, scale)
+        if key in cache:
+            return cache[key]
         w = self.w
         per = w * w
         cells = self.days[0]["terrain"][lvl * per:(lvl + 1) * per]
@@ -860,7 +936,11 @@ class Anim:
         for v in cells:
             buf.extend(TERRAIN_COLORS.get(v, (255, 0, 255)))
         img = Image.frombytes("RGB", (w, w), bytes(buf))
-        return img.resize((w * self.scale, w * self.scale), Image.NEAREST)
+        img = img.resize((w * scale, w * scale), Image.NEAREST)
+        if len(cache) > 6:                 # зум 1..8 плюс запас — хватает
+            cache.clear()
+        cache[key] = img
+        return img
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -946,11 +1026,25 @@ class Anim:
                           stroke_fill=(20, 20, 20))
         return paint
 
-    def _draw_map(self, frame, scene, lvl, ox, day_no):
-        s = self.scale
+    def _draw_map(self, frame, scene, lvl, ox, day_no, scale=None, oy=None,
+                  terrain=True, label=True):
+        """Нарисовать уровень `lvl` в картинку `frame`.
+
+        `ox`, `oy` — пиксель `frame`, в который попадает клетка (0,0) уровня
+        (по умолчанию — колонка уровня в кадре и строка под шапкой); `scale` —
+        пикселей на клетку (по умолчанию `self.scale`); `terrain` — вставлять ли
+        террейн (в приближенном виде он уже нарисован снаружи); `label` —
+        рисовать ли подпись уровня в шапке (в приближенном виде шапки нет).
+
+        Так один и тот же код рисует и кадр целиком, и видимый кусок карты в
+        масштабе зума (см. `map_view`).
+        """
+        s = self.scale if scale is None else scale
+        oy = self.header_h if oy is None else oy
         w = self.w
         # террейн уровня как есть: тумана войны в кадре нет
-        frame.paste(self.base[lvl], (ox, self.header_h))
+        if terrain:
+            frame.paste(self._terrain_image(lvl, s), (ox, oy))
 
         draw = ImageDraw.Draw(frame)
 
@@ -960,7 +1054,7 @@ class Anim:
             return int(round(v * s)) + s // 2
 
         def px(x, y):
-            return (ox + cell(x), self.header_h + cell(y))
+            return (ox + cell(x), oy + cell(y))
 
         # Траектории движений за прошлый ход считаются ПЕРВЫМИ: строки, цифры и
         # иконки рисуются поверх, иначе линия зачёркивает содержимое маркера.
@@ -999,12 +1093,11 @@ class Anim:
                 # отдельного набора «артефакт на земле» (у вики он есть, но
                 # пронумерован не по id и в паре мест без спрайтов).
                 # Порог 3, а не MARKER_MIN_R: картинка читается мельче цифры,
-                # поэтому иконки видны уже при 4 px на клетку (ролик по умолчанию)
-                # `crisp` и 1:1: это пиксельная графика карты — на зуме окно
-                # тянет её без сглаживания, так что LANCZOS-«мыло» в кадре
-                # превращалось в спрайты в разы мельче оригинала
-                icon = (artifact_icon(a.get("artifact"),
-                                      max(8, int(round(s * 2.0))), crisp=True)
+                # поэтому иконки видны уже при 4 px на клетку (ролик по умолчанию).
+                # Размер — 1:1 к пикселям карты (как в игре), NEAREST: иконка
+                # пиксельная, и на зуме она остаётся чёткой
+                icon = (artifact_map_sprite(a.get("artifact"),
+                                            s / float(ART_ICON_CELL))
                         if r >= 3 else None)
                 if icon is not None:
                     frame.paste(icon, (cx - icon.width // 2,
@@ -1024,15 +1117,16 @@ class Anim:
                     continue
                 cx, cy = px(a["x"], a["y"])
                 r = max(2, int(round(s * 0.95)))
-                icon = (creature_map_icon(a.get("creature"),
-                                          max(9, int(round(s * 2.3))))
+                # 1:1 к пикселям карты, как в игре: спрайт 46×60 рисуется
+                # в 46×60 пикселей карты (при клетке 32), поэтому на зуме
+                # остаётся столько же мелких пикселей, сколько в оригинале
+                icon = (creature_map_sprite(a.get("creature"),
+                                            s / float(MAP_TILE))
                         if r >= 3 else None)
                 if icon is not None:
-                    # значок крупнее клетки (2.3 s), поэтому вставляем его по
-                    # центру клетки; привязка «низ по центру» осталась в самой
-                    # таблице — она нужна, если спрайт рисовать 1:1, как в игре
+                    # существо стоит на клетке: низ спрайта — низ клетки
                     frame.paste(icon, (cx - icon.width // 2,
-                                       cy - icon.height // 2), icon)
+                                       cy + s // 2 - icon.height), icon)
                     continue
                 points = [(cx, cy - r), (cx + r, cy + r * 0.85),
                           (cx - r, cy + r * 0.85)]
@@ -1071,7 +1165,7 @@ class Anim:
             if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                 continue
             x0 = ox + (t["x"] - 1) * s
-            y0 = self.header_h + (t["y"] - 1) * s
+            y0 = oy + (t["y"] - 1) * s
             spr = self._sprite(("town", t["owner"], t.get("buildings_count"), s),
                                3 * s, self._paint_town(s, t["owner"],
                                                        t.get("buildings_count")))
@@ -1085,11 +1179,45 @@ class Anim:
                                self._paint_hero(r, h["owner"], h["level"], s))
             frame.paste(spr, (cx - r - 1, cy - r - 1), spr)
 
-        label = ("уровень 0 (поверхность)" if lvl == 0
+        if not label:
+            return
+        title = ("уровень 0 (поверхность)" if lvl == 0
                  else "уровень 1 (подземелье)") if len(self.shown) > 1 else "карта"
         # подпись — в шапке над своей колонкой, чтобы не закрывать карту
-        draw.text((ox + 8, self.header_h - self.font.size - 6), label,
+        draw.text((ox + 8, oy - self.font.size - 6), title,
                   fill=DIM_TEXT, font=self.font)
+
+    def map_view(self, scene, lvl, scale, x0, y0, cols, rows, day_no=0):
+        """Видимый кусок уровня, нарисованный в масштабе зума (PIL RGB).
+
+        Окно-плеер при зуме больше не растягивает готовый кадр: оно просит у
+        этого метода именно то, что видно, и в том масштабе, с каким карта
+        показывается на экране. Тогда спрайты и цифры на зуме такие же чёткие,
+        как в кадре, а террейн не превращается в квадраты.
+
+        `x0`, `y0`, `cols`, `rows` — прямоугольник в клетках уровня (может
+        выходить за карту — там будет чёрное). Верхний левый пиксель картинки
+        — это клетка (x0, y0), ровно то же место, где в кадре стоит пиксель
+        `x0*scale`, `y0*scale`: рисуем тем же `_draw_map`, сдвинув начало
+        координат наружу.
+        """
+        scale = max(1, int(scale))
+        cols, rows = max(1, int(cols)), max(1, int(rows))
+        img = Image.new("RGB", (cols * scale, rows * scale), (0, 0, 0))
+        terrain = self._terrain_image(lvl, scale)
+        img.paste(terrain.crop((x0 * scale, y0 * scale,
+                               (x0 + cols) * scale, (y0 + rows) * scale)),
+                  (0, 0))
+        self._draw_map(img, scene, lvl, -int(round(x0 * scale)), int(day_no),
+                       scale=scale, oy=-int(round(y0 * scale)),
+                       terrain=False, label=False)
+        return img
+
+    def day_number(self, pos):
+        """Номер дня, который играется в позиции `pos` (см. `frame_at`)."""
+        last = len(self.days) - 1
+        pos = max(0.0, min(float(pos), float(last)))
+        return min(int(math.ceil(pos - 1e-9)), last)
 
     def _draw_graph(self, draw, x, y, w, h, series, peak, label, key=None):
         """Мини-график: несколько линий (по игрокам) в одном поле.
@@ -1240,7 +1368,7 @@ class Anim:
         last = len(self.days) - 1
         pos = max(0.0, min(float(pos), float(last)))
         # день, который играем: на целом шаге — он сам, на дробном — следующий
-        day_no = min(int(math.ceil(pos - 1e-9)), last)
+        day_no = self.day_number(pos)
         scene = self.scene_at(pos)
         img = Image.new("RGB", (self.width, self.height), BG)
         draw = ImageDraw.Draw(img)
