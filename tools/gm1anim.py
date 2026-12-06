@@ -103,6 +103,17 @@ DATA_DIR = os.path.join(os.path.dirname(HERE), "data")
 CREATURES_PATH = os.path.join(DATA_DIR, "creatures.json")
 RES_ICON_DIR = os.path.join(DATA_DIR, "res_icons")
 
+# --- спрайты объектов (собраны tools/gen_sprites.py) ------------------------
+# Иконки артефактов лежат по файлу на артефакт (имя = id), существа и герои —
+# таблицами в одну строку: клетка нужного вида берётся по id.
+ART_ICON_DIR = os.path.join(DATA_DIR, "art_icons")
+UNITS_MAP_PATH = os.path.join(DATA_DIR, "units_map.png")
+UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
+HERO_PORTRAITS_PATH = os.path.join(DATA_DIR, "hero_portraits.png")
+HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
+UNITS_MAP_CELL = 32              # клетка таблицы «существо на карте»
+PORTRAIT_SIZE = (58, 64)         # портрет существа/героя, как в игре
+
 # тип шахты в сейве (u8) -> ресурс; проверено составом: 12 дерева/12 руды,
 # по 4 ртути-серы-кристалла-самоцветов и 8 золотых на стартовом дне
 MINE_RESOURCES = {0: "wood", 1: "mercury", 2: "ore", 3: "sulfur",
@@ -123,7 +134,10 @@ ARTIFACT_SLOTS = {0: "шлем", 1: "плащ", 2: "амулет", 3: "оруж�
                   5: "доспех", 6: "левая рука", 7: "правая рука",
                   8: "сапоги", 9: "слот 1", 10: "слот 2", 11: "слот 3",
                   12: "слот 4", 18: "слот 5"}
-# 13–17 (машины и книга заклинаний) сюда не входят — они не артефакты.
+# 13–17 (машины и книга заклинаний) сюда не входят — они не артефакты, и в
+# окне героя у них отдельный ряд под куклой (MACHINE_SLOTS).
+MACHINE_SLOTS = {13: "катапульта", 14: "баллиста", 15: "телега боеприпасов",
+                 16: "палатка первой помощи", 17: "книга заклинаний"}
 SKILL_LEVELS = ("Basic", "Advanced", "Expert")
 
 # Тип объекта из шаблона (+26): 5 — артефакт, 54 — монстр, 72–75 и 162–164 —
@@ -192,6 +206,107 @@ def resource_icon(name, size):
             icon = None
     _ICONS[key] = icon
     return icon
+
+
+# Таблицы спрайтов открываются один раз на процесс: 167 портретов в одной
+# строке — это один PNG, а не 167 файлов.
+_ATLASES = {}
+_SPRITES = {}
+
+
+def _atlas(path):
+    """Открыть таблицу спрайтов (кеш на процесс); None, если файла нет."""
+    if path not in _ATLASES:
+        try:
+            _ATLASES[path] = Image.open(path).convert("RGBA")
+        except OSError:
+            _ATLASES[path] = None
+    return _ATLASES[path]
+
+
+def _scaled(img, size):
+    """Вписать картинку в квадрат size с сохранением пропорций."""
+    if img is None:
+        return None
+    if img.width == size and img.height == size:
+        return img
+    k = min(size / float(img.width), size / float(img.height))
+    return img.resize((max(1, int(round(img.width * k))),
+                       max(1, int(round(img.height * k)))), Image.LANCZOS)
+
+
+def _atlas_cell(path, index, cell, size):
+    """Клетка `index` из таблицы `path`, вписанная в квадрат `size`.
+
+    `cell` — (ширина, высота) клетки: у портретов это 58×64, у спрайтов на
+    карте — 32×32, и перепутать их нельзя, иначе у портрета срежется низ.
+    """
+    cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
+    key = (path, index, cell_w, cell_h, size)
+    if key in _SPRITES:
+        return _SPRITES[key]
+    sheet = _atlas(path)
+    sprite = None
+    if (sheet is not None and index is not None and index >= 0
+            and (index + 1) * cell_w <= sheet.width):
+        sprite = sheet.crop((index * cell_w, 0, (index + 1) * cell_w, cell_h))
+        bbox = sprite.split()[3].getbbox()
+        if bbox:
+            sprite = sprite.crop(bbox)
+        sprite = _scaled(sprite, size)
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def artifact_icon(aid, size):
+    """Иконка артефакта по id из сейва, вписанная в квадрат `size`.
+
+    None — если id неизвестен (HotA-артефакты, которых нет в выгрузке вики)
+    или файла нет: вызывающий рисует прежний векторный значок.
+    """
+    key = ("art", aid, size)
+    if key in _SPRITES:
+        return _SPRITES[key]
+    icon = None
+    if aid is not None and aid >= 0:
+        try:
+            icon = Image.open(os.path.join(ART_ICON_DIR, "%s.png" % int(aid)))
+            icon = _scaled(icon.convert("RGBA"), size)
+        except (OSError, ValueError):
+            icon = None
+    _SPRITES[key] = icon
+    return icon
+
+
+def creature_map_icon(cid, size):
+    """Существо на карте (первый кадр спрайта) по id из сейва."""
+    return _atlas_cell(UNITS_MAP_PATH, cid, UNITS_MAP_CELL, size)
+
+
+def creature_portrait(cid, size):
+    """Портрет существа 58×64 (армия, гарнизоны), вписанный в квадрат `size`."""
+    return _atlas_cell(UNITS_PORTRAITS_PATH, cid, PORTRAIT_SIZE, size)
+
+
+def hero_portrait(hid, size):
+    """Портрет героя по hero_id; None у кампаний и HotA-замков."""
+    return _atlas_cell(HERO_PORTRAITS_PATH, hid, PORTRAIT_SIZE, size)
+
+
+_HEROES_JSON = None
+
+
+def hero_classes():
+    """Названия классов героев из data/heroes.json (индекс = hero_class)."""
+    global _HEROES_JSON
+    if _HEROES_JSON is None:
+        try:
+            with open(os.path.join(DATA_DIR, "heroes.json"),
+                      encoding="utf-8") as fh:
+                _HEROES_JSON = json.load(fh)
+        except (OSError, ValueError):
+            _HEROES_JSON = {}
+    return _HEROES_JSON.get("classes") or []
 
 
 def _json_table(name):
@@ -454,6 +569,13 @@ def extract_day(path):
                  "artifact": a["artifact"], "sub": a["sub"],
                  "name": artifact_name(a["artifact"], a["sub"])}
                 for a in h["artifacts"] if a["slot"] in ARTIFACT_SLOTS]
+        # машины и книга заклинаний (слоты 13–17): артефактами не считаются,
+        # но в окне героя у них свои места — рисуем их в нижнем ряду куклы
+        machines = [{"slot": a["slot"],
+                     "slot_name": MACHINE_SLOTS.get(a["slot"], "машина"),
+                     "artifact": a["artifact"], "sub": a["sub"],
+                     "name": artifact_name(a["artifact"], a["sub"])}
+                    for a in h["artifacts"] if a["slot"] in MACHINE_SLOTS]
         backpack = [{"artifact": a["artifact"], "sub": a["sub"],
                      "name": artifact_name(a["artifact"], a["sub"])}
                     for a in h["backpack"]]
@@ -468,9 +590,13 @@ def extract_day(path):
                        "army_stacks": stacks,
                        "strength": hero_strength(stacks, prim[0], prim[1]),
                        "artifacts": worn, "backpack": backpack,
+                       "machines": machines,
                        "artifacts_total": len(worn) + len(backpack),
                        "skills": skills, "spells": spells,
                        "prim": prim, "power": sum(prim),
+                       "experience": h.get("experience"),
+                       "mana": h.get("spell_points"),
+                       "hero_class": h.get("hero_class"),
                        "name": h["name"]})
 
     players = []
@@ -814,20 +940,39 @@ class Anim:
                     continue
                 cx, cy = px(a["x"], a["y"])
                 r = max(2, int(round(s * 0.95)))
-                if r >= MARKER_MIN_R - 1:
+                # иконка артефакта из инвентаря: она узнаваема и не требует
+                # отдельного набора «артефакт на земле» (у вики он есть, но
+                # пронумерован не по id и в паре мест без спрайтов).
+                # Порог 3, а не MARKER_MIN_R: картинка читается мельче цифры,
+                # поэтому иконки видны уже при 4 px на клетку (ролик по умолчанию)
+                icon = (artifact_icon(a.get("artifact"),
+                                      max(8, int(round(s * 2.0))))
+                        if r >= 3 else None)
+                if icon is not None:
+                    frame.paste(icon, (cx - icon.width // 2,
+                                       cy - icon.height // 2), icon)
+                elif r >= MARKER_MIN_R - 1:
                     draw.polygon(_star(cx, cy, r, inner=0.34),
                                  fill=ARTIFACT_FILL, outline=ARTIFACT_EDGE)
                 else:
                     draw.ellipse([cx - r + 1, cy - r + 1,
                                   cx + r - 1, cy + r - 1],
                                  fill=ARTIFACT_FILL)
-        # монстры: тёмно-красный треугольник с уровнем существа внутри
+        # монстры: спрайт существа (первый кадр анимации); треугольника с
+        # уровнем больше нет, но у случайных монстров (id неизвестен) он остался
         if "monsters" in self.show:
             for a in scene["monsters"]:
                 if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
                     continue
                 cx, cy = px(a["x"], a["y"])
                 r = max(2, int(round(s * 0.95)))
+                icon = (creature_map_icon(a.get("creature"),
+                                          max(9, int(round(s * 2.3))))
+                        if r >= 3 else None)
+                if icon is not None:
+                    frame.paste(icon, (cx - icon.width // 2,
+                                       cy - icon.height // 2), icon)
+                    continue
                 points = [(cx, cy - r), (cx + r, cy + r * 0.85),
                           (cx - r, cy + r * 0.85)]
                 draw.polygon(points, fill=MONSTER_FILL, outline=MONSTER_EDGE)

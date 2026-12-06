@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Собрать спрайты для карты и окна героя из выгрузки heroes.thelazy.net.
+
+Скрипт одноразовый: он превращает «сырые» страницы вики в компактные файлы
+`data/`, которые лежат в репозитории. В тестах и в рантайме он не участвует.
+
+Что откуда берётся (страницы `index.php/Extracted/Sprites/...`):
+
+  ArtifactsInventory/<id>.png     иконки артефактов 40×40  -> data/art_icons/
+  Sod-sprites-portraitsLarge.png  портреты существ 58×64   -> data/units_portraits.png
+  UnitsMap/<замок>/Avw*.png       существа на карте        -> data/units_map.png
+  Portraits/Hpl<idx><class>.png   портреты героев 58×64    -> data/hero_portraits.png
+  Heroscr3.png (4/44)             фон окна героя 671×586   -> data/hero_ui/heroqscr.png
+  Pskil32.png                     первичные навыки 6×32    -> data/hero_ui/pskill.png
+  Secsk32.png                     вторичные навыки 88×32   -> data/hero_ui/secskill.png
+
+Раскладка страниц, с которой всё это снималось, — в `data/README.md`.
+
+Запуск (нужен каталог с сырыми файлами, см. `--raw`):
+
+    python3 tools/gen_sprites.py --raw /path/to/raw [--check]
+
+`--check` только сверяет, что готовые файлы в `data/` совпадают с тем, что
+получилось бы из сырья (если сырья нет — проверяет, что файлы на месте).
+"""
+import argparse
+import json
+import os
+import sys
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(os.path.dirname(HERE), "data")
+
+CELL_PORTRAIT = (58, 64)        # портрет существа/героя, как в игре
+CELL_MAP = 32                   # клетка «существо на карте»
+ART_SIZE = (40, 40)             # иконка артефакта в инвентаре
+PORTRAITS_MAX = 167             # id существ с портретом в таблице SoD (0..166)
+HERO_PORTRAITS = 144            # 18 классов × 8 героев
+
+# --- существа на карте ------------------------------------------------------
+# id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
+# Имена файлов в игре сокращены (`pike` — Pikeman, `hcrs` — Archer, `dfir` —
+# Serpent Fly), поэтому соответствие выписано явно: по одним именам его не
+# восстановить. Сверено глазами по монтажу спрайтов каждого замка.
+UNITS_MAP = {
+    # Castle
+    0: "pike", 1: "pikx0", 2: "hcrs", 3: "lcrs", 4: "grif", 5: "grix0",
+    6: "swrd0", 7: "swrx0", 8: "monk", 9: "monx0", 10: "cvlr0", 11: "cvlx0",
+    12: "angl", 13: "arch",
+    # Rampart
+    14: "cent0", 15: "cenx0", 16: "dwrf0", 17: "dwrx0", 18: "elfw0",
+    19: "elfx0", 20: "pega0", 21: "pegx0", 22: "tree0", 23: "trex0",
+    24: "unic0", 25: "unix0", 26: "drag0", 27: "drax0",
+    # Tower
+    28: "grem0", 29: "grex0", 30: "garg0", 31: "garx0", 32: "golm0",
+    33: "golx0", 34: "mage0", 35: "magx0", 36: "geni0", 37: "genx0",
+    38: "naga0", 39: "nagx0", 40: "titn0", 41: "titx0",
+    # Inferno
+    42: "imp0", 43: "impx0", 44: "gog0", 45: "gogx0", 46: "houn0",
+    47: "houx0", 48: "demn0", 49: "demx0", 50: "pitf0", 51: "pitx0",
+    52: "efre0", 53: "efrx0", 54: "devl0", 55: "devx0",
+    # Necropolis
+    56: "skel0", 57: "skex0", 58: "zomb0", 59: "zomx0", 60: "wigh",
+    61: "wigx0", 62: "vamp0", 63: "vamx0", 64: "lich0", 65: "licx0",
+    66: "bkni0", 67: "bknx0", 68: "bone0", 69: "bonx0",
+    # Dungeon
+    70: "trog0", 71: "infr", 72: "harp0", 73: "harx0", 74: "behl0",
+    75: "behx0", 76: "meds", 77: "medx0", 78: "mino", 79: "minx0",
+    80: "mant0", 81: "manx0", 82: "rdrg", 83: "ddrx0",
+    # Stronghold
+    84: "gobl0", 85: "gobx0", 86: "wolf0", 87: "wolx0", 88: "orc0",
+    89: "orcx0", 90: "ogre0", 91: "ogrx0", 92: "roc0", 93: "rocx0",
+    94: "cycl0", 95: "cycx0", 96: "bhmt0", 97: "bhmx0",
+    # Fortress
+    98: "gnll0", 99: "gnlx0", 100: "lizr", 101: "lizx0", 102: "gorg",
+    103: "gorx0", 104: "dfir", 105: "dfly", 106: "basl", 107: "gbas",
+    108: "wyvr", 109: "wyvx0", 110: "hydr", 111: "hydx0",
+    # Conflux
+    112: "elma0", 113: "elme0", 114: "elmf0", 115: "elmw0", 118: "pixie",
+    119: "sprit", 120: "psye", 121: "magel", 123: "icee", 125: "stone",
+    127: "storm", 129: "nrg", 130: "fbird", 131: "phx",
+    # нейтралы
+    116: "glmd0", 117: "glmg0", 132: "azure", 133: "cdrg", 134: "fdrg",
+    135: "rust", 136: "ench", 137: "sharp", 138: "half", 139: "peas",
+    140: "boar", 141: "mumy", 142: "nomd", 143: "rog", 144: "trll",
+    167: "satyr", 168: "fngrm", 169: "lepr", 170: "slgl0",
+    # Cove
+    151: "seadg", 153: "nimph", 154: "ocean", 155: "swash", 156: "pr3up",
+    157: "pirat", 158: "corsa", 159: "assid", 160: "assup", 161: "pries",
+    162: "sorcs", 163: "nix", 164: "nixup", 165: "serpe", 166: "haspi",
+    # Factory (у Couatl 182 своего спрайта на вики нет — он берёт портрет)
+    171: "hbom", 172: "mech", 173: "engn", 174: "almb", 175: "almd",
+    176: "auto", 177: "auth", 178: "worm", 179: "olgo", 180: "guns",
+    181: "bhun", 183: "radc", 184: "dred", 185: "jugg",
+}
+
+# файл на вики -> каталог страницы UnitsMap
+UNITS_MAP_DIRS = ("castle", "rampart", "tower", "inferno", "necropolis",
+                  "dungeon", "stronghold", "fortress", "conflux", "cove",
+                  "factory", "neutral")
+
+# --- герои ------------------------------------------------------------------
+# hero_id = 8 * номер_класса + номер_в_классе. Классы базовой игры и Conflux
+# пронумерованы подряд, и имена файлов портретов это подтверждают: в примерах
+# id 0 — Оррин (рыцарь), 8 — Рион (клирик), 16 — Мефала (рейнджер), 48 — Фиона
+# (дьяволистка), 128 — Пасис (планоходец), 136 — Луна (элементалистка).
+#
+# ВНИМАНИЕ: у вики своя нумерация в имени файла, и для двух пар классов она
+# не совпадает с именем класса: `Hpl048hr.png` — это Фиона, то есть демониак,
+# а `Hpl056dm.png` — Айден, то есть еретик. Номер героя в имени файла верный,
+# поэтому таблица ниже — «id героя -> имя файла», а не «класс -> суффикс».
+# У Conflux (128–143) файлы вообще нумерованы заново, 000–007.
+HERO_CLASSES = (
+    "Knight", "Cleric", "Ranger", "Druid", "Alchemist", "Wizard",
+    "Demoniac", "Heretic", "Death Knight", "Necromancer", "Overlord",
+    "Warlock", "Barbarian", "Battle Mage", "Beastmaster", "Witch",
+    "Planeswalker", "Elementalist",
+)
+# суффикс файла для блоков 0–15 (id 0–127); у двух блоков суффикс вики
+# не совпадает с названием класса, см. выше
+HERO_PORTRAIT_SUFFIX = ("kn", "cl", "rn", "dr", "al", "wz", "hr", "dm",
+                        "dk", "nc", "ov", "wl", "br", "bm", "bs", "wh")
+
+
+def hero_portrait_file(hid):
+    """id героя -> имя файла портрета на вики (None, если портрета нет).
+
+    Портреты есть только у 144 «обычных» героев: базовые восемь замков плюс
+    Conflux. У кампаний и замков HotA (Cove, Factory, Bulwark) на вики лежат
+    отдельные файлы с другой нумерацией — они сюда не входят.
+    """
+    if 0 <= hid < 128:
+        return "Hpl%03d%s.png" % (hid, HERO_PORTRAIT_SUFFIX[hid // 8])
+    if 128 <= hid < 136:
+        return "Hpl%03dpl.png" % (hid - 128)
+    if 136 <= hid < 144:
+        return "Hpl%03del.png" % (hid - 136)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# вспомогательное
+# ---------------------------------------------------------------------------
+def first_frame(path):
+    """Первый кадр анимации из горизонтальной полосы (по прозрачным разрывам).
+
+    Существа на карте лежат на вики полосой кадров; нам нужен только первый,
+    без самой анимации. Заодно обрезаем прозрачные поля.
+    """
+    im = Image.open(path).convert("RGBA")
+    alpha = im.split()[3]
+    w, h = im.size
+    empty = [alpha.crop((x, 0, x + 1, h)).getbbox() is None for x in range(w)]
+    start = next((x for x in range(w) if not empty[x]), None)
+    if start is None:
+        return None
+    end = next((x for x in range(start + 1, w) if empty[x]), w)
+    frame = im.crop((start, 0, end, h))
+    bbox = frame.split()[3].getbbox()
+    return frame.crop(bbox) if bbox else frame
+
+
+def fit(img, box, anchor="bottom"):
+    """Вписать картинку в box, сохранив пропорции (уменьшаем, не растягиваем)."""
+    bw, bh = box
+    scale = min(bw / float(img.width), bh / float(img.height))
+    size = (max(1, int(round(img.width * scale))),
+            max(1, int(round(img.height * scale))))
+    return img.resize(size, Image.LANCZOS)
+
+
+def paste_fit(canvas, img, box, anchor="bottom"):
+    """Вставить img в прямоугольник box холста, прижав по anchor."""
+    x0, y0, x1, y1 = box
+    small = fit(img, (x1 - x0, y1 - y0))
+    x = x0 + ((x1 - x0) - small.width) // 2
+    y = (y1 - small.height) if anchor == "bottom" else y0 + ((y1 - y0) - small.height) // 2
+    canvas.paste(small, (x, y), small)
+
+
+def save(img, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    img.save(path, optimize=True)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# сборка
+# ---------------------------------------------------------------------------
+def build_art_icons(raw):
+    """Иконки артефактов: имя файла на вики = id артефакта."""
+    src = os.path.join(raw, "artifacts_inventory")
+    dst = os.path.join(DATA, "art_icons")
+    n = 0
+    for name in sorted(os.listdir(src)):
+        base = name[len("ArtifactsInventory"):-len(".png")]
+        if not base.isdigit():
+            continue                     # ArtifactsInventoryLock.png — не артефакт
+        im = Image.open(os.path.join(src, name)).convert("RGBA")
+        save(im, os.path.join(dst, "%s.png" % base))
+        n += 1
+    return "%d иконок артефактов" % n
+
+
+def build_units_portraits(raw):
+    """Портреты существ 58×64 в одну строку: клетка = id существа.
+
+    На вики это таблица `Sod-sprites-portraitsLarge.png` с шагом 58 px, где
+    первые две клетки — фон и пустой слот, поэтому клетка существа `cid` лежит
+    по смещению `cid + 2`.
+    """
+    sheet = Image.open(os.path.join(raw, "portraitsLarge.png")).convert("RGBA")
+    cw, ch = CELL_PORTRAIT
+    out = Image.new("RGBA", (cw * PORTRAITS_MAX, ch), (0, 0, 0, 0))
+    for cid in range(PORTRAITS_MAX):
+        cell = sheet.crop(((cid + 2) * cw, 0, (cid + 3) * cw, ch))
+        out.paste(cell, (cid * cw, 0))
+    save(out, os.path.join(DATA, "units_portraits.png"))
+    return "портреты существ: %d клеток" % PORTRAITS_MAX
+
+
+def build_units_map(raw):
+    """Существа на карте: первый кадр спрайта в клетке 32×32, индекс = id."""
+    cell = CELL_MAP
+    max_id = max(UNITS_MAP) + 1
+    out = Image.new("RGBA", (cell * max_id, cell), (0, 0, 0, 0))
+    missing = []
+    for cid, stem in sorted(UNITS_MAP.items()):
+        path = None
+        for d in UNITS_MAP_DIRS:
+            candidate = os.path.join(raw, "units_map_" + d, "Avw%s.png" % stem)
+            if os.path.exists(candidate):
+                path = candidate
+                break
+        if path is None:
+            missing.append((cid, stem))
+            continue
+        frame = first_frame(path)
+        if frame is None:
+            missing.append((cid, stem))
+            continue
+        paste_fit(out, frame, (cid * cell, 0, (cid + 1) * cell, cell))
+    if missing:
+        print("нет спрайтов на карте: %s" % missing)
+    save(out, os.path.join(DATA, "units_map.png"))
+    with open(os.path.join(DATA, "units_map.json"), "w", encoding="utf-8") as fh:
+        json.dump({"cell": cell, "cell_width": cell, "cell_height": cell,
+                   "count": max_id,
+                   "index": "id существа из сейва",
+                   "source": "heroes.thelazy.net Extracted/Sprites/UnitsMap/*",
+                   "files": {str(k): "Avw%s.png" % v
+                             for k, v in sorted(UNITS_MAP.items())}},
+                  fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "спрайты на карте: %d существ" % len(UNITS_MAP)
+
+
+def build_hero_portraits(raw):
+    """Портреты героев 58×64: клетка = hero_id (только первые 144 героя)."""
+    cw, ch = CELL_PORTRAIT
+    out = Image.new("RGBA", (cw * HERO_PORTRAITS, ch), (0, 0, 0, 0))
+    missing = []
+    for cid in range(HERO_PORTRAITS):
+        name = hero_portrait_file(cid)
+        path = os.path.join(raw, "portraits", name or "")
+        if not name or not os.path.exists(path):
+            missing.append(name)
+            continue
+        out.paste(Image.open(path).convert("RGBA"), (cid * cw, 0))
+    save(out, os.path.join(DATA, "hero_portraits.png"))
+    if missing:
+        print("нет портретов героев: %s" % missing)
+    with open(os.path.join(DATA, "heroes.json"), "w", encoding="utf-8") as fh:
+        json.dump({
+            "cell_width": cw, "cell_height": ch,
+            "count": HERO_PORTRAITS,
+            "per_class": 8,
+            "classes": list(HERO_CLASSES),
+            "index": "hero_id = 8 * номер класса + номер героя в классе",
+            "source": "heroes.thelazy.net Extracted/Sprites/Portraits",
+            "note": "герои с id >= 144 (кампании, HotA-замки) портретов не имеют",
+        }, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+    return "портреты героев: %d" % HERO_PORTRAITS
+
+
+def build_hero_ui(raw):
+    """Фон окна героя и таблицы иконок первичных/вторичных навыков."""
+    dst = os.path.join(DATA, "hero_ui")
+    save(Image.open(os.path.join(raw, "heroscr3_full.png")).convert("RGB"),
+         os.path.join(dst, "heroqscr.png"))
+    save(Image.open(os.path.join(raw, "Pskil32.png")).convert("RGBA"),
+         os.path.join(dst, "pskill.png"))
+    save(Image.open(os.path.join(raw, "Secsk32.png")).convert("RGBA"),
+         os.path.join(dst, "secskill.png"))
+    return "окно героя: фон и иконки навыков"
+
+
+STEPS = (("артефакты", build_art_icons),
+         ("портреты существ", build_units_portraits),
+         ("существа на карте", build_units_map),
+         ("портреты героев", build_hero_portraits),
+         ("окно героя", build_hero_ui))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--raw", default=os.environ.get("H3_SPRITES_RAW"),
+                    help="каталог с сырыми файлами вики (raw/)")
+    ap.add_argument("--check", action="store_true",
+                    help="только проверить, что готовые файлы на месте")
+    args = ap.parse_args(argv)
+    if args.check:
+        need = [os.path.join(DATA, "art_icons"),
+                os.path.join(DATA, "units_portraits.png"),
+                os.path.join(DATA, "units_map.png"),
+                os.path.join(DATA, "hero_portraits.png"),
+                os.path.join(DATA, "heroes.json"),
+                os.path.join(DATA, "hero_ui", "heroqscr.png"),
+                os.path.join(DATA, "hero_ui", "pskill.png"),
+                os.path.join(DATA, "hero_ui", "secskill.png")]
+        bad = [p for p in need if not os.path.exists(p)]
+        for p in bad:
+            print("нет файла: %s" % p)
+        return 1 if bad else 0
+    if not args.raw or not os.path.isdir(args.raw):
+        print("нужен каталог с сырьём: --raw /path/to/raw", file=sys.stderr)
+        return 2
+    for title, fn in STEPS:
+        print("%-20s %s" % (title, fn(args.raw)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

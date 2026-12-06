@@ -57,11 +57,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 import gm1timeline                                                # noqa: E402
+import hero_window                                                # noqa: E402
 
 from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             QThread, QTimer, Signal)
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
-                           QPen, QPolygonF, QShortcut)
+                           QPen, QPixmap, QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPushButton,
                                QSizePolicy, QStackedWidget, QToolTip,
@@ -498,7 +499,50 @@ def dwelling_popup(dwelling):
 
 
 # ---------------------------------------------------------------------------
-# 3. Кадр и хит-карта
+# 3. Окно героя: отдельное окно-картинка рядом с курсором
+# ---------------------------------------------------------------------------
+class HeroPopup(QWidget):
+    """Окно героя картинкой (671×586) рядом с курсором.
+
+    Это отдельное окно без рамки и без захвата фокуса: мышь в него не
+    попадает (ToolTip-окно событий мыши не получает), поэтому достаточно
+    показать его при наведении на героя и спрятать при уходе.
+    """
+
+    OFFSET = 18                      # насколько отступить от курсора
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.ToolTip)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        # без рамки: ToolTip-окно на части платформ получает рамку в 2 px,
+        # и тогда окно, прижатое к краю экрана, вылезает за него
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.label = QLabel(self)
+        self.label.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.label)
+
+    def show_image(self, image, at):
+        """Показать картинку у точки `at` (глобальные координаты)."""
+        self.label.setPixmap(QPixmap.fromImage(image))
+        # размер задаём руками, а не adjustSize(): тот считает его без учёта
+        # реальной рамки, и окно на пиксель вылезало за край экрана
+        self.setFixedSize(image.width(), image.height())
+        screen = QApplication.screenAt(at) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        # окно не должно вылезать за экран: прижимаем к его краю
+        x = max(area.left(),
+                min(at.x() + self.OFFSET, area.right() - self.width() + 1))
+        y = max(area.top(),
+                min(at.y() + self.OFFSET, area.bottom() - self.height() + 1))
+        self.move(x, y)
+        self.show()
+
+
+# ---------------------------------------------------------------------------
+# 4. Кадр и хит-карта
 # ---------------------------------------------------------------------------
 class PlayerView(QWidget):
     """Холст: рисует кадр gm1anim, слушает клавиши, считает горячие зоны."""
@@ -510,6 +554,9 @@ class PlayerView(QWidget):
     def __init__(self, fps=ANIM_FPS, level="both", scale=None,
                  speed=DAY_SPEED, hold=DAY_HOLD, show=None, parent=None):
         super().__init__(parent)
+        self._hero_popup = None          # окно героя картинкой (создаётся лениво)
+        self._hero_key = None            # для чего собрана текущая картинка
+        self._hero_img = None
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.forced_scale = scale
@@ -872,10 +919,15 @@ class PlayerView(QWidget):
             cyy = hh + cell(cy)
             return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
 
-        def add(kind, shape, rect, popup):
-            hot.append({"kind": kind, "shape": shape, "rect": rect,
-                        "popup": popup, "text": popup.text,
-                        "html": popup.html})
+        def add(kind, shape, rect, popup, data=None):
+            item = {"kind": kind, "shape": shape, "rect": rect,
+                    "popup": popup, "text": popup.text,
+                    "html": popup.html}
+            if data is not None:
+                # `data` — исходная запись дня: по ней рисуется окно героя
+                # картинкой, когда мышь над героем
+                item["hero" if kind == "hero" else "data"] = data
+            hot.append(item)
 
         for li, lvl in enumerate(self.anim.shown):
             ox = li * w * s
@@ -920,7 +972,8 @@ class PlayerView(QWidget):
                     continue
                 add("hero", "circle",
                     dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
-                    hero_popup(h, prev_heroes.get(h["hero_id"])))
+                    hero_popup(h, prev_heroes.get(h["hero_id"])), data=h)
+
         self._hot = hot
         self._hot_pos = self.pos
         return hot
@@ -1006,6 +1059,34 @@ class PlayerView(QWidget):
             self._hover_text = None
             QToolTip.hideText()
 
+    # --- окно героя картинкой ----------------------------------------------
+    def hero_image(self, item):
+        """Картинка окна героя для горячей зоны (кеш на текущий объект).
+
+        Собирается Pillow-ом (`hero_window`), а не рисуется виджетами: так
+        окно выглядит как экран из игры и его можно проверить без экрана.
+        """
+        key = id(item)
+        if self._hero_key == key:
+            return self._hero_img
+        img = hero_window.hero_window(item.get("hero") or {})
+        self._hero_img = pil_to_qimage(img) if img is not None else None
+        self._hero_key = key
+        return self._hero_img
+
+    def _hide_hero_window(self):
+        if self._hero_popup is not None and self._hero_popup.isVisible():
+            self._hero_popup.hide()
+
+    def _show_hero_window(self, item, at):
+        image = self.hero_image(item)
+        if image is None:               # нет фона/данных — остаётся текст
+            return False
+        if self._hero_popup is None:
+            self._hero_popup = HeroPopup(self)
+        self._hero_popup.show_image(image, at)
+        return True
+
     def mouseMoveEvent(self, event):
         pt = event.position().toPoint()
         if self._dragging:
@@ -1031,6 +1112,13 @@ class PlayerView(QWidget):
         if item is not self._hover:
             self._hover = item
             self.update()
+        if item is not None and item.get("kind") == "hero" \
+                and self._show_hero_window(item, event.globalPosition().toPoint()):
+            # у героя вместо текстовой подсказки — окно героя, как в игре
+            self._hide_tooltip()
+            event.accept()
+            return
+        self._hide_hero_window()
         self._show_tooltip(event, item["html"] if item else None)
         event.accept()
 
@@ -1079,6 +1167,7 @@ class PlayerView(QWidget):
         self._hover = None
         self._chart_hover = None
         self._hide_tooltip()
+        self._hide_hero_window()
         self.update()
         super().leaveEvent(event)
 
