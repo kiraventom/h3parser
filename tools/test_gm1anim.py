@@ -160,10 +160,10 @@ def run_corpus(label, saves_dir):
           and gm1anim.parse_layers(" monsters ") == {"monsters"}
           and gm1anim.parse_layers("obstacles") == {"obstacles"},
           "пять разных кадров, --show разбирается")
-    # Препятствия — из самого сейва (Tile+7, бит 0) и ровно в цвет #AA000000:
-    # пиксель непроходимой клетки = террейн, на треть затемнённый. Смотрим
-    # на подложку (`_terrain_image`), а не на кадр: в кадре поверх могут
-    # оказаться значки объектов.
+    # Препятствия — из самого сейва (Tile+7, бит 0) и ровно в цвет #44000000:
+    # пиксель непроходимой клетки = террейн, затемнённый на альфу 0x44.
+    # Смотрим на подложку (`_terrain_image`), а не на кадр: в кадре поверх
+    # могут оказаться значки объектов.
     blocked = days[0]["blocked"]
     same_blocked = all(day["blocked"] == blocked for day in days)
     w = days[0]["map_size"]
@@ -182,14 +182,20 @@ def run_corpus(label, saves_dir):
         px = ((idx % w) * scale + scale // 2, (idx // w) * scale + scale // 2)
         got_on, got_off = img_on.getpixel(px), img_off.getpixel(px)
         base = gm1anim.TERRAIN_COLORS.get(days[0]["terrain"][idx], (0, 0, 0))
-        want = tuple(int(round(c * (1 - 0xAA / 255.0))) for c in base)
+        want = tuple(int(round(c * (1 - 0x44 / 255.0))) for c in base)
         ok_near = (all(abs(a - b) <= 2 for a, b in zip(got_off, base))
                    and all(abs(a - b) <= 2 for a, b in zip(got_on, want)))
     check("[%s] 3e2. непроходимые клетки затемняются полупрозрачным чёрным"
           % tag,
-          same_blocked and ok_near,
+          same_blocked and ok_near
+          and gm1anim.BLOCKED_OVERLAY == (0, 0, 0, 0x44),
           "клеток %d из %d, слой %s без слоя %s"
           % (sum(blocked), len(blocked), got_on, got_off))
+    # препятствия включены по умолчанию и в CLI, и в окне
+    check("[%s] 3e3. препятствия по умолчанию включены" % tag,
+          set(gm1anim.LAYERS_DEFAULT) == {"obstacles", "artifacts", "monsters"}
+          and "obstacles" in gm1anim.Anim(days, scale=4).show,
+          "LAYERS_DEFAULT = %s" % ", ".join(gm1anim.LAYERS_DEFAULT))
     # значки слоёв — спрайтами: у артефактов иконка из инвентаря, у монстров
     # первый кадр спрайта с карты. Проверяем две вещи: файлы читаются и кадр
     # меняется, если иконок нет (то есть слой рисуется именно ими, а не
@@ -287,6 +293,51 @@ def run_corpus(label, saves_dir):
           hashlib.md5(no_units.tobytes()).hexdigest()
           != hashlib.md5(frames[-1].tobytes()).hexdigest(),
           "кадр со спрайтами и без них различается")
+
+    # 3h4. шахты — спрайтом под террейн клетки, а владелец — настоящим флагом
+    # вместо прежней цветной полоски под городом/шахтой.
+    mine_terrains = {gm1map.TERRAIN_NAMES.get(days[0]["terrain"][m["y"] * w
+                                                               + m["x"]])
+                     for day in days for m in day["mines"]
+                     if m["z"] == 0 and m["x"] < w and m["y"] < w}
+    mine_resources = sorted({m["resource"] for day in days
+                             for m in day["mines"] if m.get("resource")})
+    drawn = [r for r in mine_resources
+             if gm1anim.mine_map_sprite(r, sorted(mine_terrains)[0], 0.5)
+             is not None]
+    bad_terrain = [t for t in mine_terrains
+                   if t and gm1anim.mine_map_sprite("ore", t, 0.5) is None]
+    flag = gm1anim.flag_sprite(0, 12)
+    flag_big = gm1anim.flag_sprite(0, 24)
+    check("[%s] 3h4. шахты — спрайтами по террейну, у владельца — флаг" % tag,
+          len(drawn) == len(mine_resources) and not bad_terrain
+          and gm1anim.mine_map_sprite("nonexistent", "grass", 0.5) is None
+          and flag is not None and flag_big is not None
+          and flag_big.width >= 2 * flag.width - 1
+          and gm1anim.flag_sprite(-1, 12) is None,
+          "ресурсы %s → %s, террейны %s, флаг %s"
+          % (mine_resources, drawn, sorted(t for t in mine_terrains if t),
+             flag.size if flag else None))
+    # без спрайтов шахт рисуется прежний кружок с иконкой ресурса
+    saved = (gm1anim.mine_map_sprite, gm1anim.flag_sprite)
+    try:
+        gm1anim.mine_map_sprite = lambda _r, _t, _k: None
+        gm1anim._SPRITES.clear()
+        no_mines = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+        gm1anim.mine_map_sprite = saved[0]
+        gm1anim.flag_sprite = lambda _o, _h: None
+        gm1anim._SPRITES.clear()
+        no_flags = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+    finally:
+        gm1anim.mine_map_sprite, gm1anim.flag_sprite = saved
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h5. без спрайтов шахт — прежний кружок, без флагов — без них"
+          % tag,
+          hashlib.md5(no_mines.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest()
+          and hashlib.md5(no_flags.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          "оба кадра отличаются от полного")
 
     # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
     # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)

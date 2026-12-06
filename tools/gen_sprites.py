@@ -19,9 +19,15 @@
   Portraits/Hpl<idx><class>.png   портреты героев 58×64    -> data/hero_portraits.png
   AdventureHero/Ah<nn>b_.png      герой на карте (всадник) -> data/hero_map.png
   AdventureObjects1/Avc*0.png     города (форт/цитадель/замок) -> data/town_sprites.png
+  AdventureObjects2/Avm*.png      шахты по террейнам       -> data/mine_sprites.png
+                                  (клетка = ресурс × террейн)
+  AdventureFlags/Itgflgsm.png     флаги игроков 13×20      -> data/flags.png
   Heroscr3.png (4/44)             фон окна героя 671×586   -> data/hero_ui/heroqscr.png
   Pskil32.png                     первичные навыки 6×32    -> data/hero_ui/pskill.png
   Secsk32.png                     вторичные навыки 88×32   -> data/hero_ui/secskill.png
+  <Basic|Advanced|Expert>_Runes_small.png  32×32             -> data/hero_ui/secskill.png
+                                  (три клетки в конце таблицы: у Runes
+                                   в Secsk32 своих иконок нет)
 
 Раскладка страниц, с которой всё это снималось, — в `data/README.md`.
 
@@ -59,6 +65,59 @@ HERO_MAP_CLASSES = 22
 TOWN_PREFIXES = ("avccas", "avcram", "avctow", "avcinf", "avcnec", "avcdun",
                 "avcstr", "avcfor", "avcftr", "avchfo", "avchfc", "avccov",
                 "avcfac", "avcbul")
+
+# --- шахты по террейнам ----------------------------------------------------
+# Имена дефов шахт на вики (`AdventureObjects2`) — это игровые имена с
+# добавкой террейна: `<шахта><суффикс террейна><номер кадра>`. Суффиксы
+# разобраны по внешнему виду спрайта (снег белый, лава красная, пустошь
+# песчаная и т. д.):
+#   dr — dirt, sd/ds — sand, gr — grass, sn — snow, sw — swamp,
+#   rf/ro — rough, sb/su — subterranean, lv/vo — lava, hl — highlands,
+#   wl — wasteland, dn — rock.
+# У каждой шахты набор свой и неполный: у лесопилки нет снега и болота, у
+# серы и кристаллов — только один спрайт на все террейны. Где варианта нет,
+# берётся `grass` (см. `fallback` в `mine_sprites.json`), а в рантайме —
+# если нет и его — прежний кружок с иконкой ресурса.
+MINE_TERRAINS = ("dirt", "sand", "grass", "snow", "swamp", "rough",
+                 "subterranean", "lava", "water", "rock", "highlands",
+                 "wasteland")
+MINE_FILES = {
+    "wood": {"dirt": "Avmsawd0", "sand": "Avmsaws0", "grass": "Avmsawg0",
+             "rough": "Avmsawr0", "lava": "Avmsawl0",
+             "snow": "Avmswsn0"},
+    "mercury": {"dirt": "Avmcrdr0", "sand": "Avmcrds0", "grass": "Avmcrgr0",
+                "snow": "Avmcrsn0", "swamp": "Avmcrsw0",
+                "rough": "Avmcrrf0", "subterranean": "Avmcrsu0",
+                "lava": "Avmcrvo0", "rock": "Avmcrdn0",
+                "highlands": "Avmcrhl1", "wasteland": "Avmcrwl1"},
+    "ore": {"dirt": "Avmordr0", "sand": "Avmords0", "grass": "Avmore0",
+            "snow": "Avmorsn0", "swamp": "Avmorsw0", "rough": "Avmorro0",
+            "subterranean": "Avmorsb0", "lava": "Avmorlv0",
+            "highlands": "Avmorhl1", "wasteland": "Avmorwl1"},
+    "sulfur": {"dirt": "Avmsulf0", "sand": "Avmsulf0", "grass": "Avmsulf0",
+               "snow": "Avmsulf0", "swamp": "Avmsulf0",
+               "rough": "Avmsulf0", "subterranean": "Avmsulf0",
+               "lava": "Avmsulf0", "rock": "Avmsulf0",
+               "highlands": "Avmsulf0", "wasteland": "Avmsulf0"},
+    "crystal": {"dirt": "Avmcrys0", "sand": "Avmcrys0", "grass": "Avmcrys0",
+                "snow": "Avmcrys0", "swamp": "Avmcrys0",
+                "rough": "Avmcrys0", "subterranean": "Avmcrys0",
+                "lava": "Avmcrys0", "rock": "Avmcrys0",
+                "highlands": "Avmcrys0", "wasteland": "Avmcrys0"},
+    "gem": {"dirt": "Avmgedr0", "sand": "Avmgesd0", "grass": "Avmgems0",
+            "snow": "Avmgesn0", "swamp": "Avmgesw0", "rough": "Avmgerf0",
+            "subterranean": "Avmgesu0", "lava": "Avmgelv0",
+            "highlands": "Avmgehl1", "wasteland": "Avmgewl1"},
+    "gold": {"dirt": "Avmgodr0", "sand": "Avmgods0", "grass": "Avmgold0",
+             "snow": "Avmgosn0", "swamp": "Avmgosw0", "rough": "Avmgorf0",
+             "subterranean": "Avmgosb0", "lava": "Avmgovo0",
+             "highlands": "Avmgohl1", "wasteland": "Avmgowl0"},
+}
+# клетка в таблице флагов (`Itgflgsm.png`): восемь флагов по цветам игроков
+FLAG_CELL = (13, 20)
+# иконки Runes в конце таблицы Secsk32 — по три на три уровня
+RUNES_SKILL = 29
+RUNES_LEVELS = ("Basic", "Advanced", "Expert")
 
 # --- существа на карте ------------------------------------------------------
 # id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
@@ -547,6 +606,125 @@ def build_town_sprites(raw):
     return "спрайты городов: %d, клетка %d×%d" % (len(index), cell_w, cell_h)
 
 
+def mine_frame(path):
+    """Первый кадр спрайта шахты.
+
+    Файлы на вики — полосы кадров анимации (мигание самоцветов, дым и т. п.):
+    у меркурия 8 кадров по 128 px, у самоцветов 8 по 96. Кадры стоят с
+    постоянным шагом, между ними прозрачная колонка; у части файлов (gold,
+    forest) тень соседних кадров смыкается и прозрачных колонок нет вообще —
+    тогда шаг берётся из ширины файла (96/128 делят её нацело).
+
+    Кадр возвращается обрезанным по альфе: спрайт привязан к клетке низом
+    и центром содержимого, а пустые поля ячейки в полосе не нужны.
+    """
+    im = Image.open(path).convert("RGBA")
+    w, h = im.size
+    alpha = im.split()[3]
+    px = alpha.load()
+    pitch = w
+    for x in range(w):
+        if all(px[x, y] == 0 for y in range(h)):
+            pitch = x + 1
+            break
+    else:                       # прозрачных колонок нет — шаг из ширины
+        pitch = 96 if w % 96 == 0 else (128 if w % 128 == 0 else w)
+    frame = im.crop((0, 0, min(pitch, w), h))
+    bbox = frame.split()[3].getbbox()
+    if not bbox:
+        return None
+    return frame.crop(bbox)
+
+
+def build_mines(raw):
+    """Шахты на карте: клетка = (ресурс, террейн).
+
+    В игре шахта нарисована по-разному на разных террейнах (снег на крыше,
+    пальмы у лесопилки в песках и т. д.), а в сейве от шахты остаётся только
+    тип ресурса — поэтому террейн берётся из клетки, на которой она стоит
+    (см. `gm1anim.mine_map_sprite`). Раскладка — полоса 7×12 клеток в один
+    ряд: индекс = `ресурс × 12 + номер террейна`, пустые клетки — «варианта
+    нет».
+    """
+    src = os.path.join(raw, "mines")
+    if not os.path.isdir(src):
+        print("нет спрайтов шахт (raw/mines/)")
+        return "шахты: 0"
+    frames = {}
+    for res, by_terrain in MINE_FILES.items():
+        for terrain, name in by_terrain.items():
+            path = os.path.join(src, name + ".png")
+            if not os.path.exists(path):
+                print("нет файла шахты: %s" % path)
+                continue
+            frame = mine_frame(path)
+            if frame is not None:
+                frames[(res, terrain)] = frame
+    if not frames:
+        return "шахты: 0"
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    total = len(MINE_FILES) * len(MINE_TERRAINS)
+    out = Image.new("RGBA", (cell_w * total, cell_h), (0, 0, 0, 0))
+    index = {}
+    for row, res in enumerate(MINE_FILES):
+        index[res] = {}
+        for col, terrain in enumerate(MINE_TERRAINS):
+            frame = frames.get((res, terrain))
+            if frame is None:
+                continue
+            cell = row * len(MINE_TERRAINS) + col
+            x = cell * cell_w + (cell_w - frame.width) // 2
+            out.paste(frame, (x, cell_h - frame.height), frame)
+            index[res][terrain] = cell
+    save(out, os.path.join(DATA, "mine_sprites.png"))
+    with open(os.path.join(DATA, "mine_sprites.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "columns": len(MINE_TERRAINS),
+                   "terrains": list(MINE_TERRAINS),
+                   "anchor": "bottom-center",
+                   "index": "ресурс × columns + номер террейна",
+                   "fallback": "grass (если варианта для террейна нет)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/"
+                             "AdventureObjects2 (файлы Avm*.png)",
+                   "mines": index}, fh, ensure_ascii=False, indent=1,
+                  sort_keys=True)
+        fh.write("\n")
+    return "шахты: %d вариантов, клетка %d×%d" % (len(frames), cell_w, cell_h)
+
+
+def build_flags(raw):
+    """Флаги игроков: клетка = номер цвета (0 — красный … 7 — розовый).
+
+    Источник — `Itgflgsm.png` с `Extracted/Sprites/AdventureFlags`: восемь
+    полотнищ по 13×20 с древком в порядке цветов игроков. В игре флаг
+    рисуется на городах, шахтах и жилищах, поэтому в таймлапсе он заменяет
+    прежнюю цветную полоску под объектом.
+    """
+    path = os.path.join(raw, "flags", "Itgflgsm.png")
+    if not os.path.exists(path):
+        print("нет флагов (raw/flags/Itgflgsm.png)")
+        return "флаги: 0"
+    im = Image.open(path).convert("RGBA")
+    cw, ch = FLAG_CELL
+    count = im.width // cw
+    out = Image.new("RGBA", (cw * count, ch), (0, 0, 0, 0))
+    for i in range(count):
+        out.paste(im.crop((i * cw, 0, (i + 1) * cw, ch)), (i * cw, 0))
+    save(out, os.path.join(DATA, "flags.png"))
+    with open(os.path.join(DATA, "flags.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cw, "cell_height": ch, "count": count,
+                   "anchor": "bottom-center",
+                   "index": "номер цвета игрока (0 красный … 7 розовый)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/"
+                             "AdventureFlags (Itgflgsm.png)"}, fh,
+                  ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "флаги: %d по %d×%d" % (count, cw, ch)
+
+
 def build_spell_scroll(raw):
     """Свиток с заклинанием: клетка = id заклинания, которое лежит в свитке.
 
@@ -602,14 +780,35 @@ def build_hero_portraits(raw):
 
 
 def build_hero_ui(raw):
-    """Фон окна героя и таблицы иконок первичных/вторичных навыков."""
+    """Фон окна героя и таблицы иконок первичных/вторичных навыков.
+
+    В таблицу `Secsk32` добавляются три клетки в конец — иконки навыка Runes
+    (HotA, id 29) по уровням Basic/Advanced/Expert. В самой выгрузке
+    `Secsk32.png` их нет (она кончается на Interference), и без них в окне
+    героя слот Runes оставался пустым. Иконки 32×32 берутся с вики
+    (`<уровень>_Runes_small.png`) и кладутся ровно туда, где их ждёт формула
+    `1 + 3 * id + уровень`, то есть клетки 88, 89, 90.
+    """
     dst = os.path.join(DATA, "hero_ui")
     save(Image.open(os.path.join(raw, "heroscr3_full.png")).convert("RGB"),
          os.path.join(dst, "heroqscr.png"))
     save(Image.open(os.path.join(raw, "Pskil32.png")).convert("RGBA"),
          os.path.join(dst, "pskill.png"))
-    save(Image.open(os.path.join(raw, "Secsk32.png")).convert("RGBA"),
-         os.path.join(dst, "secskill.png"))
+    secskill = Image.open(os.path.join(raw, "Secsk32.png")).convert("RGBA")
+    runes = [os.path.join(raw, "runes", "%s_Runes_small.png" % level)
+             for level in RUNES_LEVELS]
+    if all(os.path.exists(p) for p in runes):
+        first = RUNES_SKILL * 3 + 1
+        cells = len(RUNES_LEVELS)
+        sheet = Image.new("RGBA", ((first + cells) * 32, 32), (0, 0, 0, 0))
+        sheet.paste(secskill, (0, 0))
+        for i, path in enumerate(runes):
+            icon = Image.open(path).convert("RGBA")
+            sheet.paste(icon, ((first + i) * 32, 0))
+        secskill = sheet
+    else:
+        print("нет иконок Runes (raw/runes/*_Runes_small.png)")
+    save(secskill, os.path.join(dst, "secskill.png"))
     return "окно героя: фон и иконки навыков"
 
 
@@ -620,14 +819,18 @@ STEPS = (("artifacts", build_art_icons),
          ("spell_scroll", build_spell_scroll),
          ("hero_ui", build_hero_ui),
          ("hero_map", build_hero_map),
-         ("town_sprites", build_town_sprites))
+         ("town_sprites", build_town_sprites),
+         ("mines", build_mines),
+         ("flags", build_flags))
 STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портреты существ",
                "units_map": "существа на карте",
                "hero_portraits": "портреты героев",
                "spell_scroll": "свитки с заклинанием",
                "hero_ui": "окно героя",
                "hero_map": "герои на карте",
-               "town_sprites": "города на карте"}
+               "town_sprites": "города на карте",
+               "mines": "шахты на карте",
+               "flags": "флаги игроков"}
 
 
 def main(argv=None):
@@ -654,6 +857,10 @@ def main(argv=None):
                 os.path.join(DATA, "hero_map.json"),
                 os.path.join(DATA, "town_sprites.png"),
                 os.path.join(DATA, "town_sprites.json"),
+                os.path.join(DATA, "mine_sprites.png"),
+                os.path.join(DATA, "mine_sprites.json"),
+                os.path.join(DATA, "flags.png"),
+                os.path.join(DATA, "flags.json"),
                 os.path.join(DATA, "hero_ui", "heroqscr.png"),
                 os.path.join(DATA, "hero_ui", "pskill.png"),
                 os.path.join(DATA, "hero_ui", "secskill.png")]

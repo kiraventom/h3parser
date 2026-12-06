@@ -267,9 +267,9 @@ def test_cli():
     check("CLI: автозапуск выключен по умолчанию", args.play is False)
     check("CLI: --play включает автозапуск",
           parser.parse_args(["/tmp/saves", "--play"]).play is True)
-    check("CLI: --show по умолчанию — оба слоя, none выключает",
+    check("CLI: --show по умолчанию — все слои, none выключает",
           gm1anim.parse_layers(parser.parse_args([]).show)
-          == {"artifacts", "monsters"}
+          == {"obstacles", "artifacts", "monsters"}
           and gm1anim.parse_layers(
               parser.parse_args(["/tmp", "--show", "none"]).show) == set()
           and gm1anim.parse_layers(
@@ -683,7 +683,7 @@ def test_corpus(label, folder):
     cell_of = win._secskill_cell
     sheet = win._sheet(win.SECSKILL_PATH)
     icons = {}
-    for sid in (0, 1, 7, 15, 16, 17, 28):
+    for sid in (0, 1, 7, 15, 16, 17, 28, 29):
         for lvl in ("Basic", "Advanced", "Expert"):
             icons[(sid, lvl)] = win._icon_cell(sheet, cell_of(sid, lvl),
                                                win.SKILL_ICON)
@@ -694,8 +694,9 @@ def test_corpus(label, folder):
           and cell_of(28, "Expert") == 87
           and all(i is not None for i in icons.values())
           and icons[(17, "Basic")].tobytes() != icons[(16, "Basic")].tobytes()
-          and icons[(7, "Basic")].tobytes() != icons[(7, "Advanced")].tobytes(),
-          "земля 52, вода 49, мудрость 23, стрельба 5")
+          and icons[(7, "Basic")].tobytes() != icons[(7, "Advanced")].tobytes()
+          and icons[(29, "Basic")].tobytes() != icons[(29, "Expert")].tobytes(),
+          "земля 52, вода 49, мудрость 23, стрельба 5, Runes 88–90")
 
     # наведение мышью реально показывает окно, а не текст
     point = hero_item["rect"].center()

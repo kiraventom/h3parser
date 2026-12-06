@@ -1,0 +1,108 @@
+{
+ "anchor": "bottom-center",
+ "cell_height": 96,
+ "cell_width": 142,
+ "columns": 12,
+ "fallback": "grass (если варианта для террейна нет)",
+ "index": "ресурс × columns + номер террейна",
+ "mines": {
+  "crystal": {
+   "dirt": 48,
+   "grass": 50,
+   "highlands": 58,
+   "lava": 55,
+   "rock": 57,
+   "rough": 53,
+   "sand": 49,
+   "snow": 51,
+   "subterranean": 54,
+   "swamp": 52,
+   "wasteland": 59
+  },
+  "gem": {
+   "dirt": 60,
+   "grass": 62,
+   "highlands": 70,
+   "lava": 67,
+   "rough": 65,
+   "sand": 61,
+   "snow": 63,
+   "subterranean": 66,
+   "swamp": 64,
+   "wasteland": 71
+  },
+  "gold": {
+   "dirt": 72,
+   "grass": 74,
+   "highlands": 82,
+   "lava": 79,
+   "rough": 77,
+   "sand": 73,
+   "snow": 75,
+   "subterranean": 78,
+   "swamp": 76,
+   "wasteland": 83
+  },
+  "mercury": {
+   "dirt": 12,
+   "grass": 14,
+   "highlands": 22,
+   "lava": 19,
+   "rock": 21,
+   "rough": 17,
+   "sand": 13,
+   "snow": 15,
+   "subterranean": 18,
+   "swamp": 16,
+   "wasteland": 23
+  },
+  "ore": {
+   "dirt": 24,
+   "grass": 26,
+   "highlands": 34,
+   "lava": 31,
+   "rough": 29,
+   "sand": 25,
+   "snow": 27,
+   "subterranean": 30,
+   "swamp": 28,
+   "wasteland": 35
+  },
+  "sulfur": {
+   "dirt": 36,
+   "grass": 38,
+   "highlands": 46,
+   "lava": 43,
+   "rock": 45,
+   "rough": 41,
+   "sand": 37,
+   "snow": 39,
+   "subterranean": 42,
+   "swamp": 40,
+   "wasteland": 47
+  },
+  "wood": {
+   "dirt": 0,
+   "grass": 2,
+   "lava": 7,
+   "rough": 5,
+   "sand": 1,
+   "snow": 3
+  }
+ },
+ "source": "heroes.thelazy.net Extracted/Sprites/AdventureObjects2 (файлы Avm*.png)",
+ "terrains": [
+  "dirt",
+  "sand",
+  "grass",
+  "snow",
+  "swamp",
+  "rough",
+  "subterranean",
+  "lava",
+  "water",
+  "rock",
+  "highlands",
+  "wasteland"
+ ]
+}
