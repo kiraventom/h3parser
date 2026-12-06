@@ -54,6 +54,9 @@ def _env(name, default):
 REPO = os.path.dirname(HERE)
 SAVES_OLD = _env("GM1_SAVES_OLD", os.path.join(REPO, "examples", "saves", "old"))
 SAVES_NEW = _env("GM1_SAVES_NEW", os.path.join(REPO, "examples", "saves", "new"))
+# Многопользовательские сейвы (.GM2) в репозиторий не кладутся: путь задаётся
+# окружением (GM1_SAVES_GM2), а без него проверка 19 просто пропускается.
+SAVES_GM2 = _env("GM1_SAVES_GM2", os.path.join(REPO, "examples", "saves", "gm2"))
 # GM1_STRICT_CORPUS=1 — требовать полный корпус (66 / 79 сейвов).
 # По умолчанию корпус берётся какой есть (например, примеры в examples/saves).
 STRICT = _env("GM1_STRICT_CORPUS", "").lower() in ("1", "true", "yes")
@@ -108,6 +111,11 @@ def check(name, ok, detail=""):
     print("%-5s %-62s %s" % ("PASS" if ok else "FAIL", name, detail))
     if not ok:
         FAILS.append(name)
+
+
+def skip(name, detail=""):
+    """Проверка, которой нет данных (не FAIL и не PASS)."""
+    print("%-5s %-62s %s" % ("SKIP", name, detail))
 
 
 def run_corpus(tag):
@@ -732,6 +740,110 @@ def run_versions():
         print("      ", b)
 
 
+def run_wide_mask():
+    """18. Туман с широкой битмаской видимости (как в .GM2 на 6 игроков).
+
+    Прежний поиск границы тумана опирался на «регион, где все байты ≤ 31»,
+    то есть на 5 игроков одиночной партии. Здесь на настоящем сейве
+    выставляются значения 0x3C/0x3F/0xFF (6–8 игроков) — разбор обязан
+    найти тот же туман и те же секции, то есть не зависеть от ширины маски.
+    """
+    print("=== туман многопользовательской партии (маска шире 5 бит) ===")
+    saves = sorted(glob.glob(CORPUS["old"]["glob"]))
+    if not saves:
+        skip("18. туман с видимостью > 31 (как в .GM2)",
+             "нет сейвов 1.7.3: %s" % CORPUS["old"]["glob"])
+        return
+    src = saves[0]
+    base = gm1map.parse_save(src)
+    raw = bytearray(base["raw"])
+    off, span = base["fog"]["offset"], 2 * base["cells"]
+    planted = [0x3C, 0x3F, 0xFF]          # 60, 63, 255 — шире 5 бит
+    for k, val in enumerate(planted):
+        raw[off + 2 * k] = val
+    tmpdir = tempfile.mkdtemp(prefix="gm1map-fog-")
+    path = os.path.join(tmpdir, os.path.basename(src))
+    _write_gm1(bytes(raw), path)
+    bad = []
+    try:
+        res = gm1map.parse_save(path)
+    except Exception as e:                        # noqa: BLE001
+        check("18. туман с видимостью > 31 (как в .GM2)", False,
+              "%s: %s" % (type(e).__name__, e))
+        return
+    if res["fog"]["offset"] != off:
+        bad.append("туман найден в %#x вместо %#x" % (res["fog"]["offset"], off))
+    if res["fog"]["state"][:len(planted)] != planted:
+        bad.append("видимость не та: %s" % res["fog"]["state"][:len(planted)])
+    if [s["name"] for s in res["sections"]] != [s["name"] for s in base["sections"]]:
+        bad.append("порядок/имена секций разошлись")
+    if sum(s["size"] for s in res["sections"]) != len(raw):
+        bad.append("секции не покрывают файл: %d != %d"
+                   % (sum(s["size"] for s in res["sections"]), len(raw)))
+    if res["turn"] != base["turn"]:
+        bad.append("дата %s != %s" % (res["turn"], base["turn"]))
+    if res["terrain"] != base["terrain"]:
+        bad.append("террейн разошёлся")
+    check("18. туман с видимостью > 31 (как в .GM2)", not bad,
+          "" if bad else "маска 0x3c/0x3f/0xff: туман и 18 секций на месте")
+    for b in bad[:5]:
+        print("      ", b)
+
+
+def run_gm2():
+    """19. Корпус многопользовательских сейвов (.GM2), если он задан.
+
+    Проверяется то, чем .GM2 отличается от .GM1: битмаска видимости шире
+    5 бит (встречается 60/63), и при этом раскладка файла та же — 18 секций,
+    покрытие 100 %, дата из `game_tail` совпадает с именем файла.
+    """
+    print("=== многопользовательские сейвы (.GM2) ===")
+    saves = sorted(glob.glob(os.path.join(SAVES_GM2, "*.GM2")))
+    if not saves:
+        skip("19. корпус .GM2 разобран целиком",
+             "нет файлов: %s (задайте GM1_SAVES_GM2)" % SAVES_GM2)
+        return
+    bad, vis_max, town_counts = [], 0, []
+    for path in saves:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        try:
+            res = gm1map.parse_save(path)
+        except Exception as e:                    # noqa: BLE001
+            bad.append("%s: %s: %s" % (stem, type(e).__name__, e))
+            continue
+        raw = res["raw"]
+        if len(res["sections"]) != 18:
+            bad.append("%s: секций %d" % (stem, len(res["sections"])))
+        if sum(s["size"] for s in res["sections"]) != res["raw_size"]:
+            bad.append("%s: секции не покрывают файл" % stem)
+        off, span = res["fog"]["offset"], 2 * res["cells"]
+        if max(raw[off + 1:off + span:2]) > 1:
+            bad.append("%s: второй байт тумана вне 0/1" % stem)
+        vis_max = max(vis_max, max(raw[off:off + span:2]))
+        exp = _save_code_from_name(stem)
+        got = (res["turn"]["month"], res["turn"]["week"], res["turn"]["day"])
+        if exp and got != exp:
+            bad.append("%s: дата %s != %s" % (stem, got, exp))
+        town_counts.append(len(res["towns"]["list"]))
+    check("19. корпус .GM2 разобран целиком", not bad,
+          "" if bad else "%d файлов, видимость до %d, городов %s"
+          % (len(saves), vis_max, sorted(set(town_counts))))
+    for b in bad[:5]:
+        print("      ", b)
+    check("19b. .GM2: битмаска видимости шире 5 бит", not bad and vis_max > 31,
+          "" if bad else "максимум видимости %d (> 31 — прежний порог)" % vis_max)
+
+
+def _save_code_from_name(stem):
+    """Ожидаемая дата из имени файла — то же правило, что gm1anim.save_code()."""
+    if len(stem) not in (3, 4) or not stem.isdigit():
+        return None
+    month, week, day = int(stem[:-2]), int(stem[-2]), int(stem[-1])
+    if not (1 <= month <= 12 and 1 <= week <= 4 and 1 <= day <= 7):
+        return None
+    return month, week, day
+
+
 def main(argv):
     tags = [a for a in argv[1:] if not a.startswith("-")] or ["old", "new"]
     for tag in tags:
@@ -742,6 +854,10 @@ def main(argv):
         run_corpus(tag)
         print()
     run_versions()
+    print()
+    run_wide_mask()
+    print()
+    run_gm2()
     print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
