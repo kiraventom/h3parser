@@ -598,6 +598,13 @@ class PlayerView(QWidget):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
+        # приближенная карта: картинки видимой части в масштабе зума
+        self._view = []                  # [(QImage, QRectF)]
+        self._view_ready = None          # ключ вида, для которого они собраны
+        self._view_timer = QTimer(self)
+        self._view_timer.setSingleShot(True)
+        self._view_timer.setInterval(70)      # не рендерить на каждый шаг колеса
+        self._view_timer.timeout.connect(self._render_view)
         self._refit_timer = QTimer(self)
         self._refit_timer.setSingleShot(True)
         self._refit_timer.setInterval(120)          # не пересобирать Anim на каждый пиксель drag
@@ -777,6 +784,89 @@ class PlayerView(QWidget):
                           img,
                           QRectF(0, self.anim.header_h,
                                  self.anim.map_w, self.anim.map_h))
+        # поверх растянутого кадра — карта, нарисованная ЗАНОВО в масштабе
+        # зума: иначе на 8× каждая клетка — это 8 одинаковых пикселей, и
+        # спрайт существа — те же 16 огромных квадратов, что и до зума
+        self._draw_zoom_view(painter, rect)
+        painter.restore()
+
+    # --- приближенная карта -------------------------------------------------
+    def _view_key(self):
+        """Ключ текущего вида: всё, от чего зависит приближенная карта."""
+        if self.anim is None:
+            return None
+        return (round(float(self.pos), 6), round(float(self.zoom), 4),
+                round(float(self.pan.x()), 1), round(float(self.pan.y()), 1),
+                self.width(), self.height(), self.level_opt,
+                tuple(sorted(self.show)), self.anim.scale, id(self.anim))
+
+    def _view_boxes(self):
+        """Что просить у `Anim.map_view`: [(уровень, клетки, куда рисовать)].
+
+        Считается по той же трансформации, что и растянутый кадр, поэтому
+        приближенная карта ложится пиксель в пиксель на своё место.
+        """
+        rect = self._map_rect()
+        if self.anim is None or self.zoom <= 1.0 or rect.width() <= 0:
+            return []
+        sx, sy = self._map_scale()         # экранных пикселей на пиксель кадра
+        s = float(self.anim.scale)
+        w = self.anim.w
+        # видимый кусок карты в пикселях кадра, с запасом в одну клетку
+        fx0, fy0 = self.pan.x() / sx, self.pan.y() / sy
+        fx1 = (self.pan.x() + rect.width()) / sx
+        fy1 = (self.pan.y() + rect.height()) / sy
+        cy = int(math.floor(fy0 / s)) - 1
+        rows = int(math.ceil(fy1 / s)) + 2 - cy
+        boxes = []
+        for i, lvl in enumerate(self.anim.shown):
+            # колонка уровня занимает клетки [i*w, (i+1)*w) в координатах карты
+            lo = max(int(math.floor(fx0 / s)) - 1, 0)
+            hi = min(int(math.ceil(fx1 / s)) + 1, w)
+            if hi <= lo:
+                continue
+            dest = QRectF(rect.x() - self.pan.x() + (i * w + lo) * s * sx,
+                          rect.y() - self.pan.y() + cy * s * sy,
+                          (hi - lo) * s * sx, rows * s * sy)
+            boxes.append((lvl, lo, cy, hi - lo, rows, dest))
+        return boxes
+
+    def _render_view(self):
+        """Нарисовать видимую часть карты в масштабе зума (по таймеру)."""
+        if self.anim is None or self.zoom <= 1.0:
+            self._view = []
+            self._view_ready = None
+            self.update()
+            return
+        key = self._view_key()
+        scale_z = max(1, int(round(self.anim.scale * self.zoom)))
+        scene = self.anim.scene_at(self.pos)
+        day_no = self.anim.day_number(self.pos)
+        out = []
+        for lvl, cx, cy, cols, rows, dest in self._view_boxes():
+            img = self.anim.map_view(scene, lvl, scale_z, cx, cy, cols, rows,
+                                     day_no)
+            out.append((pil_to_qimage(img), dest))
+        self._view = out
+        self._view_ready = key
+        self.update()
+
+    def _draw_zoom_view(self, painter, rect):
+        """Заменить растянутую карту на нарисованную в масштабе зума."""
+        if self.zoom <= 1.0:
+            return
+        key = self._view_key()
+        if self._view_ready != key:
+            # пока рендер не готов — видна растянутая карта; запускаем его
+            # с задержкой, чтобы колесо мыши не тормозило на каждом шаге
+            if not self._view_timer.isActive():
+                self._view_timer.start()
+            return
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for img, dest in self._view:
+            painter.drawImage(dest, img)
         painter.restore()
 
     def _map_rect(self):

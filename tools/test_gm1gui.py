@@ -1180,6 +1180,25 @@ def test_zoom(label, folder):
           player._map_scale()[0] > player._factor,
           "%.2f против %.2f" % (player._map_scale()[0], player._factor))
 
+    # 3. на зуме карта не растягивается, а рисуется заново в масштабе зума
+    #    (`Anim.map_view`): иначе каждая клетка — это 8 одинаковых пикселей,
+    #    а спрайт существа — те же 16 огромных квадратов, что и без зума.
+    player.repaint()
+    pump(0.3)
+    view_ready = player._view_ready == player._view_key()
+    scale_z = max(1, int(round(player.anim.scale * player.zoom)))
+    view_ok = view_ready and player._view
+    if view_ok:
+        img, dest = player._view[0]
+        # картинка вида — в масштабе зума, то есть на клетку scale_z пикселей
+        boxes = player._view_boxes()
+        view_ok = (boxes and img.height() == boxes[0][4] * scale_z
+                   and abs(dest.width() - boxes[0][3] * player.anim.scale
+                           * player._map_scale()[0]) <= 1.5)
+    check("%s: зум рисует карту в масштабе зума, а не растягивает кадр"
+          % label, bool(view_ok),
+          "кадров вида %d, масштаб зума %d" % (len(player._view), scale_z))
+
     # пан мышью: зажать карту и потянуть
     center = player._map_rect().center().toPoint()
     pan_before = QPointF(player.pan)

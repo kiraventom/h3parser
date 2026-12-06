@@ -161,21 +161,37 @@ def run_corpus(label, saves_dir):
     # прежними звёздочкой и треугольником)
     art_icon = gm1anim.artifact_icon(0, 16)
     mon_icon = gm1anim.creature_map_icon(0, 18)
+    # на карте спрайты рисуются 1:1 к пикселям карты (k = scale / 32)
+    art_map = gm1anim.artifact_map_sprite(0, 0.5)
+    mon_map = gm1anim.creature_map_sprite(0, 0.5)
+    mon_map_big = gm1anim.creature_map_sprite(0, 1.0)
     check("[%s] 3f. иконка артефакта и спрайт существа загружаются" % tag,
           art_icon is not None and mon_icon is not None
+          and art_map is not None and mon_map is not None
           and gm1anim.artifact_icon(-1, 16) is None
           and gm1anim.creature_map_icon(9999, 18) is None,
-          "артефакт %s, существо %s"
+          "артефакт %s, существо %s; на карте %s и %s"
           % (art_icon.size if art_icon else None,
-             mon_icon.size if mon_icon else None))
-    saved = (gm1anim.artifact_icon, gm1anim.creature_map_icon)
+             mon_icon.size if mon_icon else None,
+             art_map.size if art_map else None,
+             mon_map.size if mon_map else None))
+    # спрайт на карте — в масштабе карты, а не в «квадрате»: в игре он
+    # нарисован пиксель в пиксель (46×60 при клетке 32), то есть на зуме
+    # остаётся столько же пикселей, сколько в оригинале
+    check("[%s] 3f2. спрайт на карте масштабируется к пикселям карты" % tag,
+          mon_map is not None and mon_map_big is not None
+          and mon_map_big.width >= 2 * mon_map.width - 1
+          and mon_map_big.height >= 2 * mon_map.height - 1
+          and mon_map.height < 63,
+          "×0.5 %s, ×1.0 %s" % (mon_map.size, mon_map_big.size))
+    saved = (gm1anim.artifact_map_sprite, gm1anim.creature_map_sprite)
     try:
-        gm1anim.artifact_icon = lambda _aid, _size, **_kw: None
-        gm1anim.creature_map_icon = lambda _cid, _size, **_kw: None
+        gm1anim.artifact_map_sprite = lambda _aid, _k, **_kw: None
+        gm1anim.creature_map_sprite = lambda _cid, _k, **_kw: None
         gm1anim._SPRITES.clear()
         no_icons = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
     finally:
-        gm1anim.artifact_icon, gm1anim.creature_map_icon = saved
+        gm1anim.artifact_map_sprite, gm1anim.creature_map_sprite = saved
         gm1anim._SPRITES.clear()
     check("[%s] 3g. без спрайтов рисуются прежние звёздочка и треугольник"
           % tag,
@@ -212,6 +228,24 @@ def run_corpus(label, saves_dir):
           and scroll_shield.tobytes() != scroll_plain.tobytes(),
           "Shield %s, Clone %s, без заклинания %s"
           % (scroll_shield.size, scroll_clone.size, scroll_plain.size))
+    # 3j. кусок карты в масштабе кадра — тот же кадр пиксель в пиксель: на
+    # этом стоит зум в окне-плеере (оно просит у Anim видимую часть карты в
+    # масштабе зума, а не растягивает готовый кадр)
+    zoom_anim = gm1anim.Anim(days[:1], scale=4, level="both")
+    zoom_scene = zoom_anim.scene_at(0.0)
+    zoom_frame = zoom_anim.frame(0)
+    same = []
+    for i, lvl in enumerate(zoom_anim.shown):
+        view = zoom_anim.map_view(zoom_scene, lvl, zoom_anim.scale, 0, 0,
+                                  zoom_anim.w, zoom_anim.w, 0)
+        part = zoom_frame.crop((i * zoom_anim.w * zoom_anim.scale,
+                                zoom_anim.header_h,
+                                (i + 1) * zoom_anim.w * zoom_anim.scale,
+                                zoom_anim.header_h
+                                + zoom_anim.w * zoom_anim.scale))
+        same.append(view.tobytes() == part.tobytes())
+    check("[%s] 3j. кусок карты в масштабе кадра = кадр пиксель в пиксель" % tag,
+          all(same), "уровней %d: %s" % (len(same), same))
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
     check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
           % tag,
