@@ -1,7 +1,7 @@
 {
- "cell": 32,
- "cell_height": 32,
- "cell_width": 32,
+ "anchor": "bottom-center",
+ "cell_height": 63,
+ "cell_width": 54,
  "count": 186,
  "files": {
   "0": "Avwpike.png",

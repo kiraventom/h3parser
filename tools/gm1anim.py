@@ -108,10 +108,17 @@ RES_ICON_DIR = os.path.join(DATA_DIR, "res_icons")
 # таблицами в одну строку: клетка нужного вида берётся по id.
 ART_ICON_DIR = os.path.join(DATA_DIR, "art_icons")
 UNITS_MAP_PATH = os.path.join(DATA_DIR, "units_map.png")
+UNITS_MAP_JSON = os.path.join(DATA_DIR, "units_map.json")
 UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
 HERO_PORTRAITS_PATH = os.path.join(DATA_DIR, "hero_portraits.png")
 HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
-UNITS_MAP_CELL = 32              # клетка таблицы «существо на карте»
+# свиток заклинания: клетка = заклинание, которое в нём лежит. В игре на свитке
+# нарисовано его заклинание, а иконки «свиток с заклинанием N» в выгрузке вики
+# нет — вместо неё берём спрайт заклинания из того же спрайтпака (Spellbon.png)
+SPELL_SCROLL_PATH = os.path.join(DATA_DIR, "spell_scroll.png")
+SPELL_SCROLL_JSON = os.path.join(DATA_DIR, "spell_scroll.json")
+SCROLL_ARTIFACT = 1             # id артефакта «Spell Scroll» в сейве
+UNITS_MAP_CELL = (32, 32)        # запасная клетка таблицы «существо на карте»
 PORTRAIT_SIZE = (58, 64)         # портрет существа/героя, как в игре
 
 # тип шахты в сейве (u8) -> ресурс; проверено составом: 12 дерева/12 руды,
@@ -215,6 +222,7 @@ def resource_icon(name, size):
 # строке — это один PNG, а не 167 файлов.
 _ATLASES = {}
 _SPRITES = {}
+_CELLS = {}                      # ключ -> (ширина, высота) клетки таблицы
 
 
 def _atlas(path):
@@ -227,31 +235,34 @@ def _atlas(path):
     return _ATLASES[path]
 
 
-def _scaled(img, size):
+def _scaled(img, size, crisp=False):
     """Вписать картинку в квадрат size с сохранением пропорций.
 
-    Увеличение — только NEAREST: спрайты карты и иконки — пиксельная графика,
-    и LANCZOS на увеличении размывает её в «мыло» (видно при зуме карты).
-    Уменьшение — LANCZOS: там сглаживание как раз полезно.
+    `crisp` — пиксельная графика карты: её нельзя сглаживать ни на увеличении,
+    ни на уменьшении. Окно-плеер тянет готовый кадр при зуме без сглаживания
+    (`SmoothPixmapTransform` выключен), и LANCZOS-«мыло» в кадре после этого
+    выглядело как спрайты в разы мельче оригинала. Иконки в окне героя и
+    портреты не зумятся и там LANCZOS остаётся — он там как раз полезен.
     """
     if img is None:
         return None
     if img.width == size and img.height == size:
         return img
     k = min(size / float(img.width), size / float(img.height))
-    resample = Image.NEAREST if k > 1.0 else Image.LANCZOS
+    resample = (Image.NEAREST if (crisp or k > 1.0) else Image.LANCZOS)
     return img.resize((max(1, int(round(img.width * k))),
                        max(1, int(round(img.height * k)))), resample)
 
 
-def _atlas_cell(path, index, cell, size):
+def _atlas_cell(path, index, cell, size, crisp=False):
     """Клетка `index` из таблицы `path`, вписанная в квадрат `size`.
 
     `cell` — (ширина, высота) клетки: у портретов это 58×64, у спрайтов на
-    карте — 32×32, и перепутать их нельзя, иначе у портрета срежется низ.
+    карте — (cell_width, cell_height) из `units_map.json`, и перепутать их
+    нельзя, иначе у портрета срежется низ.
     """
     cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
-    key = (path, index, cell_w, cell_h, size)
+    key = (path, index, cell_w, cell_h, size, crisp)
     if key in _SPRITES:
         return _SPRITES[key]
     sheet = _atlas(path)
@@ -262,34 +273,69 @@ def _atlas_cell(path, index, cell, size):
         bbox = sprite.split()[3].getbbox()
         if bbox:
             sprite = sprite.crop(bbox)
-        sprite = _scaled(sprite, size)
+        sprite = _scaled(sprite, size, crisp)
     _SPRITES[key] = sprite
     return sprite
 
 
-def artifact_icon(aid, size):
+def artifact_icon(aid, size, sub=-1, crisp=False):
     """Иконка артефакта по id из сейва, вписанная в квадрат `size`.
 
+    У свитка заклинания (`aid == 1`) иконка зависит от `sub` — id заклинания,
+    которое в нём лежит: на свитке рисуется именно оно (`data/spell_scroll.*`).
     None — если id неизвестен (HotA-артефакты, которых нет в выгрузке вики)
     или файла нет: вызывающий рисует прежний векторный значок.
     """
-    key = ("art", aid, size)
+    key = ("art", aid, size, sub if aid == SCROLL_ARTIFACT else None, crisp)
     if key in _SPRITES:
         return _SPRITES[key]
     icon = None
-    if aid is not None and aid >= 0:
+    if aid == SCROLL_ARTIFACT and sub is not None and sub >= 0:
+        icon = _atlas_cell(SPELL_SCROLL_PATH, sub, spell_scroll_cell(), size,
+                           crisp)
+    if icon is None and aid is not None and aid >= 0:
         try:
             icon = Image.open(os.path.join(ART_ICON_DIR, "%s.png" % int(aid)))
-            icon = _scaled(icon.convert("RGBA"), size)
+            icon = _scaled(icon.convert("RGBA"), size, crisp)
         except (OSError, ValueError):
             icon = None
     _SPRITES[key] = icon
     return icon
 
 
+def _json_cell(path, fallback):
+    """(ширина, высота) клетки таблицы из её json-описания."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+        return (int(meta["cell_width"]), int(meta["cell_height"]))
+    except (OSError, ValueError, KeyError):
+        return fallback
+
+
+def units_map_cell():
+    """Клетка таблицы «существо на карте» (размер — из `units_map.json`)."""
+    if "units_map" not in _CELLS:
+        _CELLS["units_map"] = _json_cell(UNITS_MAP_JSON, UNITS_MAP_CELL)
+    return _CELLS["units_map"]
+
+
+def spell_scroll_cell():
+    """Клетка таблицы «свиток с заклинанием» (из `spell_scroll.json`)."""
+    if "spell_scroll" not in _CELLS:
+        _CELLS["spell_scroll"] = _json_cell(SPELL_SCROLL_JSON, (58, 64))
+    return _CELLS["spell_scroll"]
+
+
 def creature_map_icon(cid, size):
-    """Существо на карте (первый кадр спрайта) по id из сейва."""
-    return _atlas_cell(UNITS_MAP_PATH, cid, UNITS_MAP_CELL, size)
+    """Существо на карте (первый кадр спрайта) по id из сейва.
+
+    `crisp=True`: спрайт — пиксельная графика карты, сглаживать его нельзя,
+    иначе на зуме видно мыло. Возвращённый спрайт прижат `низ-по-центру`
+    к клетке — так его и надо вставлять в кадр.
+    """
+    return _atlas_cell(UNITS_MAP_PATH, cid, units_map_cell(), size,
+                       crisp=True)
 
 
 def creature_portrait(cid, size):
@@ -954,8 +1000,11 @@ class Anim:
                 # пронумерован не по id и в паре мест без спрайтов).
                 # Порог 3, а не MARKER_MIN_R: картинка читается мельче цифры,
                 # поэтому иконки видны уже при 4 px на клетку (ролик по умолчанию)
+                # `crisp` и 1:1: это пиксельная графика карты — на зуме окно
+                # тянет её без сглаживания, так что LANCZOS-«мыло» в кадре
+                # превращалось в спрайты в разы мельче оригинала
                 icon = (artifact_icon(a.get("artifact"),
-                                      max(8, int(round(s * 2.0))))
+                                      max(8, int(round(s * 2.0))), crisp=True)
                         if r >= 3 else None)
                 if icon is not None:
                     frame.paste(icon, (cx - icon.width // 2,
@@ -979,6 +1028,9 @@ class Anim:
                                           max(9, int(round(s * 2.3))))
                         if r >= 3 else None)
                 if icon is not None:
+                    # значок крупнее клетки (2.3 s), поэтому вставляем его по
+                    # центру клетки; привязка «низ по центру» осталась в самой
+                    # таблице — она нужна, если спрайт рисовать 1:1, как в игре
                     frame.paste(icon, (cx - icon.width // 2,
                                        cy - icon.height // 2), icon)
                     continue

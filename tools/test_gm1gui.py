@@ -641,6 +641,41 @@ def test_corpus(label, folder):
     check("%s: у вторичного навыка есть подпись справа от иконки" % label,
           not texts, "без текста: %s" % (texts[:2],))
 
+    # 4. опыт и мана — там, где они в окне героя из игры: опыт в левой
+    #    колонке второй строки, мана — в правой колонке той же строки.
+    #    Раньше опыт стоял на месте специализации, а мана — на месте опыта.
+    no_vals = dict(base)
+    no_vals["experience"] = None
+    no_vals["mana"] = None
+    with_vals = dict(no_vals)
+    with_vals["experience"] = 12345
+    with_vals["mana"] = 60
+    diff = ImageChops.difference(win.hero_window(no_vals).convert("RGB"),
+                                 win.hero_window(with_vals).convert("RGB"))
+    exp_part = diff.crop((0, win.EXP_SLOT[1], win.MANA_SLOT[0],
+                          win.EXP_SLOT[1] + 44)).getbbox()
+    mana_part = diff.crop((win.MANA_SLOT[0], win.MANA_SLOT[1], 320,
+                           win.MANA_SLOT[1] + 44)).getbbox()
+    spec_row = diff.crop((0, win.SPEC_SLOT[1], 320,
+                          win.SPEC_SLOT[1] + 44)).getbbox()
+    check("%s: опыт слева, мана справа, на месте специализации пусто" % label,
+          exp_part is not None and mana_part is not None and spec_row is None,
+          "опыт %s, мана %s, специализация %s" % (exp_part, mana_part, spec_row))
+
+    # 5. у маны есть максимум: 10×знания, дальше множитель Intelligence
+    #    (HotA: 20/35/50 % — у Кейтлин со Expert и знаниями 20 в 323.GM1
+    #    ровно 300 маны, то есть 20×10×1.5)
+    mm = win.max_mana
+    check("%s: максимум маны = 10×знания × Intelligence" % label,
+          mm({"prim": [1, 1, 1, 20]}) == 200
+          and mm({"prim": [1, 1, 1, 20],
+                  "skills": [{"id": 24, "level": "Basic"}]}) == 240
+          and mm({"prim": [1, 1, 1, 20],
+                  "skills": [{"id": 24, "level": "Advanced"}]}) == 270
+          and mm({"prim": [1, 1, 1, 20],
+                  "skills": [{"id": 24, "level": "Expert"}]}) == 300,
+          "200 / 240 / 270 / 300")
+
     # наведение мышью реально показывает окно, а не текст
     point = hero_item["rect"].center()
     screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),

@@ -170,8 +170,8 @@ def run_corpus(label, saves_dir):
              mon_icon.size if mon_icon else None))
     saved = (gm1anim.artifact_icon, gm1anim.creature_map_icon)
     try:
-        gm1anim.artifact_icon = lambda _aid, _size: None
-        gm1anim.creature_map_icon = lambda _cid, _size: None
+        gm1anim.artifact_icon = lambda _aid, _size, **_kw: None
+        gm1anim.creature_map_icon = lambda _cid, _size, **_kw: None
         gm1anim._SPRITES.clear()
         no_icons = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
     finally:
@@ -182,6 +182,36 @@ def run_corpus(label, saves_dir):
           hashlib.md5(no_icons.tobytes()).hexdigest()
           != hashlib.md5(frames[-1].tobytes()).hexdigest(),
           "кадр со спрайтами и без них различается")
+    # 3h. спрайты существ на карте — нативного размера (не вписаны в 32×32),
+    # и Titan (41) с Arch Devil (49) не «чёрные квадраты»: первый кадр полосы
+    # режется по телу, а не по прозрачным колонкам (тень соседнего кадра
+    # смыкается с телом, и наивная нарезка брала от кадра одну колонку).
+    sheet = gm1anim._atlas(gm1anim.UNITS_MAP_PATH)
+    cell_w, cell_h = gm1anim.units_map_cell()
+    bad_cells = []
+    for cid in (41, 49):
+        cell = sheet.crop((cid * cell_w, 0, (cid + 1) * cell_w, cell_h))
+        colors = cell.getcolors(cell_w * cell_h) or []
+        opaque = sum(n for n, c in colors if c[3] > 0)
+        dark = sum(n for n, c in colors if c[3] > 0 and max(c[:3]) < 45)
+        area = float(cell_w * cell_h)
+        if opaque / area > 0.9 or dark > 0.6 * max(1, opaque):
+            bad_cells.append(cid)
+    check("[%s] 3h. спрайты на карте нативного размера, Titan не чёрный" % tag,
+          cell_w >= 40 and cell_h >= 40 and not bad_cells,
+          "клетка %d×%d, чёрные: %s" % (cell_w, cell_h, bad_cells))
+
+    # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
+    # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)
+    scroll_shield = gm1anim.artifact_icon(1, 38, 27)
+    scroll_clone = gm1anim.artifact_icon(1, 38, 65)
+    scroll_plain = gm1anim.artifact_icon(1, 38)
+    check("[%s] 3i. у свитка на иконке своё заклинание" % tag,
+          None not in (scroll_shield, scroll_clone, scroll_plain)
+          and scroll_shield.tobytes() != scroll_clone.tobytes()
+          and scroll_shield.tobytes() != scroll_plain.tobytes(),
+          "Shield %s, Clone %s, без заклинания %s"
+          % (scroll_shield.size, scroll_clone.size, scroll_plain.size))
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
     check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
           % tag,
