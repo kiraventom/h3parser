@@ -51,6 +51,19 @@ TILE_FIXED = 22          # Tile без списка objects_to_render
 TILE_RENDER_ENTRY = 4    # { object_idx:u16, tile_coordinates:u8, z_buffer:u8 }
 MAX_RENDER = 64
 
+# Tile+6 и Tile+7 — два байта флагов. В docs/SAVE_FORMAT.md они описаны как
+# «flags u8[2]», но смысл битов удалось установить (см. §5): +6 — зеркала и
+# анимация, +7 — доступ. Бит 0 второго байта и есть «в эту клетку нельзя
+# войти»: на 6 сейвах он не стоит ни на одной клетке дороги, ни под одним
+# героем и ни на одной клетке-входе объекта (бит 4 того же байта).
+TILE_MIRROR_OFF = 6
+TILE_ACCESS_OFF = 7
+TILE_ACCESS_BLOCKED = 0x01      # непроходимая клетка
+TILE_ACCESS_WATER_EDGE = 0x02   # клетка у воды (борт корабля)
+TILE_ACCESS_ENTRANCE = 0x10     # клетка-вход объекта: сюда встаёт герой
+TILE_MIRROR_CAN_DIG = 0x40      # здесь можно копать Грааль
+TILE_MIRROR_ANIMATED = 0x80     # анимированный террейн
+
 TOWN_FIXED = 567         # запись города HotA без имени (382 по спеке 42.2 + 185)
 TOWN_NAME_OFF = 70       # u16 длина имени от начала записи
 TOWN_NAME_AT = 72        # сами байты имени
@@ -244,6 +257,29 @@ def find_tiles_start(raw, count_off, ncells):
 def tiles_terrain(raw, offs):
     """Значения terrain_type по клеткам (по одной на запись Tile)."""
     return [raw[o] for o in offs]
+
+
+def tiles_blocked(res):
+    """Непроходимые клетки уровня: 1 байт на клетку (1 — войти нельзя).
+
+    Источник — флаг доступа в самой записи Tile (`+7`, бит 0x01). Это не
+    догадка по объектам, а то, что игра положила в сейв: маска уже учитывает
+    и декор (деревья, горы), и скалы, и воду. Проверка — `test_gm1map.py`, п.22:
+    ни одна клетка дороги, ни один герой и ни одна клетка-вход не попадают
+    в непроходимые.
+
+    Клетки лежат подряд, как и записи Tile: сначала уровень 0 (w²), потом 1.
+    """
+    raw = res["raw"]
+    return bytes(1 if raw[o + TILE_ACCESS_OFF] & TILE_ACCESS_BLOCKED else 0
+                 for o in res["tiles"]["offsets"])
+
+
+def tiles_entrances(res):
+    """Клетки-входы объектов (флаг 0x10): сюда встаёт герой, чтобы посетить."""
+    raw = res["raw"]
+    return bytes(1 if raw[o + TILE_ACCESS_OFF] & TILE_ACCESS_ENTRANCE else 0
+                 for o in res["tiles"]["offsets"])
 
 
 # ---------------------------------------------------------------------------

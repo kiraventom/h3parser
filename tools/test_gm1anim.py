@@ -147,14 +147,49 @@ def run_corpus(label, saves_dir):
     plain = gm1anim.Anim(days, scale=4, show=()).frame(len(days) - 1)
     only_art = gm1anim.Anim(days, scale=4, show=("artifacts",)).frame(len(days) - 1)
     only_mon = gm1anim.Anim(days, scale=4, show=("monsters",)).frame(len(days) - 1)
+    only_obs = gm1anim.Anim(days, scale=4, show=("obstacles",)).frame(len(days) - 1)
+    no_obs = gm1anim.Anim(days, scale=4,
+                          show=("artifacts", "monsters")).frame(len(days) - 1)
     hashes = {hashlib.md5(img.tobytes()).hexdigest()
-              for img in (plain, only_art, only_mon, frames[-1])}
-    check("[%s] 3e. слои артефактов/монстров включаются и выключаются" % tag,
-          len(hashes) == 4
+              for img in (plain, only_art, only_mon, only_obs, frames[-1])}
+    check("[%s] 3e. слои препятствий/артефактов/монстров включаются и выключаются"
+          % tag,
+          len(hashes) == 5
           and gm1anim.parse_layers("artifacts,monsters") == {"artifacts", "monsters"}
           and gm1anim.parse_layers("none") == set()
-          and gm1anim.parse_layers(" monsters ") == {"monsters"},
-          "четыре разных кадра, --show разбирается")
+          and gm1anim.parse_layers(" monsters ") == {"monsters"}
+          and gm1anim.parse_layers("obstacles") == {"obstacles"},
+          "пять разных кадров, --show разбирается")
+    # Препятствия — из самого сейва (Tile+7, бит 0) и ровно в цвет #AA000000:
+    # пиксель непроходимой клетки = террейн, на треть затемнённый. Смотрим
+    # на подложку (`_terrain_image`), а не на кадр: в кадре поверх могут
+    # оказаться значки объектов.
+    blocked = days[0]["blocked"]
+    same_blocked = all(day["blocked"] == blocked for day in days)
+    w = days[0]["map_size"]
+    scale = 4
+    idx = None
+    for i in range(w * w):                 # ищем непроходимую клетку 0-го уровня
+        if blocked[i]:
+            idx = i
+            break
+    ok_near = False
+    got_on = got_off = None
+    if idx is not None:
+        img_on = gm1anim.Anim(days, scale=scale, show=("obstacles",)) \
+            ._terrain_image(0)
+        img_off = gm1anim.Anim(days, scale=scale, show=())._terrain_image(0)
+        px = ((idx % w) * scale + scale // 2, (idx // w) * scale + scale // 2)
+        got_on, got_off = img_on.getpixel(px), img_off.getpixel(px)
+        base = gm1anim.TERRAIN_COLORS.get(days[0]["terrain"][idx], (0, 0, 0))
+        want = tuple(int(round(c * (1 - 0xAA / 255.0))) for c in base)
+        ok_near = (all(abs(a - b) <= 2 for a, b in zip(got_off, base))
+                   and all(abs(a - b) <= 2 for a, b in zip(got_on, want)))
+    check("[%s] 3e2. непроходимые клетки затемняются полупрозрачным чёрным"
+          % tag,
+          same_blocked and ok_near,
+          "клеток %d из %d, слой %s без слоя %s"
+          % (sum(blocked), len(blocked), got_on, got_off))
     # значки слоёв — спрайтами: у артефактов иконка из инвентаря, у монстров
     # первый кадр спрайта с карты. Проверяем две вещи: файлы читаются и кадр
     # меняется, если иконок нет (то есть слой рисуется именно ими, а не
@@ -216,6 +251,42 @@ def run_corpus(label, saves_dir):
     check("[%s] 3h. спрайты на карте нативного размера, Titan не чёрный" % tag,
           cell_w >= 40 and cell_h >= 40 and not bad_cells,
           "клетка %d×%d, чёрные: %s" % (cell_w, cell_h, bad_cells))
+
+    # 3h2. герои и города — спрайтами из таблиц `hero_map.png` и
+    # `town_sprites.png`. Клетка героя — класс (`hero_class`), клетка города —
+    # имя дефа из сейва (тот, что нарисовала игра: форт/цитадель/замок).
+    hero_spr = gm1anim.hero_map_sprite(0, 0.5)
+    hero_spr_big = gm1anim.hero_map_sprite(0, 1.0)
+    hero_classes = sorted({h["hero_class"] for day in days
+                           for h in day["heroes"] if h["hero_class"]})
+    hero_drawn = [c for c in hero_classes
+                  if gm1anim.hero_map_sprite(c, 0.5) is not None]
+    town_defs = sorted({t["sprite"] for day in days for t in day["towns"]
+                        if t.get("sprite")})
+    town_drawn = [d for d in town_defs
+                  if gm1anim.town_map_sprite(d, 0.5) is not None]
+    check("[%s] 3h2. герои и города рисуются спрайтами" % tag,
+          hero_spr is not None and hero_spr_big is not None
+          and hero_spr_big.width >= 2 * hero_spr.width - 1
+          and gm1anim.hero_map_sprite(99, 0.5) is None
+          and len(hero_drawn) >= 1 and len(town_drawn) >= 1,
+          "герой %s (классы %s → %s), города %d из %d"
+          % (hero_spr.size if hero_spr else None, hero_classes, hero_drawn,
+             len(town_drawn), len(town_defs)))
+    # без этих спрайтов рисуются прежние кружки и квадраты
+    saved = (gm1anim.hero_map_sprite, gm1anim.town_map_sprite)
+    try:
+        gm1anim.hero_map_sprite = lambda _cls, _k: None
+        gm1anim.town_map_sprite = lambda _name, _k: None
+        gm1anim._SPRITES.clear()
+        no_units = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+    finally:
+        gm1anim.hero_map_sprite, gm1anim.town_map_sprite = saved
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h3. без спрайтов герой — кружок, город — квадрат" % tag,
+          hashlib.md5(no_units.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          "кадр со спрайтами и без них различается")
 
     # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
     # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)
