@@ -550,6 +550,33 @@ def run_corpus(label, saves_dir):
           and with_ghosts.tobytes() != without_ghosts.tobytes(),
           "исчезло по дням: %s" % ghost_counts)
 
+    # 3h17. число существ — мелким белым текстом под спрайтом; на мелком
+    # масштабе его нет (там вместо спрайтов точка)
+    saved_count = gm1anim.Anim._paste_count
+    try:
+        big_with = gm1anim.Anim(days, scale=BIG).frame(0)
+        gm1anim.Anim._paste_count = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        big_without = gm1anim.Anim(days, scale=BIG).frame(0)
+        # обратно именно staticmethod: у класса это обычная функция, и без
+        # обёртки она станет методом, которому передаётся ещё и self
+        gm1anim.Anim._paste_count = staticmethod(saved_count)
+        gm1anim._SPRITES.clear()
+        small_with = gm1anim.Anim(days, scale=4).frame(0)
+        gm1anim.Anim._paste_count = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        small_without = gm1anim.Anim(days, scale=4).frame(0)
+    finally:
+        gm1anim.Anim._paste_count = staticmethod(saved_count)
+        gm1anim._SPRITES.clear()
+    counts = [m["count"] for day in days for m in day["monsters"] if m.get("count")]
+    check("[%s] 3h17. число существ под спрайтом, на мелком масштабе — нет" % tag,
+          bool(counts)
+          and big_with.tobytes() != big_without.tobytes()
+          and small_with.tobytes() == small_without.tobytes(),
+          "отрядов с числом %d, крупный кадр меняется, мелкий — нет"
+          % len(counts))
+
     # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
     # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)
     scroll_shield = gm1anim.artifact_icon(1, 38, 27)
