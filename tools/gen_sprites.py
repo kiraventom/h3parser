@@ -10,6 +10,8 @@
   Sod-sprites-portraitsLarge.png  портреты существ 58×64   -> data/units_portraits.png
   UnitsMap/<замок>/Avw*.png       существа на карте        -> data/units_map.png
                                   (первый кадр как есть)
+  Mini_Portrait_<существо>.png   существа Bulwark 32×32   -> data/units_map.png
+                                  (карточных спрайтов у вики нет)
   Spellbon.png                    свиток с заклинанием     -> data/spell_scroll.png
                                   (клетка = id заклинания)
   Portraits/Hpl<idx><class>.png   портреты героев 58×64    -> data/hero_portraits.png
@@ -111,12 +113,21 @@ UNITS_MAP = {
     171: "hbom", 172: "mech", 173: "engn", 174: "almb", 175: "almd",
     176: "auto", 177: "auth", 178: "worm", 179: "olgo", 180: "guns",
     181: "bhun", 182: "coatl", 183: "radc", 184: "dred", 185: "jugg",
+    # Bulwark (Кронверк, HotA 1.8). Спрайтов на карте у вики нет вообще —
+    # ни страницы UnitsMap/bulwark, ни adventure map webp на страницах
+    # существ, поэтому взяты их **мини-портреты** (`Mini_Portrait_<существо>.png`,
+    # те, что игра показывает по правой кнопке мыши: 32×32). Они мельче
+    # остальных спрайтов на карте (те 46×60) — так и задумано, см. data/README.
+    186: "kobold", 187: "kobold_foreman", 188: "mountain_ram", 189: "argali",
+    190: "snow_elf", 191: "steel_elf", 192: "yeti", 193: "yeti_runemaster",
+    194: "shaman", 195: "great_shaman", 196: "mammoth", 197: "war_mammoth",
+    198: "jotunn", 199: "jotunn_warlord",
 }
 
 # файл на вики -> каталог страницы UnitsMap
 UNITS_MAP_DIRS = ("castle", "rampart", "tower", "inferno", "necropolis",
                   "dungeon", "stronghold", "fortress", "conflux", "cove",
-                  "factory", "neutral")
+                  "factory", "neutral", "bulwark")
 
 # --- герои ------------------------------------------------------------------
 # hero_id = 8 * номер_класса + номер_в_классе. Классы базовой игры и Conflux
