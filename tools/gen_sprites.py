@@ -119,6 +119,72 @@ FLAG_CELL = (13, 20)
 RUNES_SKILL = 29
 RUNES_LEVELS = ("Basic", "Advanced", "Expert")
 
+# --- жилища и важные объекты ------------------------------------------------
+# Клетка таблицы — имя дефа из сейва (`avgpike0`, `avxbnk60`), как у городов:
+# в записи объекта лежит ровно тот .def, который нарисовала игра, поэтому
+# подставлять что-то по типу объекта не нужно.
+DWELLING_DIR = "dwellings"
+OBJECT_DIR = "objects"
+# Какие объекты считаются важными: сокровищницы с охраной (дефы avxbnk10…90),
+# утопия драконов и «качалки» — здания, которые навсегда поднимают статы
+# героя. Имена английские (по ним объект узнаётся на вики) и русские (их
+# показывает подсказка в плеере).
+OBJECT_NAMES = {
+    "avxbnk10": ("Cyclops Stockpile", "склады циклопов"),
+    "avxbnk20": ("Dwarven Treasury", "сокровищница гномов"),
+    "avxbnk30": ("Griffin Conservatory", "заповедник грифонов"),
+    "avxbnk40": ("Imp Cache", "тайник импов"),
+    "avxbnk50": ("Medusa Stores", "кладовые медуз"),
+    "avxbnk60": ("Naga Bank", "нага-банк"),
+    "avxbnk70": ("Dragon Fly Hive", "улей змеиных мух"),
+    "avxbnk80": ("Wolf Raider Picket", "волчий пикет"),
+    "avxbnk90": ("Experimental Shop", "экспериментальная мастерская"),
+    "avsutop0": ("Dragon Utopia", "утопия драконов"),
+    "avsutopw": ("Dragon Utopia (snow)", "утопия драконов (снег)"),
+    "avslibr0": ("Library of Enlightenment", "библиотека Просвещения"),
+    "avslibs0": ("Library of Enlightenment (snow)",
+                 "библиотека Просвещения (снег)"),
+    "avsaxis0": ("Star Axis", "звёздная ось"),
+    "avsuniv0": ("University", "университет"),
+    "avsgrdn0": ("Garden of Revelation", "сад Откровения"),
+    "avswar20": ("School of War", "школа войны"),
+    "avsschm0": ("School of Magic", "школа магии"),
+    "avsschm1": ("School of Magic (2)", "школа магии (вариант 2)"),
+    "avsarna0": ("Arena", "арена"),
+    "avsmerc0": ("Mercenary Camp", "лагерь наёмников"),
+    "avsmarl": ("Marletto Tower", "башня Марлетто"),
+    "avxtrek0": ("Tree of Knowledge", "древо знаний"),
+    "avsclvd0": ("Colosseum of the Magi", "колизей магов"),
+    "avsclvg0": ("Colosseum of the Magi (grass)",
+                 "колизей магов (трава)"),
+    "avsclvs0": ("Colosseum of the Magi (snow)",
+                 "колизей магов (снег)"),
+}
+# Категории: сокровищница с охраной, утопия драконов, «качалка».
+BANK_DEFS = ("avxbnk10", "avxbnk20", "avxbnk30", "avxbnk40", "avxbnk50",
+             "avxbnk60", "avxbnk70", "avxbnk80", "avxbnk90")
+UTOPIA_DEFS = ("avsutop0", "avsutopw")
+
+# --- иконки «просмотра мира» (VwSymbol.def) --------------------------------
+# В игре на каждого игрока приходится по 12 иконок (`EWorldViewIcon` из VCMI):
+# 0 город, 1 герой, 2 артефакт, 3 телепорт, 4 врата, 5–11 шахты по ресурсам.
+# На вики (полоса `Vwsymbol.png`) лежат восемь наборов — по цветам игроков
+# (0 красный … 7 розовый), но в наборе первого цвета иконки идут с артефактом,
+# телепортом и вратами (19 штук), а в остальных — только город, герой и семь
+# шахт (11 штук). Нужные нам иконки есть в любом наборе, поэтому таблица —
+# 9 иконок на игрока: город, герой и семь шахт.
+VWSYMBOL_FILE = "Vwsymbol.png"
+VWSYMBOL_PITCH = 20             # шаг иконки в полосе вики, px
+VWSYMBOL_SRC_H = 16             # высота полосы вики = половина кадра 32×32
+VWSYMBOL_ICONS = ("town", "hero", "mine_wood", "mine_mercury", "mine_ore",
+                  "mine_sulfur", "mine_crystal", "mine_gem", "mine_gold")
+VWSYMBOL_PER_PLAYER = len(VWSYMBOL_ICONS)
+VWSYMBOL_PLAYERS = 8            # на вики лежат только цвета игроков
+VWSYMBOL_CELL = 16              # размер клетки в готовой таблице
+# Где иконки лежат внутри набора: в первом (19 иконок) — после города и героя
+# идут артефакт, телепорт и врата; в остальных (11 иконок) шахты идут сразу.
+VWSYMBOL_MINE_OFFSET = (5, 2)   # (набор первого цвета, остальные)
+
 # --- существа на карте ------------------------------------------------------
 # id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
 # Имена файлов в игре сокращены (`pike` — Pikeman, `hcrs` — Archer, `dfir` —
@@ -320,6 +386,77 @@ def save(img, path):
     return path
 
 
+def sprite_frame(path):
+    """Первый кадр спрайта объекта, обрезанный по альфе.
+
+    На вики объекты лежат по-разному: одни одним кадром, другие — полосой
+    анимации (флаг машет, дым идёт). Границу первого кадра даёт первая
+    полностью прозрачная колонка; если прозрачных колонок нет (тень соседних
+    кадров смыкается), шаг берётся из ширины файла — она делится нацело на
+    ширину кадра (96, 128, 160, 192, 224, 256).
+    """
+    im = Image.open(path).convert("RGBA")
+    w, h = im.size
+    alpha = im.split()[3]
+    px = alpha.load()
+    pitch = w
+    for x in range(w):
+        if all(px[x, y] == 0 for y in range(h)):
+            pitch = x + 1
+            break
+    else:
+        for size in (96, 128, 160, 192, 224, 256, 320):
+            if w % size == 0 and w // size > 0:
+                pitch = size
+                break
+    frame = im.crop((0, 0, min(pitch, w), h))
+    bbox = frame.split()[3].getbbox()
+    if not bbox:
+        return None
+    return frame.crop(bbox)
+
+
+def flag_anchor(frame):
+    """Точка крепления флага на спрайте — верх «пустого древка».
+
+    В игре флаг — отдельный спрайт, а древко под него нарисовано на самом
+    объекте: тонкий вертикальный выступ сверху. Ищем самую верхнюю узкую
+    (≤ 4 px) полоску содержимого и берём её центр; если сверху сразу широкая
+    крыша или скала — берём центр верхней строки спрайта. Возвращает
+    `(dx, dy)` в пикселях от левого верхнего угла спрайта.
+    """
+    alpha = frame.split()[3]
+    bbox = alpha.getbbox()
+    if not bbox:
+        return None
+    x0, y0, x1, y1 = bbox
+    px = alpha.load()
+    limit = y0 + max(4, int((y1 - y0) * 0.35))
+    top_run = None
+    for y in range(y0, limit):
+        runs, start = [], None
+        for x in range(x0, x1):
+            if px[x, y] and start is None:
+                start = x
+            elif not px[x, y] and start is not None:
+                runs.append((start, x - 1))
+                start = None
+        if start is not None:
+            runs.append((start, x1 - 1))
+        if not runs:
+            continue
+        if top_run is None:
+            top_run = (runs[0], y)       # верхняя строка спрайта
+        thin = [r for r in runs if r[1] - r[0] <= 3]
+        if thin:
+            best = thin[0]
+            return ((best[0] + best[1]) // 2 - x0, y - y0)
+    if top_run is None:
+        return ((x1 - x0) // 2, 2)
+    runs, y = top_run
+    return ((runs[0] + runs[1]) // 2 - x0, y - y0)
+
+
 # ---------------------------------------------------------------------------
 # сборка
 # ---------------------------------------------------------------------------
@@ -496,12 +633,22 @@ def build_hero_map(raw):
         frames[hid] = frame
     if missing:
         print("нет спрайтов героев: классы %s" % missing)
+    if not frames:
+        # листов `AdventureHero` нет в сырье — берём уже собранную таблицу
+        # `data/hero_map.png` и пересчитываем только якоря флагов
+        return _hero_map_anchors_from_png()
     cell_w = max(f.width for f in frames.values())
     cell_h = max(f.height for f in frames.values())
     out = Image.new("RGBA", (cell_w * HERO_MAP_CLASSES, cell_h), (0, 0, 0, 0))
+    anchors = {}
     for hid, frame in frames.items():
         out.paste(frame, (hid * cell_w + (cell_w - frame.width) // 2,
                           cell_h - frame.height), frame)
+        # герой рисуется целой клеткой — якорь тоже в координатах клетки
+        anchor = flag_anchor(frame)
+        if anchor:
+            anchors[hid] = [anchor[0] + (cell_w - frame.width) // 2,
+                            anchor[1] + cell_h - frame.height]
     save(out, os.path.join(DATA, "hero_map.png"))
     with open(os.path.join(DATA, "hero_map.json"), "w", encoding="utf-8") as fh:
         json.dump({"cell_width": cell_w, "cell_height": cell_h,
@@ -512,12 +659,52 @@ def build_hero_map(raw):
                              " и .../AdventureHero/factory",
                    "files": {str(k): os.path.basename(hero_sheet(k, raw) or "")
                              for k in sorted(frames)},
+                   "flag_anchors": anchors,
+                   "flag_anchor_note": "класс -> [dx, dy]: над головой героя, "
+                                       "где в игре висит его флаг",
                    "note": "кадр — третий в листе (герой на коне боком); "
                            "направление и вариант (b/без b) не важны"},
                   fh, ensure_ascii=False, indent=1, sort_keys=True)
         fh.write("\n")
     return "спрайты героев: %d классов, клетка %d×%d" % (
         len(frames), cell_w, cell_h)
+
+
+def _hero_map_anchors_from_png():
+    """Пересчитать якоря флагов героев по готовой таблице `hero_map.png`.
+
+    Нужно, когда листов `AdventureHero` в сырье нет (их скачивание — самый
+    тяжёлый шаг выгрузки): таблица уже лежит в `data/`, и якоря считаются
+    прямо по её клеткам.
+    """
+    png = os.path.join(DATA, "hero_map.png")
+    meta_path = os.path.join(DATA, "hero_map.json")
+    try:
+        sheet = Image.open(png).convert("RGBA")
+        with open(meta_path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError):
+        print("нет таблицы героев (data/hero_map.png) — якоря не считаны")
+        return "спрайты героев: без изменений"
+    cell_w = int(meta.get("cell_width") or sheet.height)
+    cell_h = int(meta.get("cell_height") or sheet.height)
+    anchors = {}
+    for cls in range(sheet.width // cell_w):
+        cell = sheet.crop((cls * cell_w, 0, (cls + 1) * cell_w, cell_h))
+        bbox = cell.split()[3].getbbox()
+        if not bbox:
+            continue
+        anchor = flag_anchor(cell.crop(bbox))
+        if anchor:
+            anchors[cls] = [anchor[0] + bbox[0], anchor[1] + bbox[1]]
+    meta["flag_anchors"] = anchors
+    meta["flag_anchor_note"] = ("класс -> [dx, dy]: над головой героя, где "
+                                "в игре висит его флаг (считано по готовой "
+                                "таблице — листов AdventureHero в сырье не было)")
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "спрайты героев: якоря флагов %d классов" % len(anchors)
 
 
 def town_frame(path):
@@ -586,11 +773,17 @@ def build_town_sprites(raw):
     cell_w = max(f.width for f in frames.values())
     cell_h = max(f.height for f in frames.values())
     out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
-    index = {}
+    index, anchors = {}, {}
     for i, (stem, frame) in enumerate(sorted(frames.items())):
-        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2,
-                          cell_h - frame.height), frame)
+        oy = cell_h - frame.height
+        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), frame)
         index[stem] = i
+        # город рисуется целой клеткой (без обрезки по альфе) — якорь тоже
+        # должен быть в координатах клетки
+        anchor = flag_anchor(frame)
+        if anchor:
+            anchors[stem] = [anchor[0] + (cell_w - frame.width) // 2,
+                            anchor[1] + oy]
     save(out, os.path.join(DATA, "town_sprites.png"))
     with open(os.path.join(DATA, "town_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -599,7 +792,12 @@ def build_town_sprites(raw):
                    "anchor": "bottom-center",
                    "index": "имя дефа города из сейва (нижний регистр, без .def)",
                    "source": "heroes.thelazy.net Extracted/Sprites/"
-                             "AdventureObjects1 (файлы Avc<замок><форт>0.png)",
+                             "AdventureObjects1 и Extracted/Unknown (Factory); "
+                             "файлы Avc<замок><форт>0.png",
+                   "flag_anchors": anchors,
+                   "flag_anchor_note": "dx, dy от левого-верхнего угла "
+                                       "обрезанного спрайта — туда цепляется "
+                                       "флаг владельца (верх пустого древка)",
                    "towns": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
@@ -666,7 +864,7 @@ def build_mines(raw):
     cell_h = max(f.height for f in frames.values())
     total = len(MINE_FILES) * len(MINE_TERRAINS)
     out = Image.new("RGBA", (cell_w * total, cell_h), (0, 0, 0, 0))
-    index = {}
+    index, anchors = {}, {}
     for row, res in enumerate(MINE_FILES):
         index[res] = {}
         for col, terrain in enumerate(MINE_TERRAINS):
@@ -677,6 +875,7 @@ def build_mines(raw):
             x = cell * cell_w + (cell_w - frame.width) // 2
             out.paste(frame, (x, cell_h - frame.height), frame)
             index[res][terrain] = cell
+            anchors[cell] = flag_anchor(frame)
     save(out, os.path.join(DATA, "mine_sprites.png"))
     with open(os.path.join(DATA, "mine_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -688,6 +887,10 @@ def build_mines(raw):
                    "fallback": "grass (если варианта для террейна нет)",
                    "source": "heroes.thelazy.net Extracted/Sprites/"
                              "AdventureObjects2 (файлы Avm*.png)",
+                   "flag_anchors": anchors,
+                   "flag_anchor_note": "клетка -> [dx, dy] от левого-верхнего "
+                                       "угла обрезанного спрайта (верх пустого "
+                                       "древка)",
                    "mines": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
@@ -723,6 +926,194 @@ def build_flags(raw):
                   ensure_ascii=False, indent=1, sort_keys=True)
         fh.write("\n")
     return "флаги: %d по %d×%d" % (count, cw, ch)
+
+
+def build_dwellings(raw):
+    """Жилища на карте: клетка = имя дефа из сейва (`avgpike0`, …).
+
+    Как и у городов, в сейве лежит ровно тот .def, который нарисовала игра,
+    поэтому таблица индексируется именем дефа, а не парой (замок, уровень).
+    Файлы берутся со страниц AdventureObjects1/3 вики — по файлу на деф
+    (у HotA-жилищ, которых на вики нет — Couatl, Dreadnought, Gunslinger, —
+    снимки жилищ с Extracted/Unknown лежат в raw под именем дефа).
+    """
+    src = os.path.join(raw, DWELLING_DIR)
+    if not os.path.isdir(src):
+        print("нет спрайтов жилищ (raw/%s/)" % DWELLING_DIR)
+        return "жилища: 0"
+    frames = {}
+    for name in sorted(os.listdir(src)):
+        if not name.lower().endswith(".png"):
+            continue
+        stem = os.path.splitext(name)[0].lower()
+        frame = sprite_frame(os.path.join(src, name))
+        if frame is not None:
+            frames[stem] = frame
+    if not frames:
+        return "жилища: 0"
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
+    index, anchors = {}, {}
+    for i, (stem, frame) in enumerate(sorted(frames.items())):
+        oy = cell_h - frame.height
+        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), frame)
+        index[stem] = i
+        # город рисуется целой клеткой (без обрезки по альфе) — якорь тоже
+        # должен быть в координатах клетки
+        anchor = flag_anchor(frame)
+        if anchor:
+            anchors[stem] = [anchor[0] + (cell_w - frame.width) // 2,
+                            anchor[1] + oy]
+    save(out, os.path.join(DATA, "dwelling_sprites.png"))
+    with open(os.path.join(DATA, "dwelling_sprites.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "count": len(index),
+                   "anchor": "bottom-center",
+                   "index": "имя дефа жилища из сейва (нижний регистр, без .def)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/"
+                             "AdventureObjects1 и AdventureObjects3, плюс "
+                             "Extracted/Unknown (HotA-жилища без спрайта)",
+                   "flag_anchors": anchors,
+                   "flag_anchor_note": "деф -> [dx, dy] от левого-верхнего "
+                                       "угла обрезанного спрайта (верх пустого "
+                                       "древка)",
+                   "dwellings": index}, fh, ensure_ascii=False, indent=1,
+                  sort_keys=True)
+        fh.write("\n")
+    return "жилища: %d, клетка %d×%d" % (len(index), cell_w, cell_h)
+
+
+def build_objects(raw):
+    """Важные объекты карты: сокровищницы, утопия драконов и «качалки».
+
+    Клетка — имя дефа из сейва (`avxbnk60`, `avsmarl`, …). Всё это лежит на
+    странице `AdventureObjects3` (HotA), откуда и снято. Флаг не нужен:
+    у этих объектов нет владельца.
+    """
+    src = os.path.join(raw, OBJECT_DIR)
+    if not os.path.isdir(src):
+        print("нет спрайтов объектов (raw/%s/)" % OBJECT_DIR)
+        return "объекты: 0"
+    frames = {}
+    for name in sorted(os.listdir(src)):
+        if not name.lower().endswith(".png"):
+            continue
+        stem = os.path.splitext(name)[0].lower()
+        if stem not in OBJECT_NAMES:
+            continue            # не «важный объект» — не рисуем
+        frame = sprite_frame(os.path.join(src, name))
+        if frame is not None:
+            frames[stem] = frame
+    if not frames:
+        return "объекты: 0"
+    cell_w = max(f.width for f in frames.values())
+    cell_h = max(f.height for f in frames.values())
+    out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
+    index, names, kinds = {}, {}, {}
+    for i, (stem, frame) in enumerate(sorted(frames.items())):
+        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2,
+                          cell_h - frame.height), frame)
+        index[stem] = i
+        en, ru = OBJECT_NAMES[stem]
+        names[stem] = {"en": en, "ru": ru}
+        if stem in BANK_DEFS:
+            kinds[stem] = "bank"
+        elif stem in UTOPIA_DEFS:
+            kinds[stem] = "utopia"
+        else:
+            kinds[stem] = "booster"
+    save(out, os.path.join(DATA, "object_sprites.png"))
+    with open(os.path.join(DATA, "object_sprites.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "count": len(index),
+                   "anchor": "bottom-center",
+                   "index": "имя дефа объекта из сейва (нижний регистр, без .def)",
+                   "source": "heroes.thelazy.net Extracted/Sprites/"
+                             "AdventureObjects3 (HotA)",
+                   "kinds": kinds,
+                   "names": names,
+                   "objects": index}, fh, ensure_ascii=False, indent=1,
+                  sort_keys=True)
+        fh.write("\n")
+    return "важные объекты: %d, клетка %d×%d" % (len(index), cell_w, cell_h)
+
+
+def build_vwsymbol(raw):
+    """Иконки «просмотра мира» (VwSymbol.def) для мелкого масштаба.
+
+    В игре на каждый цвет игрока приходится 19 иконок (город, герой,
+    артефакт, телепорт, врата, семь шахт, семь ресурсов) — 8 цветов игроков,
+    то есть 152 иконки. На вики они лежат одной полосой 2137×16, где иконки
+    сжаты по ширине (шаг 14.06 px): полоса растягивается до 16 px на иконку
+    и режется по 16×16.
+    """
+    candidates = (os.path.join(raw, "vwsymbol", VWSYMBOL_FILE),
+                  os.path.join(raw, VWSYMBOL_FILE))
+    path = next((p for p in candidates if os.path.exists(p)), None)
+    if path is None:
+        print("нет иконок просмотра мира (raw/vwsymbol/%s)" % VWSYMBOL_FILE)
+        return "иконки просмотра мира: 0"
+    im = Image.open(path).convert("RGBA")
+    alpha = [[1 if im.getpixel((x, y))[3] else 0 for x in range(VWSYMBOL_PITCH)]
+             for y in range(VWSYMBOL_SRC_H)]
+    # начало набора узнаём по иконке города (флаг на древке) — она уникальна
+    # и повторяется ровно раз на цвет
+    starts = []
+    for x in range(im.width - VWSYMBOL_PITCH):
+        err = 0
+        for y in range(VWSYMBOL_SRC_H):
+            for i in range(VWSYMBOL_PITCH):
+                if (1 if im.getpixel((x + i, y))[3] else 0) != alpha[y][i]:
+                    err += 1
+        if err <= 6 and all(abs(x - s) > 10 for s in starts):
+            starts.append(x)
+    starts.sort()
+    count = VWSYMBOL_PER_PLAYER * VWSYMBOL_PLAYERS
+    cell = VWSYMBOL_CELL
+    out = Image.new("RGBA", (count * cell, cell), (0, 0, 0, 0))
+    for p in range(VWSYMBOL_PLAYERS):
+        if p >= len(starts):
+            print("в полосе нет набора цвета %d" % p)
+            continue
+        start = starts[p]
+        # Набор первого цвета полный (19 иконок через 20 px): после города,
+        # героя, артефакта, телепорта и врат идут семь шахт с пятого места.
+        # В остальных наборах шахты идут сразу после героя.
+        if p == 0:
+            lefts = [start + VWSYMBOL_PITCH * k
+                     for k in (0, 1, 5, 6, 7, 8, 9, 10, 11)]
+        else:
+            end = starts[p + 1] if p + 1 < len(starts) else im.width
+            pitch = (end - start) / 11.0
+            lefts = [int(round(start + pitch * k)) for k in range(9)]
+        for i, left in enumerate(lefts):
+            if left + VWSYMBOL_PITCH > im.width:
+                continue
+            icon = im.crop((left, 0, left + VWSYMBOL_PITCH, VWSYMBOL_SRC_H))
+            # в полосе вики иконки растянуты по ширине (20×16 от кадра 32×32) —
+            # сжимаем до клетки, чтобы пропорции стали как в игре
+            icon = icon.resize((cell, cell), Image.LANCZOS)
+            out.paste(icon, ((p * VWSYMBOL_PER_PLAYER + i) * cell, 0))
+    save(out, os.path.join(DATA, "vwsymbol.png"))
+    with open(os.path.join(DATA, "vwsymbol.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell, "cell_height": cell,
+                   "count": count,
+                   "per_player": VWSYMBOL_PER_PLAYER,
+                   "players": VWSYMBOL_PLAYERS,
+                   "icons": list(VWSYMBOL_ICONS),
+                   "index": "цвет игрока × per_player + номер иконки",
+                   "anchor": "center",
+                   "source": "heroes.thelazy.net Vwsymbol.png «Extracted/Sprites»; "
+                             "порядок иконок — EWorldViewIcon из VCMI",
+                   "note": "на вики полоса 20×16 на иконку, по 12 иконок "
+                           "на цвет (без ресурсов без рамки) — сжата до 16×16"},
+                  fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "иконки просмотра мира: %d по %d×%d" % (count, cell, cell)
 
 
 def build_spell_scroll(raw):
@@ -820,8 +1211,11 @@ STEPS = (("artifacts", build_art_icons),
          ("hero_ui", build_hero_ui),
          ("hero_map", build_hero_map),
          ("town_sprites", build_town_sprites),
+         ("dwellings", build_dwellings),
+         ("objects", build_objects),
          ("mines", build_mines),
-         ("flags", build_flags))
+         ("flags", build_flags),
+         ("vwsymbol", build_vwsymbol))
 STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портреты существ",
                "units_map": "существа на карте",
                "hero_portraits": "портреты героев",
@@ -829,8 +1223,11 @@ STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портр
                "hero_ui": "окно героя",
                "hero_map": "герои на карте",
                "town_sprites": "города на карте",
+               "dwellings": "жилища на карте",
+               "objects": "важные объекты",
                "mines": "шахты на карте",
-               "flags": "флаги игроков"}
+               "flags": "флаги игроков",
+               "vwsymbol": "иконки просмотра мира"}
 
 
 def main(argv=None):
@@ -859,8 +1256,14 @@ def main(argv=None):
                 os.path.join(DATA, "town_sprites.json"),
                 os.path.join(DATA, "mine_sprites.png"),
                 os.path.join(DATA, "mine_sprites.json"),
+                os.path.join(DATA, "dwelling_sprites.png"),
+                os.path.join(DATA, "dwelling_sprites.json"),
+                os.path.join(DATA, "object_sprites.png"),
+                os.path.join(DATA, "object_sprites.json"),
                 os.path.join(DATA, "flags.png"),
                 os.path.join(DATA, "flags.json"),
+                os.path.join(DATA, "vwsymbol.png"),
+                os.path.join(DATA, "vwsymbol.json"),
                 os.path.join(DATA, "hero_ui", "heroqscr.png"),
                 os.path.join(DATA, "hero_ui", "pskill.png"),
                 os.path.join(DATA, "hero_ui", "secskill.png")]

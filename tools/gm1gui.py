@@ -486,6 +486,17 @@ def mine_popup(mine, prev=None):
     return popup
 
 
+OBJECT_KIND_WORDS = {"bank": "сокровищница", "utopia": "утопия драконов",
+                     "booster": "качалка"}
+
+
+def object_popup(obj):
+    """Подсказка важного объекта: что это (сокровищница, утопия, качалка)."""
+    kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
+    name = obj.get("name") or obj.get("name_en") or obj.get("def") or "?"
+    return Popup().add(seg("%s: %s" % (kind, name)))
+
+
 def dwelling_popup(dwelling):
     """Подсказка жилища: существо, уровень, владелец."""
     name = dwelling.get("creature_name")
@@ -1035,7 +1046,7 @@ class PlayerView(QWidget):
 
         sprite_k = s / float(gm1anim.MAP_TILE)
 
-        def add(kind, shape, rect, popup, data=None):
+        def add(kind, shape, rect, popup, data=None, prev=None):
             item = {"kind": kind, "shape": shape, "rect": rect,
                     "popup": popup, "text": popup.text,
                     "html": popup.html}
@@ -1043,6 +1054,10 @@ class PlayerView(QWidget):
                 # `data` — исходная запись дня: по ней рисуется окно героя
                 # картинкой, когда мышь над героем
                 item["hero" if kind == "hero" else "data"] = data
+            if prev is not None:
+                # запись того же героя днём раньше — для зелёного/красного
+                # текста окна (навыки, статы, армия, новые артефакты)
+                item["hero_prev"] = prev
             hot.append(item)
 
         for li, lvl in enumerate(self.anim.shown):
@@ -1087,12 +1102,28 @@ class PlayerView(QWidget):
                 add("mine", "circle",
                     dot_rect(ox, m["x"], m["y"], max(2, int(round(s * 1.15)))),
                     mine_popup(m, prev_mines.get(_key3(m))))
+            for o in day.get("objects") or ():
+                if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
+                    continue
+                obj_spr = gm1anim.object_map_sprite(o.get("def"), sprite_k)
+                rect = (sprite_rect(ox, o["x"], o["y"], obj_spr)
+                        if obj_spr is not None
+                        else dot_rect(ox, o["x"], o["y"],
+                                      max(2, int(round(s * 1.15)))))
+                add("object", "rect", rect, object_popup(o))
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue
-                add("dwelling", "diamond",
-                    dot_rect(ox, d["x"], d["y"], max(2, int(round(s * 1.15)))),
-                    dwelling_popup(d))
+                dwell_spr = gm1anim.dwelling_map_sprite(d.get("sprite"),
+                                                      sprite_k)
+                if dwell_spr is not None:
+                    rect = sprite_rect(ox, d.get("sprite_x", d["x"]),
+                                       d["y"], dwell_spr)
+                else:
+                    rect = dot_rect(ox, d["x"], d["y"],
+                                    max(2, int(round(s * 1.15))))
+                add("dwelling", "rect" if dwell_spr is not None else "diamond",
+                    rect, dwelling_popup(d))
             for t in day["towns"]:
                 if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                     continue
@@ -1109,14 +1140,15 @@ class PlayerView(QWidget):
                     continue
                 hero_spr = gm1anim.hero_map_sprite(h.get("hero_class"),
                                                    sprite_k)
+                prev_hero = prev_heroes.get(h["hero_id"])
                 if hero_spr is not None:
                     add("hero", "rect", sprite_rect(ox, h["x"], h["y"],
                                                     hero_spr),
-                        hero_popup(h, prev_heroes.get(h["hero_id"])), data=h)
+                        hero_popup(h, prev_hero), data=h, prev=prev_hero)
                     continue
                 add("hero", "circle",
                     dot_rect(ox, h["x"], h["y"], max(3, int(s * 1.6))),
-                    hero_popup(h, prev_heroes.get(h["hero_id"])), data=h)
+                    hero_popup(h, prev_hero), data=h, prev=prev_hero)
 
         self._hot = hot
         self._hot_pos = self.pos
@@ -1213,7 +1245,8 @@ class PlayerView(QWidget):
         key = id(item)
         if self._hero_key == key:
             return self._hero_img
-        img = hero_window.hero_window(item.get("hero") or {})
+        img = hero_window.hero_window(item.get("hero") or {},
+                                      prev=item.get("hero_prev"))
         self._hero_img = pil_to_qimage(img) if img is not None else None
         self._hero_key = key
         return self._hero_img

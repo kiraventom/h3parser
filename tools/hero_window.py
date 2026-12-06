@@ -25,6 +25,11 @@
   * рюкзак — в ряду под куклой (пять видимых слотов, дальше «+N»);
   * армия — семь стеков в нижней полосе, портрет + количество.
 
+Если передан `prev` (та же запись героя днём раньше), рисуется дифф как
+в игре: навык и слово уровня зелёным, статы и отряды — «зачёркнутое старое
+→ новое» (зелёное/красное), погибший отряд — полупрозрачным портретом
+с «старое → 0», новый артефакт на кукле — зелёной рамкой в слоте.
+
 Ничего не рисуется поверх, если данных нет: пустой слот остаётся фоном.
 """
 import os
@@ -117,6 +122,16 @@ PSKILL_ICON = 30                  # иконка первичного навык
 TEXT = gm1anim.TEXT
 DIM = gm1anim.DIM_TEXT
 BADGE_BG = (26, 20, 16)
+# дифф с прошлым днём: прирост — зелёный, уменьшение и потери — красный —
+# как зелёный/красный текст окна героя в самой игре (его потеряли, когда
+# окно стало картинкой).
+ADD = (110, 230, 120)
+GONE = (240, 100, 100)
+# уровень навыка — словом по-русски: в окне все подписи русские, и слово
+# «продвинутый»/«экспертный» зелёным читается как в игре
+SKILL_LEVEL_WORDS = {"Basic": "базовый", "Advanced": "продвинутый",
+                     "Expert": "экспертный"}
+SKILL_LEVEL_RANK = {"Basic": 1, "Advanced": 2, "Expert": 3}
 
 
 def _bg():
@@ -205,6 +220,36 @@ def _text(draw, xy, text, size=13, fill=TEXT, weight="regular", anchor=None,
               anchor=anchor, stroke_width=stroke, stroke_fill=(12, 8, 6))
 
 
+def _diff_text(draw, right, bottom, old, new, size=12, arrow="→",
+               max_width=None):
+    """Пара «старое → новое»: старое зачёркнуто и тусклое, новое цветное.
+
+    Цвет — зелёный при приросте и красный при уменьшении (в том числе при
+    потере отряда: там новое число — 0).
+    """
+    color = ADD if new > old else GONE
+    limit = (CELL - 6) if max_width is None else max_width
+    while size > 8:
+        font = gm1anim._font(size, "semibold")
+        w_old = draw.textlength(str(old), font=font)
+        w_arr = draw.textlength(arrow, font=font)
+        w_new = draw.textlength(str(new), font=font)
+        if w_old + w_arr + w_new <= limit:
+            break
+        size -= 1
+    font = gm1anim._font(size, "semibold")
+    x = right - (w_old + w_arr + w_new)
+    y = bottom - font.size - 1
+    draw.text((x, y), str(old), font=font, fill=DIM,
+              stroke_width=1, stroke_fill=(12, 8, 6))
+    mid = y + font.size * 0.55
+    draw.line([(x, mid), (x + w_old, mid)], fill=DIM, width=1)
+    draw.text((x + w_old, y), arrow, font=font, fill=color,
+              stroke_width=1, stroke_fill=(12, 8, 6))
+    draw.text((x + w_old + w_arr, y), str(new), font=font, fill=color,
+              stroke_width=1, stroke_fill=(12, 8, 6))
+
+
 def _paste(canvas, icon, slot, size=None):
     """Вставить иконку по центру слота (slot — левый верхний угол слота)."""
     if icon is None:
@@ -257,11 +302,16 @@ def max_mana(hero):
     return int(round(total * (1.0 + bonus)))
 
 
-def hero_window(hero, spells_total=None):
+def hero_window(hero, spells_total=None, prev=None):
     """Собрать картинку окна героя (PIL RGB 671×586) по данным дня.
 
     `hero` — запись из `gm1anim.extract_day(...)['heroes']`: там уже есть
     уровень, статы, надетые артефакты, рюкзак, машины, навыки и армия.
+    `prev` — та же запись днём раньше (по `hero_id`); если она есть, то
+    изменения показываются как в игре: новый навык (или его уровень),
+    статы и отряды — «старое → новое» (зелёное — прирост, красное —
+    уменьшение), погибший отряд — полупрозрачным портретом с «было → 0»,
+    новые артефакты — зелёной рамкой в слоте.
     None — если фон окна не найден (тогда GUI показывает текстовую подсказку).
     """
     bg = _bg()
@@ -287,6 +337,7 @@ def hero_window(hero, spells_total=None):
     # --- первичные навыки, опыт, мана ------------------------------------
     pskill = _sheet(PSKILL_PATH)
     prim = list(hero.get("prim") or [0, 0, 0, 0])
+    prev_prim = list(prev.get("prim") or []) if prev else []
     for i, slot in enumerate(STAT_SLOTS):
         if i < len(STAT_LABELS):
             _text(draw, (slot[0] + CELL // 2, slot[1] - 13), STAT_LABELS[i],
@@ -296,8 +347,14 @@ def hero_window(hero, spells_total=None):
             canvas.paste(icon, (slot[0] + (CELL - icon.width) // 2,
                                 slot[1] + 2), icon)
         if i < len(prim):
-            _text(draw, (slot[0] + CELL - 3, slot[1] + CELL - 2), str(prim[i]),
-                  size=15, weight="semibold", anchor="rs")
+            old = prev_prim[i] if i < len(prev_prim) else None
+            if old is not None and old != prim[i]:
+                # статы: два числа, зачёркнутое старое → новое зелёным
+                _diff_text(draw, slot[0] + CELL - 3, slot[1] + CELL - 2,
+                           old, prim[i])
+            else:
+                _text(draw, (slot[0] + CELL - 3, slot[1] + CELL - 2),
+                      str(prim[i]), size=15, weight="semibold", anchor="rs")
 
     # опыт — слева, мана (с максимумом) — в правой колонке той же строки
     mana = hero.get("mana")
@@ -322,6 +379,11 @@ def hero_window(hero, spells_total=None):
 
     # --- вторичные навыки -------------------------------------------------
     secskill = _sheet(SECSKILL_PATH)
+    # уровни навыков вчера — чтобы показать «зелёным то, что получено»
+    prev_skills = {}
+    if prev:
+        for skill in prev.get("skills") or ():
+            prev_skills[skill.get("id")] = skill.get("level")
     for i, skill in enumerate((hero.get("skills") or [])[:len(SKILL_SLOTS)]):
         slot = SKILL_SLOTS[i]
         level = skill.get("level")
@@ -329,13 +391,20 @@ def hero_window(hero, spells_total=None):
                           SKILL_ICON)
         _paste(canvas, icon, slot)
         # подписи справа от иконки, как в игре: уровень сверху, название снизу
+        was = prev_skills.get(skill.get("id")) if prev else None
+        new_skill = bool(prev) and skill.get("id") not in prev_skills
+        raised = (prev is not None and was is not None
+                  and SKILL_LEVEL_RANK.get(level, 0) > SKILL_LEVEL_RANK.get(was, 0))
+        level_color = ADD if (new_skill or raised) else DIM
+        name_color = ADD if new_skill else TEXT
         if level:
-            _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 9), level,
-                  size=11, fill=DIM, stroke=1)
+            label = SKILL_LEVEL_WORDS.get(level, level)
+            _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 9), label,
+                  size=11, fill=level_color, stroke=1)
         name = (skill.get("name") or "").strip()
         if name:
             _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 25), name,
-                  size=12, stroke=1)
+                  size=12, fill=name_color, stroke=1)
 
     # --- надетые артефакты, машины и книга заклинаний ---------------------
     # `slot` из сейва — это ArtifactPosition: 0 шлем … 12 слот 4, 13–16 машины,
@@ -343,6 +412,12 @@ def hero_window(hero, spells_total=None):
     # (SLOT_POS), поэтому артефакт встаёт туда, где его рисует игра.
     # `sub` нужен свиткам: на иконке свитка рисуется заклинание, которое в нём
     # лежит (`gm1anim.artifact_icon` берёт его из `data/spell_scroll.*`).
+    # что было надето вчера — чтобы обвести зелёной рамкой новое
+    prev_art = set()
+    if prev:
+        for art in (prev.get("artifacts") or []) + (prev.get("machines") or []):
+            prev_art.add((art.get("slot"), art.get("artifact"),
+                          art.get("sub", -1)))
     for art in (hero.get("artifacts") or []) + (hero.get("machines") or []):
         slot_no = art.get("slot")
         pos = SLOT_POS.get(slot_no)
@@ -350,6 +425,12 @@ def hero_window(hero, spells_total=None):
             continue
         icon = gm1anim.artifact_icon(art.get("artifact"), ART_SIZE,
                                      art.get("sub", -1))
+        if icon is not None and prev is not None and (
+                slot_no, art.get("artifact"), art.get("sub", -1)) not in prev_art:
+            # новый артефакт на кукле — зелёная рамка вокруг слота
+            draw.rectangle([pos[0], pos[1],
+                            pos[0] + CELL - 1, pos[1] + CELL - 1],
+                           outline=ADD, width=2)
         _paste(canvas, icon, pos)
         if slot_no == 17 and icon is not None:
             total = spells_total
@@ -370,26 +451,57 @@ def hero_window(hero, spells_total=None):
 
     # --- армия ------------------------------------------------------------
     stacks = (hero.get("army_stacks") or [])[:ARMY_COUNT]
+    # Отряды вчерашнего дня — списком, а не словарём: в армии бывают два
+    # стека одного и того же существа. Текущий стек ищет среди вчерашних
+    # первое совпадение по существу, оставшиеся вчерашние — погибшие.
+    pool = list(prev.get("army_stacks") or []) if prev else []
     for i, stack in enumerate(stacks):
         left = ARMY_LEFT + i * ARMY_STEP
-        portrait = gm1anim.creature_portrait(
-            stack.get("creature"), ARMY_PORTRAIT[1])
-        if portrait is None:            # HotA-существа без портрета
-            portrait = gm1anim.creature_map_icon(
-                stack.get("creature"), ARMY_PORTRAIT[1])
+        portrait = gm4_portrait(stack.get("creature"))
         if portrait is not None:
             canvas.paste(portrait, (left + (ARMY_STEP - portrait.width) // 2,
                                     ARMY_TOP), portrait)
+        cid = stack.get("creature")
+        was = None
+        for j, old in enumerate(pool):
+            if old.get("creature") == cid:
+                was = old.get("count") or 0
+                pool.pop(j)
+                break
         count = stack.get("count") or 0
-        if count:
+        if was is not None and was != count:
+            # отряд изменился: зачёркнутое старое → новое (зелёное/красное)
+            _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, was, count,
+                       size=13, max_width=ARMY_STEP - 16)
+        elif count:
             _text(draw, (left + ARMY_STEP - 8, ARMY_COUNT_Y), str(count),
                   size=13, weight="semibold", anchor="rb")
+    # погибшие отряды: спрайт полупрозрачный и «старое → 0» красным
+    died = [(old.get("creature"), old.get("count") or 0) for old in pool]
+    for offset, (cid, cnt) in enumerate(died[:ARMY_COUNT - len(stacks)]):
+        left = ARMY_LEFT + (len(stacks) + offset) * ARMY_STEP
+        portrait = gm4_portrait(cid)
+        if portrait is not None:
+            ghost = portrait.copy()
+            ghost.putalpha(ghost.getchannel("A").point(lambda v: int(v * 0.35)))
+            canvas.paste(ghost, (left + (ARMY_STEP - ghost.width) // 2,
+                                 ARMY_TOP), ghost)
+        _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, cnt, 0,
+                   size=13, max_width=ARMY_STEP - 16)
     return canvas
 
 
-def save_png(hero, path, spells_total=None):
+def gm4_portrait(cid):
+    """Портрет существа для полосы армии (HotA-без портрета — спрайт с карты)."""
+    portrait = gm1anim.creature_portrait(cid, ARMY_PORTRAIT[1])
+    if portrait is None:
+        portrait = gm1anim.creature_map_icon(cid, ARMY_PORTRAIT[1])
+    return portrait
+
+
+def save_png(hero, path, spells_total=None, prev=None):
     """Отладочная выгрузка окна героя в PNG (для тестов и ручной проверки)."""
-    img = hero_window(hero, spells_total=spells_total)
+    img = hero_window(hero, spells_total=spells_total, prev=prev)
     if img is not None:
         img.save(path)
     return img
