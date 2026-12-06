@@ -659,6 +659,56 @@ def run_corpus(tag):
     for b in bad[:5]:
         print("      ", b)
 
+    # 15e. непроходимые клетки (Tile+7, бит 0). Проверка на то, что бит — именно
+    # «войти нельзя», а не что-то ещё: дороги, герои и клетки-входы объектов
+    # проходимы всегда (в игре дорога под декором не прокладывается, герой не
+    # стоит в стене, а посещать объект герой приходит на клетку-вход).
+    bad = []
+    stats = []
+    for name, res in parsed.items():
+        raw = res["raw"]
+        w = res["map_size"]
+        per = w * w
+        blocked = gm1map.tiles_blocked(res)
+        entrances = gm1map.tiles_entrances(res)
+        if len(blocked) != res["cells"] or len(entrances) != res["cells"]:
+            bad.append("%s: масок %d/%d на %d клеток"
+                       % (name, len(blocked), len(entrances), res["cells"]))
+            continue
+        nblocked = sum(blocked)
+        if not 0.05 < nblocked / float(res["cells"]) < 0.95:
+            bad.append("%s: непроходимых %d из %d — вне разумных границ"
+                       % (name, nblocked, res["cells"]))
+        roads = [i for i, off in enumerate(res["tiles"]["offsets"])
+                 if raw[off + 4]]
+        on_road = sum(1 for i in roads if blocked[i])
+        if on_road:
+            bad.append("%s: %d клеток дороги непроходимы" % (name, on_road))
+        both = sum(1 for i in range(res["cells"])
+                   if blocked[i] and entrances[i])
+        if both:
+            bad.append("%s: %d клеток-входов непроходимы" % (name, both))
+        for h in res["heroes"]["list"]:
+            if not h["on_map"]:
+                continue
+            cell = h["z"] * per + h["y"] * w + h["x"]
+            if blocked[cell]:
+                bad.append("%s: герой %s стоит в непроходимой клетке"
+                           % (name, h["name"]))
+        stats.append((nblocked, len(entrances)))
+    # маска не меняется за партию: это свойство карты, а не дня (декор и
+    # скалы статичны, а непроходимость отряда-монстра живёт в другой записи)
+    masks = {gm1map.tiles_blocked(res) for res in parsed.values()}
+    if len(masks) > 1:
+        bad.append("маска непроходимости разная в разных сейвах")
+    check("[%s] 15e. непроходимые клетки: не на дорогах, не под героями, не на входах"
+          % tag, not bad,
+          "" if bad else "%d сейвов, %d…%d непроходимых из %d клеток"
+          % (len(parsed), min(s[0] for s in stats),
+             max(s[0] for s in stats), parsed and next(iter(parsed.values()))["cells"]))
+    for b in bad[:5]:
+        print("      ", b)
+
 
 def _write_gm1(raw, path):
     """Пишет байты сейва в один gzip-мембер (формат нашего `gunzip_save`)."""

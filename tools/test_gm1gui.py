@@ -59,7 +59,7 @@ import gm1map                                                        # noqa: E40
 import gm1timeline                                                   # noqa: E402
 
 try:
-    from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+    from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QPushButton
 except ImportError:
@@ -734,24 +734,55 @@ def test_corpus(label, folder):
           sum(1 for h in player._hotspots() if h["kind"] == "monster") == before
           and "монстры: вкл" in window.bar.hints.text())
 
+    # препятствия (клавиша o): слой запечён в подложку террейна, поэтому
+    # выключение меняет кадр и подложку, а не только список маркеров
+    QTest.qWait(0)
+    frame_obs = player.anim._terrain_image(player.anim.shown[0]).tobytes()
+    player.toggle_layer("obstacles")
+    frame_no_obs = player.anim._terrain_image(player.anim.shown[0]).tobytes()
+    check("%s: o выключает и включает слой препятствий" % label,
+          frame_obs != frame_no_obs
+          and "препятствия: выкл" in window.bar.hints.text(),
+          "подложка меняется")
+    player.toggle_layer("obstacles")
+    check("%s: повторное o возвращает препятствия" % label,
+          player.anim._terrain_image(player.anim.shown[0]).tobytes() == frame_obs
+          and "препятствия: вкл" in window.bar.hints.text())
+
     # --- геометрия подсветки --------------------------------------------
     # прямоугольники хит-карты строятся ровно по тем же формулам, что и значки
     # в gm1anim: центр и радиус должны совпадать, иначе обводка «уезжает»
     scale = player.anim.scale
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
-    hero_center = hero_item["rect"].center()
+    hero_rect = hero_item["rect"]
     lvl0 = player.anim.shown[0]
     day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
     ox0 = 0
-    want = QPoint(ox0 + day_hero["x"] * scale + scale // 2,
-                  player.anim.header_h + day_hero["y"] * scale + scale // 2)
-    check("%s: обводка героя совпадает с центром значка" % label,
-          abs(hero_center.x() - want.x()) <= 1
-          and abs(hero_center.y() - want.y()) <= 1,
-          "подсветка %s, значок %s" % (hero_center, want))
-    check("%s: размер обводки героя = радиусу кружка" % label,
-          hero_item["rect"].width() == 2 * max(3, int(scale * 1.6)),
-          "%d px при scale %d" % (hero_item["rect"].width(), scale))
+    # горячая зона героя — тот самый спрайт, который рисует gm1anim:
+    # центр по клетке, низ — низ клетки (а без спрайта — прежний кружок)
+    hero_spr = gm1anim.hero_map_sprite(day_hero.get("hero_class"),
+                                       scale / float(gm1anim.MAP_TILE))
+    if hero_spr is not None:
+        want = QRect(ox0 + day_hero["x"] * scale + scale // 2
+                     - hero_spr.width // 2,
+                     player.anim.header_h + day_hero["y"] * scale
+                     + scale // 2 + scale // 2 - hero_spr.height,
+                     hero_spr.width, hero_spr.height)
+        ok_rect = (abs(hero_rect.x() - want.x()) <= 1
+                   and abs(hero_rect.y() - want.y()) <= 1
+                   and abs(hero_rect.width() - want.width()) <= 1
+                   and abs(hero_rect.height() - want.height()) <= 1)
+    else:
+        want = QRect(ox0 + day_hero["x"] * scale + scale // 2
+                     - max(3, int(scale * 1.6)),
+                     player.anim.header_h + day_hero["y"] * scale + scale // 2
+                     - max(3, int(scale * 1.6)),
+                     2 * max(3, int(scale * 1.6)),
+                     2 * max(3, int(scale * 1.6)))
+        ok_rect = hero_rect == want
+    check("%s: обводка героя ложится ровно на спрайт (или на кружок)" % label,
+          ok_rect,
+          "подсветка %s, спрайт %s" % (hero_rect, want))
 
     # --- клавиши ---------------------------------------------------------
     player.pause()

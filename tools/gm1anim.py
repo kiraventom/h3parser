@@ -7,13 +7,17 @@
 
 Что на кадре:
 
-  * подложка  — террейн из `Tile.terrain_type`; для двухуровневой карты два
+  * подложка  — террейн из `Tile.terrain_type` плюс непроходимые клетки
+    полупрозрачным чёрным (`Tile+7`, бит 0); для двухуровневой карты два
     ряда (уровень 0 и уровень 1) либо один выбранный уровень;
-  * города    — квадрат цвета владельца (3×3 клетки, как спрайт замка) + обводка;
+  * города    — спрайт из сейва (`AVCforf0` и т.п.: форт/цитадель/замок) +
+    полоска цвета владельца; без спрайта (Factory, Bulwark) — квадрат 3×3
+    с числом зданий;
   * шахты/жилища — точки и ромбы цвета владельца (`object_properties`);
   * артефакты — золотые звёзды (только те, что ещё лежат на карте, тип 5);
   * монстры   — тёмно-красные треугольники с уровнем существа (тип 54);
-  * герои     — кружки цвета игрока с уровнем;
+  * герои     — спрайт всадника по классу героя + полоска цвета владельца
+    (у классов без спрайта — прежний кружок с уровнем);
   * плашка    — месяц/неделя/день и номер хода;
   * сбоку     — графики по дням: золото, число городов, сила армии цвета
     (AI value героев с множителями + гарнизоны городов и шахт, как в отчёте)
@@ -23,13 +27,17 @@
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
     за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`).
 
-Слои `artifacts` и `monsters` включаются/выключаются флагом `--show`
-(в окне — клавишами a/m); по умолчанию включены оба.
+Слои `obstacles`, `artifacts` и `monsters` включаются/выключаются флагом
+`--show` (в окне — клавишами o/a/m); по умолчанию включены все три.
+Препятствия — непроходимые клетки из самого сейва (флаг доступа в записи
+Tile): они рисуются полупрозрачным чёрным (#AA000000) поверх террейна, так
+что виден и цвет террейна, и то, что сюда войти нельзя.
 
 Использование:
 
     python3 tools/gm1anim.py SAVES_DIR --out timelapse.mp4 --fps 6 \\
-            [--scale 4] [--level 0|1|both] [--show artifacts,monsters] \\
+            [--scale 4] [--level 0|1|both] \\
+            [--show obstacles,artifacts,monsters] \\
             [--from 111 --to 342] [--frames DIR] [--preset 1080p|720p] \\
             [--frames-per-day 12] [--speed 12] [--hold 0.3]
 
@@ -82,6 +90,10 @@ PLAYER_COLORS = {
 NEUTRAL_COLOR = (170, 170, 170)
 PLAYER_NAMES = {0: "Красный", 1: "Синий", 2: "Жёлтый", 3: "Зелёный",
                 4: "Оранжевый", 5: "Фиолетовый", 6: "Бирюзовый", 7: "Розовый"}
+# Непроходимая клетка: полупрозрачный чёрный поверх террейна (#AA000000 —
+# альфа AA, цвет 000000), чтобы было видно и цвет террейна, и то, что сюда
+# нельзя войти. Источник — флаг доступа из самого сейва (gm1map.tiles_blocked).
+BLOCKED_OVERLAY = (0, 0, 0, 0xAA)
 BG = (24, 24, 28)
 PANEL_BG = (32, 32, 38)
 DARK_MARKER = (26, 26, 30)      # подложка значков на карте: иконка/цифра читается
@@ -109,6 +121,12 @@ RES_ICON_DIR = os.path.join(DATA_DIR, "res_icons")
 ART_ICON_DIR = os.path.join(DATA_DIR, "art_icons")
 UNITS_MAP_PATH = os.path.join(DATA_DIR, "units_map.png")
 UNITS_MAP_JSON = os.path.join(DATA_DIR, "units_map.json")
+# герои и города на карте: тоже таблицы в одну строку, но клетка — класс
+# героя (hero_class) и имя дефа города из сейва (AVCforf0 и т.п.)
+HERO_MAP_PATH = os.path.join(DATA_DIR, "hero_map.png")
+HERO_MAP_JSON = os.path.join(DATA_DIR, "hero_map.json")
+TOWN_SPRITES_PATH = os.path.join(DATA_DIR, "town_sprites.png")
+TOWN_SPRITES_JSON = os.path.join(DATA_DIR, "town_sprites.json")
 UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
 HERO_PORTRAITS_PATH = os.path.join(DATA_DIR, "hero_portraits.png")
 HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
@@ -158,11 +176,20 @@ SKILL_LEVELS = ("Basic", "Advanced", "Expert")
 ARTIFACT_OBJECT = 5
 MONSTER_LEVELS = {54: None, 71: None, 72: 1, 73: 2, 74: 3, 75: 4,
                   162: 5, 163: 6, 164: 7}
-SHOW_LAYERS = ("artifacts", "monsters")
+# Объект города в таблице прототипов (тип 98). В списке объектов у него лежит
+# тот .def, который нарисовала игра: он уже учитывает, построен ли форт,
+# цитадель или замок. Сам объект стоит со сдвигом +2 по x от записи города:
+# спрайт шириной 5–6 клеток привязан низом-центром к клетке.
+TOWN_OBJECT = 98
+TOWN_DEF_DX = 2
+# Слои кадра: препятствия (подложка) и маркеры объектов. По умолчанию все три
+# включены; `--show` в CLI и клавиши в окне выключают их по одному.
+SHOW_LAYERS = ("obstacles", "artifacts", "monsters")
+LAYERS_DEFAULT = ("obstacles", "artifacts", "monsters")
 
 
 def parse_layers(text):
-    """Строка `artifacts,monsters` (или `none`) -> множество слоёв."""
+    """Строка `obstacles,artifacts,monsters` (или `none`) -> множество слоёв."""
     layers = {s.strip() for s in (text or "").split(",")
               if s.strip() and s.strip() != "none"}
     unknown = layers - set(SHOW_LAYERS)
@@ -400,6 +427,88 @@ def artifact_map_sprite(aid, k, sub=-1):
     return sprite
 
 
+def _atlas_cell_k_raw(path, index, cell, k):
+    """Клетка `index` в масштабе `k` — без обрезки по альфе.
+
+    У существ и иконок обрезка полей только помогает (значок вписывается
+    в значок), но у героев и городов она ломает привязку: спрайт лежит в
+    клетке уже выровненным (низ — низ клетки, центр — центр клетки), а
+    альфа-bbox у города смещён вбок флагом и трубами. Поэтому тут клетка
+    берётся как есть.
+    """
+    cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
+    key = (path, index, cell_w, cell_h, round(float(k), 4), "raw")
+    if key in _SPRITES:
+        return _SPRITES[key]
+    sheet = _atlas(path)
+    sprite = None
+    if (sheet is not None and index is not None and index >= 0
+            and (index + 1) * cell_w <= sheet.width):
+        sprite = sheet.crop((index * cell_w, 0, (index + 1) * cell_w, cell_h))
+        sprite = sprite.resize(
+            (max(1, int(round(sprite.width * k))),
+             max(1, int(round(sprite.height * k)))), Image.NEAREST)
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def hero_map_cell():
+    """Клетка таблицы «герой на карте» (из `hero_map.json`)."""
+    if "hero_map" not in _CELLS:
+        _CELLS["hero_map"] = _json_cell(HERO_MAP_JSON, (51, 59))
+    return _CELLS["hero_map"]
+
+
+def hero_map_sprite(cls, k):
+    """Спрайт героя на карте в масштабе карты (`k` = scale / 32).
+
+    Клетка таблицы — `hero_class` героя: в игре герой одного класса на карте
+    выглядит одинаково. Классы, которых нет в выгрузке вики (Bulwark 22–23),
+    дают None — вызывающий рисует прежний кружок с уровнем.
+    """
+    if cls is None or cls < 0:
+        return None
+    return _atlas_cell_k_raw(HERO_MAP_PATH, int(cls), hero_map_cell(), k)
+
+
+def town_sprites():
+    """Таблица «имя дефа города → клетка» из `town_sprites.json`."""
+    if "towns" not in _CELLS:
+        table = {}
+        try:
+            with open(TOWN_SPRITES_JSON, encoding="utf-8") as fh:
+                table = dict(json.load(fh).get("towns") or {})
+        except (OSError, ValueError):
+            table = {}
+        _CELLS["towns"] = table
+    return _CELLS["towns"]
+
+
+def town_sprites_cell():
+    """Клетка таблицы «город на карте» (из `town_sprites.json`)."""
+    if "town_sprites" not in _CELLS:
+        _CELLS["town_sprites"] = _json_cell(TOWN_SPRITES_JSON, (192, 192))
+    return _CELLS["town_sprites"]
+
+
+def town_map_sprite(def_name, k):
+    """Спрайт города в масштабе карты; None — если такого дефа в таблице нет.
+
+    `def_name` — имя дефа из сейва (`AVCforf0.def`), в таблице — нижний
+    регистр без расширения. Именно деф, а не пара (замок, форт): игра уже
+    выбрала спрайт по постройкам, и пересчитывать нечего.
+    """
+    if not def_name:
+        return None
+    stem = def_name.lower()
+    if stem.endswith(".def"):
+        stem = stem[:-4]
+    index = town_sprites().get(stem)
+    if index is None:
+        return None
+    return _atlas_cell_k_raw(TOWN_SPRITES_PATH, index, town_sprites_cell(), k)
+
+
 def creature_portrait(cid, size):
     """Портрет существа 58×64 (армия, гарнизоны), вписанный в квадрат `size`."""
     return _atlas_cell(UNITS_PORTRAITS_PATH, cid, PORTRAIT_SIZE, size)
@@ -553,6 +662,27 @@ def town_faction(typ):
 
 
 _STAR_CACHE = {}
+
+
+def blocked_overlay(img, blocked, lvl):
+    """Подложка с непроходимыми клетками: полупрозрачный чёрный поверх террейна.
+
+    `blocked` — байты из `gm1map.tiles_blocked` (1 — клетка непроходима),
+    клетки лежат подряд по уровням (`w²` на уровень). Возвращает RGB-картинку
+    того же размера; при отсутствии данных отдаёт её же как есть.
+    """
+    if not blocked:
+        return img
+    w = img.width
+    per = w * w
+    cells = blocked[lvl * per:(lvl + 1) * per]
+    if len(cells) < per:                 # неполный слой — не рисуем
+        return img
+    mask = Image.new("L", (w, w), 0)
+    mask.putdata([255 if v else 0 for v in cells])
+    layer = Image.new("RGBA", (w, w), BLOCKED_OVERLAY)
+    layer.putalpha(mask.point(lambda v: BLOCKED_OVERLAY[3] if v else 0))
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 
 def _star(cx, cy, r, inner=0.45):
@@ -735,6 +865,13 @@ def extract_day(path):
                               "creature_name": cname,
                               "creature_level": clevel})
 
+    # имя дефа города — из списка объектов (тип 98, сдвиг +2 по x)
+    tpl_all_names = res["templates"]["names"]
+    tpl_all_types = res["templates"]["types"]
+    town_defs = {(o["z"], o["x"], o["y"]): tpl_all_names[o["def"]]
+                 for o in res["objects"]["list"]
+                 if tpl_all_types[o["def"]] == TOWN_OBJECT}
+
     town_rows = []
     for t in res["towns"]["list"]:
         garrison = [{"creature": s["creature"],
@@ -743,6 +880,8 @@ def extract_day(path):
         town_rows.append({"owner": t["owner"], "type": t["type"],
                           "x": t["x"], "y": t["y"], "z": t["z"],
                           "name": t["name"],
+                          "sprite": town_defs.get((t["z"], t["x"] + TOWN_DEF_DX,
+                                                   t["y"])),
                           "buildings": list(t.get("buildings") or ()),
                           "buildings_names": [building_name(b) for b in
                                               t.get("buildings") or ()],
@@ -811,6 +950,8 @@ def extract_day(path):
         "map_size": w,
         "levels": levels,
         "terrain": res["terrain"],
+        # непроходимые клетки из самого сейва (Tile+7, бит 0) — слой препятствий
+        "blocked": gm1map.tiles_blocked(res),
         "towns": town_rows,
         "mines": mine_rows,
         "artifacts": artifact_rows,
@@ -874,9 +1015,11 @@ class Anim:
         # `player` больше ни на что не влияет: туман войны из кадра убран,
         # аргумент остался только чтобы не ломать старые вызовы
         self.player = player
-        # Слои маркеров: по умолчанию включены оба (--show / клавиши a, m).
+        # Слои: препятствия и маркеры; по умолчанию включены все (--show /
+        # клавиши a, m, o). Препятствия — часть подложки, поэтому их
+        # включение попадает в ключ кеша террейна (см. `_terrain_image`).
         self.show = set(show if show is not None
-                        else ("artifacts", "monsters"))
+                        else LAYERS_DEFAULT)
         self.title = title or (days[0]["map_name"] or "HoMM3")
         self.w = days[0]["map_size"]
         self.levels = days[0]["levels"]
@@ -919,14 +1062,17 @@ class Anim:
     def _terrain_image(self, lvl, scale=None):
         """Террейн уровня, растянутый на `scale` пикселей на клетку.
 
-        Кешируется по (уровень, масштаб): при зуме окно просит террейн в
-        масштабе зума каждый раз, а разбор клеток — одна и та же работа.
+        Кешируется по (уровень, масштаб, видны ли препятствия): при зуме окно
+        просит террейн в масштабе зума каждый раз, а разбор клеток — одна и та
+        же работа. Флаг препятствий в ключе потому, что они запекаются в ту же
+        картинку (клавиша `o` в окне должна перерисовывать подложку).
         """
         scale = self.scale if scale is None else scale
+        obstacles = "obstacles" in self.show
         cache = getattr(self, "_terrain", None)
         if cache is None:
             cache = self._terrain = {}
-        key = (lvl, scale)
+        key = (lvl, scale, obstacles)
         if key in cache:
             return cache[key]
         w = self.w
@@ -936,8 +1082,10 @@ class Anim:
         for v in cells:
             buf.extend(TERRAIN_COLORS.get(v, (255, 0, 255)))
         img = Image.frombytes("RGB", (w, w), bytes(buf))
+        if obstacles:
+            img = blocked_overlay(img, self.days[0].get("blocked"), lvl)
         img = img.resize((w * scale, w * scale), Image.NEAREST)
-        if len(cache) > 6:                 # зум 1..8 плюс запас — хватает
+        if len(cache) > 8:                 # зум 1..8 плюс два вида — хватает
             cache.clear()
         cache[key] = img
         return img
@@ -1164,6 +1312,24 @@ class Anim:
         for t in scene["towns"]:
             if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
                 continue
+            # Спрайт города из самого сейва (тот .def, что нарисовала игра):
+            # он уже учитывает форт/цитадель/замок. Привязан низом по центру
+            # клетки — как в игре, где город занимает 5–6 клеток в ширину,
+            # а низ спрайта стоит на клетке города.
+            town_spr = town_map_sprite(t.get("sprite"), s / float(MAP_TILE))
+            if town_spr is not None:
+                cx, cy = px(t["x"], t["y"])
+                frame.paste(town_spr, (cx - town_spr.width // 2,
+                                       cy + s // 2 - town_spr.height),
+                            town_spr)
+                # владельца видно по полоске цвета под городом
+                if 0 <= t["owner"] < gm1map.PLAYER_COUNT:
+                    bw = max(3, int(round(3 * s)))
+                    bh = max(1, s // 4)
+                    draw.rectangle([cx - bw // 2, cy + s // 2 - bh,
+                                    cx + bw // 2 - 1, cy + s // 2 - 1],
+                                   fill=player_color(t["owner"]))
+                continue
             x0 = ox + (t["x"] - 1) * s
             y0 = oy + (t["y"] - 1) * s
             spr = self._sprite(("town", t["owner"], t.get("buildings_count"), s),
@@ -1174,6 +1340,22 @@ class Anim:
             if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
                 continue
             cx, cy = px(h["x"], h["y"])
+            # Спрайт героя (на коне) вместо кружка. Цифры уровня на нём нет —
+            # уровень в подсказке и в окне героя; зато под копытами остаётся
+            # полоска цвета владельца: по силуэту не понять, чей герой.
+            hero_spr = hero_map_sprite(h.get("hero_class"),
+                                       s / float(MAP_TILE))
+            if hero_spr is not None:
+                if 0 <= h["owner"] < gm1map.PLAYER_COUNT:
+                    bw = max(3, s)
+                    bh = max(1, s // 4)
+                    draw.rectangle([cx - bw // 2, cy + s // 2 - bh,
+                                    cx + bw // 2 - 1, cy + s // 2 - 1],
+                                   fill=player_color(h["owner"]))
+                frame.paste(hero_spr, (cx - hero_spr.width // 2,
+                                       cy + s // 2 - hero_spr.height),
+                            hero_spr)
+                continue
             r = max(3, int(s * 1.6))
             spr = self._sprite(("hero", h["owner"], h["level"], r), 2 * r + 3,
                                self._paint_hero(r, h["owner"], h["level"], s))
@@ -1559,9 +1741,9 @@ def main(argv=None):
                     help="пауза на итоговом кадре дня, секунд")
     ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
     ap.add_argument("--title", default=None)
-    ap.add_argument("--show", default="artifacts,monsters",
-                    help="слои маркеров на карте через запятую: "
-                         "artifacts, monsters; none — выключить оба")
+    ap.add_argument("--show", default=",".join(LAYERS_DEFAULT),
+                    help="слои карты через запятую: obstacles (непроходимые "
+                         "клетки), artifacts, monsters; none — выключить всё")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
     try:
