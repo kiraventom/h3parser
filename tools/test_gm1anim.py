@@ -189,6 +189,83 @@ def run_corpus(label, saves_dir):
              len(bad_mon), "" if same_family else "; семейства типов разные"))
     for b in bad_mon[:5]:
         print("      ", b)
+
+    # 3n1. Содержимое объектов, у которых оно есть в сейве: у банка — уровень
+    # (по составу охраны) и награда, у утопии — артефакты, у университета —
+    # навыки, у древа знаний — цена уровня. Всё это лежит в хвосте сейва, а
+    # к объекту привязано номером из клетки-входа (test_gm1map.py, п.15g).
+    bad_obj = []
+    seen = {"bank": 0, "utopia": 0, "uni": 0, "tree": 0, "arts": 0}
+    levels = set()
+    for day in days:
+        for o in day.get("objects") or ():
+            kind = o.get("kind")
+            bank = o.get("bank") or {}
+            if kind in ("bank", "utopia"):
+                seen[kind] += 1
+                if not bank:
+                    bad_obj.append("нет записи: %s" % o.get("name"))
+                    continue
+                if bank["guards"]:
+                    if bank["level"] not in (1, 2, 3, 4):
+                        bad_obj.append("уровень %s: %r"
+                                       % (o["name"], bank["level"]))
+                    levels.add(bank["level"])
+                    total = sum(g["count"] for g in bank["guards"])
+                    if total != bank["guards_total"] or not bank["guards_ai"]:
+                        bad_obj.append("охрана %s: %d" % (o["name"], total))
+                elif not bank["cleared"]:
+                    bad_obj.append("пустая охрана без пометки: %s"
+                                   % o["name"])
+                if kind == "utopia":
+                    seen["arts"] += len(bank["artifacts"])
+                    if not bank["artifacts"] and not bank["cleared"]:
+                        bad_obj.append("утопия без артефактов: %s" % o["name"])
+                if any(not a.get("name") for a in bank["artifacts"]):
+                    bad_obj.append("артефакт без имени: %s" % o["name"])
+            elif o.get("skills"):
+                seen["uni"] += 1
+                skills = o["skills"]
+                if len(skills) != 4 or any(not s.get("name") for s in skills):
+                    bad_obj.append("навыки университета: %s" % (skills,))
+            elif o.get("tree_cost"):
+                seen["tree"] += 1
+                if o["tree_cost"] not in gm1anim.TREE_COSTS.values():
+                    bad_obj.append("древо знаний: %r" % (o["tree_cost"],))
+    check("[%s] 3n1. содержимое объектов: уровень банка, охрана, артефакты, навыки, древо"
+          % tag, not bad_obj and seen["bank"] and seen["uni"],
+          "банков %d (уровни %s), утопий %d с %d артефактами, "
+          "университетов %d, древ %d"
+          % (seen["bank"], "".join(str(x) for x in sorted(levels)),
+             seen["utopia"], seen["arts"], seen["uni"], seen["tree"]))
+    for b in bad_obj[:5]:
+        print("      ", b)
+
+    # 3n2. Ресурсы по цветам в панели: 8 списков по 7 (дерево … золото), и
+    # золото в них — ровно то, что на графике `gold_per`.
+    bad_res = []
+    for day in days:
+        per = day.get("res_per") or []
+        if len(per) != gm1map.PLAYER_COUNT or any(len(r) != 7 for r in per):
+            bad_res.append("форма res_per: %s" % ([len(r) for r in per],))
+            continue
+        for p in range(gm1map.PLAYER_COUNT):
+            if per[p][6] != day["gold_per"][p]:
+                bad_res.append("золото цвета %d: %d != %d"
+                               % (p, per[p][6], day["gold_per"][p]))
+            if any(v < 0 for v in per[p]):
+                bad_res.append("отрицательный ресурс у цвета %d" % p)
+    icons = [gm1anim.resource_icon(name, 13) for name in gm1anim.RESOURCES]
+    check("[%s] 3n2. ресурсы по цветам в панели (7 штук, иконки на месте)" % tag,
+          not bad_res and all(i is not None for i in icons)
+          and len(gm1anim.RESOURCES) == 7,
+          "" if bad_res else "цвета %s, иконки %s"
+          % ([p for p in range(gm1map.PLAYER_COUNT)
+              if any(days[-1]["res_per"][p])],
+             ", ".join(n for n in gm1anim.RESOURCES)))
+    for b in bad_res[:5]:
+        print("      ", b)
+
     # Препятствия — из самого сейва (Tile+7, бит 0) и ровно в цвет #44000000:
     # пиксель непроходимой клетки = террейн, затемнённый на альфу 0x44.
     # Смотрим на подложку (`_terrain_image`), а не на кадр: в кадре поверх

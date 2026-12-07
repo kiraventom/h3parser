@@ -37,9 +37,10 @@
     головой и полоска цвета владельца (у классов без спрайта — кружок
     с уровнем);
   * плашка    — месяц/неделя/день и номер хода;
-  * сбоку     — графики по дням: золото, число городов, сила армии цвета
-    (AI value героев с множителями + гарнизоны городов и шахт, как в отчёте)
-    и мощь героев;
+  * сбоку     — ресурсы каждого цвета иконками и числами (дерево, ртуть,
+    руда, сера, кристаллы, самоцветы, золото) и графики по дням:
+    золото, число городов, сила армии цвета (AI value героев с множителями +
+    гарнизоны городов и шахт, как в отчёте) и мощь героев;
   * стрелки   — движения героев за прошлый ход (`hota_state.replay_events`),
     плюс вспышка захвата города;
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
@@ -333,6 +334,37 @@ def resource_icon(name, size):
             icon = None
     _ICONS[key] = icon
     return icon
+
+
+def short_value(value, brief=False):
+    """Короткая запись числа для узкой колонки панели: 1234 → 1.2k.
+
+    Нужна только когда точные числа не влезают в панель: у золота к концу
+    партии шесть знаков, а на панели семь колонок на восемь цветов.
+    `brief` — совсем коротко (124k, 1.2M) — когда не влезает и это.
+    """
+    value = int(value)
+    if abs(value) < 10000:
+        return "%d" % value
+    if abs(value) < 1000000:
+        if brief:
+            return "%.0fk" % (value / 1000.0)
+        return ("%.1fk" % (value / 1000.0)).replace(".0k", "k")
+    if brief:
+        return "%.1fM" % (value / 1000000.0)
+    return ("%.1fM" % (value / 1000000.0)).replace(".0M", "M")
+
+
+def _res_texts(values, mode=None):
+    """Тексты ресурсов одной строки панели: точные, короткие или совсем короткие.
+
+    `mode`: None — как есть, "short" — 12.3k, "brief" — 12k.
+    """
+    if mode == "short":
+        return [short_value(v) for v in values]
+    if mode == "brief":
+        return [short_value(v, brief=True) for v in values]
+    return ["%d" % int(v) for v in values]
 
 
 # Таблицы спрайтов открываются один раз на процесс: 167 портретов в одной
@@ -792,6 +824,123 @@ def object_info(def_name):
             "kind": kinds.get(stem)}
 
 
+# ---------------------------------------------------------------------------
+# 1b. Содержимое объектов, у которых оно есть в сейве
+# ---------------------------------------------------------------------------
+# Порядок ресурсов в записях сейва (i32[7] у игрока и у награды банка).
+# Имена — как у `MINE_RESOURCES` и в `data/res_icons` (`gem.png`): одни и те же
+# иконки рисуются и на шахтах, и в линии ресурсов панели.
+RESOURCES = ("wood", "mercury", "ore", "sulfur", "crystal", "gem", "gold")
+# Родительный падеж — текст идёт только с числом: «6 серы, 3000 золота».
+RESOURCE_WORDS = {"wood": "дерева", "mercury": "ртути", "ore": "руды",
+                  "sulfur": "серы", "crystal": "кристаллов",
+                  "gem": "самоцветов", "gold": "золота"}
+
+# Банк в сейве: тип объекта (16 — сокровищницы HotA/SoD, 25 — утопия
+# драконов), у каждого своя запись в `tail.creature_banks`. Константы живут
+# в `gm1map` — там же, где их читает `object_states`.
+BANK_OBJECT_TYPE, UTOPIA_OBJECT_TYPE = gm1map.BANK_OBJECT_TYPES
+UNIVERSITY_OBJECT_TYPE = gm1map.UNIVERSITY_OBJECT_TYPE
+TREE_OBJECT_TYPE = gm1map.TREE_OBJECT_TYPE
+# Биты поля `Tile+14` с клетки-входа (см. `gm1map.object_states`): с 13-го
+# бита — номер записи в списке состояний, у древа знаний в 13–14 — cost_type.
+STATE_INDEX_SHIFT = 13
+STATE_INDEX_MASK = 0x7FF
+TREE_COST_MASK = 0x3
+# Древо знаний: чем платить за уровень (cost_type из сейва).
+TREE_COSTS = {0: "бесплатно", 1: "2000 золота", 2: "10 самоцветов"}
+BANK_LEVELS_JSON = os.path.join(DATA_DIR, "bank_levels.json")
+
+
+def object_state_index(props, mask=STATE_INDEX_MASK,
+                      shift=STATE_INDEX_SHIFT):
+    """Номер записи в списке состояний объекта (банк, университет)."""
+    if props is None:
+        return None
+    return (props >> shift) & mask
+
+
+def bank_key(type_id, subtype):
+    """Ключ таблицы `bank_levels.json`: «тип объекта:подтип шаблона»."""
+    return "%d:%d" % (type_id, subtype)
+
+
+def bank_title(type_id, subtype):
+    """Имя банка по типу/подтипу (None, если такого банка в таблице нет)."""
+    return _def_table(BANK_LEVELS_JSON, "names").get(
+        bank_key(type_id, subtype))
+
+
+def bank_level(type_id, subtype, record):
+    """Уровень банка 1…4 — по составу охраны (`data/bank_levels.json`).
+
+    Отдельного поля «уровень» в сейве нет: в редакторе HotA это настройка
+    объекта, а в сохранении от неё остаётся тот же след, что и от уровня, —
+    размер охраны. Каждый уровень даёт свой размер стольких-то существ,
+    и лестницы этих размеров лежат в `data/bank_levels.json` (сверены с
+    вики и документацией HotA на 284 банках 1.7.3 и 81 банке 1.8.1).
+
+    Для «чёрной башни» охрана — один дракон, и размер у всех уровней
+    одинаковый, поэтому там уровень считается по существу (зелёный → красный
+    → золотой → чёрный).
+
+    None — если запись пустая (банк разграблен) или банка нет в таблице.
+    """
+    stacks = (record or {}).get("guards", {}).get("stacks") or []
+    if not stacks:
+        return None
+    key = bank_key(type_id, subtype)
+    order = _def_table(BANK_LEVELS_JSON, "creature_order").get(key)
+    if order:
+        names = {creature_name(s["creature"]) for s in stacks}
+        for i, name in enumerate(order):
+            if name in names:
+                return i + 1
+        return None
+    ladder = _def_table(BANK_LEVELS_JSON, "guards_total").get(key)
+    if not ladder:
+        return None
+    total = sum(s.get("count") or 0 for s in stacks)
+    level = sum(1 for size in ladder if size < total) + 1
+    return max(1, min(len(ladder), level))
+
+
+def bank_contents(type_id, subtype, record):
+    """Содержимое сокровищницы/утопии: уровень, охрана, награда, артефакты.
+
+    `record` — запись из `tail.creature_banks` (её номер берётся по
+    `object_state_index` с клетки-входа объекта). None — записи нет.
+    """
+    if not record:
+        return None
+    guards = [{"creature": s["creature"],
+               "name": creature_name(s["creature"]),
+               "count": s.get("count") or 0}
+              for s in record.get("guards", {}).get("stacks") or ()]
+    resources = [{"resource": RESOURCES[i], "count": value}
+                 for i, value in enumerate(record.get("resources") or ())
+                 if value]
+    cid = record.get("reward_creature", -1)
+    creature_reward = (None if cid is None or cid < 0
+                       else {"creature": cid, "name": creature_name(cid),
+                             "count": record.get("reward_count") or 0})
+    artifacts = [{"id": aid, "name": artifact_name(aid)}
+                 for aid in record.get("artifacts") or ()]
+    return {"level": bank_level(type_id, subtype, record),
+            "guards": guards,
+            "guards_total": sum(g["count"] for g in guards),
+            "guards_ai": int(round(army_ai(guards))),
+            "resources": resources,
+            "creature_reward": creature_reward,
+            "artifacts": artifacts,
+            "cleared": not guards}
+
+
+def university_skills(record):
+    """Навыки университета из записи `tail.universities` (4 id навыков)."""
+    return [{"id": sid, "name": skill_name(sid)} for sid in record or ()]
+
+
 def object_map_sprite(def_name, k):
     """Спрайт важного объекта (сокровищница, утопия, качалка) в масштабе карты."""
     stem = (def_name or "").lower()
@@ -1142,6 +1291,38 @@ def _moves_from_state(raw, state):
     return moves, caps
 
 
+def _object_contents(type_id, subtype, state, bank_records, uni_records):
+    """Содержимое важного объекта по стейту его клетки-входа.
+
+    Число берётся из хвоста сейва: у банка и утопии — из
+    `tail.creature_banks`, у университета — из `tail.universities`, у древа
+    знаний — прямо из битов стейта (`cost_type`).
+    """
+    if state is None:
+        return {}
+    props = state["props"]
+    if type_id in (BANK_OBJECT_TYPE, UTOPIA_OBJECT_TYPE):
+        rec_no = object_state_index(props)
+        record = (bank_records[rec_no]
+                  if rec_no is not None and rec_no < len(bank_records) else None)
+        info = bank_contents(type_id, subtype, record)
+        if info:
+            return {"bank": info, "level": info["level"],
+                    "guards": info["guards"], "cleared": info["cleared"],
+                    "bank_type": bank_title(type_id, subtype)}
+        return {}
+    if type_id == UNIVERSITY_OBJECT_TYPE:
+        rec_no = object_state_index(props)
+        record = (uni_records[rec_no]
+                  if rec_no is not None and rec_no < len(uni_records) else None)
+        return {"skills": university_skills(record)} if record else {}
+    if type_id == TREE_OBJECT_TYPE:
+        cost = (props >> STATE_INDEX_SHIFT) & TREE_COST_MASK
+        return {"tree_cost_code": cost,
+                "tree_cost": TREE_COSTS.get(cost, "?")}
+    return {}
+
+
 def extract_day(path):
     """Всё, что нужно кадру, из одного сейва (сырые байты дальше не держим)."""
     res = gm1map.parse_save(path)
@@ -1284,7 +1465,12 @@ def extract_day(path):
             counts[idx] = struct.unpack_from("<I", bytes(rec), 0)[0]
     # Важные объекты: сокровищницы, утопия драконов и «качалки». Узнаём их по
     # имени дефа из списка объектов — оно же индекс в `object_sprites.json`;
-    # тип и подтип для этого не нужны.
+    # тип и подтип — для содержимого: у банков, университетов и древа знаний
+    # оно лежит в хвосте сейва, а номер записи — в стейте клетки-входа
+    # (`gm1map.object_states`).
+    states = gm1map.object_states(res)
+    bank_records = res["tail"]["creature_banks"]["entries"]
+    uni_records = res["tail"]["universities"]["entries"]
     object_rows = []
     for idx, o in enumerate(res["objects"]["list"]):
         if idx not in present:
@@ -1292,9 +1478,13 @@ def extract_day(path):
         info = object_info(tpl_all_names[o["def"]])
         if info is None:
             continue
-        object_rows.append({"x": o["x"], "y": o["y"], "z": o["z"],
-                            "def": info["def"], "name": info["ru"],
-                            "name_en": info["en"], "kind": info["kind"]})
+        row = {"x": o["x"], "y": o["y"], "z": o["z"], "idx": idx,
+               "def": info["def"], "name": info["ru"],
+               "name_en": info["en"], "kind": info["kind"]}
+        row.update(_object_contents(tpl_types[o["def"]],
+                                   tpl_subs[o["def"]], states.get(idx),
+                                   bank_records, uni_records))
+        object_rows.append(row)
 
     artifact_rows, monster_rows = [], []
     for idx, o in enumerate(res["objects"]["list"]):
@@ -1376,8 +1566,33 @@ def extract_day(path):
     day["army_per"] = army_per
     day["army_power_per"] = army_power_per
     day["power_per"] = power_per
+    # ресурсы по цветам — вместо прежних счётчиков «города / шахты / герои»:
+    # список из 8 списков в порядке RESOURCES (дерево … золото)
+    day["res_per"] = [list(p["resources"]) for p in players]
     day["gold_per"] = [p["resources"][6] for p in players]
     return day
+
+
+def _fill_bank_levels(days):
+    """Подставить уровень уже разграбленным банкам по прежним дням.
+
+    Уровень виден только по охране, а разграбленный банк теряет её: в записи
+    `creature_banks` все количества обнуляются. Поэтому идём по дням по
+    порядку: что было видно раньше, запоминаем и подставляем в следующие дни.
+    """
+    known = {}
+    for day in days:
+        for obj in day.get("objects") or ():
+            if obj.get("kind") not in ("bank", "utopia"):
+                continue
+            key = (obj["x"], obj["y"], obj["z"])
+            level = obj.get("level")
+            if level is None and key in known:
+                obj["level"] = known[key]
+                if isinstance(obj.get("bank"), dict):
+                    obj["bank"]["level"] = known[key]
+            elif level is not None:
+                known[key] = level
 
 
 # ---------------------------------------------------------------------------
@@ -1388,6 +1603,7 @@ class Anim:
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
                  hold=gm1timeline.HOLD_SEC, show=None):
         self.days = days
+        _fill_bank_levels(days)
         self.scale = scale
         self.fps = fps
         self.speed = speed                  # клеток в секунду (темп анимации)
@@ -1432,6 +1648,10 @@ class Anim:
         self.font_big = _font(24, "semibold")     # заголовок карты и дата
         self.font = _font(16)
         self.font_small = _font(12)
+        # иконки линии ресурсов в панели — те же семь, что у шахт на карте;
+        # греем сразу, чтобы первый кадр не открывал семь PNG
+        for name in RESOURCES:
+            resource_icon(name, max(10, self.font_small.size + 1))
         # геометрия графиков последнего отрисованного кадра: окно-плеер по ней
         # находит точку под курсором и показывает её значение
         self.charts = []
@@ -2059,6 +2279,56 @@ class Anim:
                             "rect": (x, y, w, h), "peak": peak,
                             "points": dots})
 
+    def _draw_resources(self, frame, draw, x0, cur_y, width, scene):
+        """Ресурсы каждого цвета иконками — вместо «города / шахты / герои».
+
+        Семь колонок (дерево, ртуть, руда, сера, кристаллы, самоцветы,
+        золото) — в том же порядке, что и в игре. Числа сначала пробуем
+        показать целиком; если не влезают в панель — сокращаем (12.3k,
+        1.2M). Иконки — из `data/res_icons` (те же, что у шахт на карте:
+        линия ресурсов Heroes III, `tsresour`).
+        """
+        per = scene.get("res_per") or []
+        if not per:
+            return cur_y
+        players = [p for p in range(min(len(per), gm1map.PLAYER_COUNT))
+                   if any(v for v in per[p])]
+        if not players:
+            return cur_y
+        draw.text((x0, cur_y), "ресурсы по цветам:", fill=DIM_TEXT,
+                  font=self.font_small)
+        cur_y += self.font_small.size + 2
+
+        title = self.font_small.size + 1
+        swatch = 12
+        space = width - swatch - 6
+        # Сначала точные числа, потом сокращённые, потом иконки помельче и
+        # совсем короткие числа: в узкой панели (у CLI она может быть 300 px)
+        # семь колонок на восемь цветов с шестизначным золотом иначе не влезают.
+        layouts = ((title, 3, None), (title, 3, "short"),
+                   (10, 2, "short"), (10, 2, "brief"), (8, 1, "brief"))
+        for icon, gap, mode in layouts:
+            texts = [_res_texts(per[p], mode) for p in players]
+            cols = [max(int(draw.textlength(t[i], font=self.font_small))
+                        for t in texts) + 2 for i in range(len(RESOURCES))]
+            total = sum(icon + gap + w for w in cols)
+            if total <= space:
+                break
+        step = self.font_small.size + 3
+        for row, text in zip(players, texts):
+            draw.rectangle([x0, cur_y + 2, x0 + 10, cur_y + 12],
+                           fill=player_color(row), outline=(0, 0, 0))
+            x = x0 + swatch
+            for i, name in enumerate(RESOURCES):
+                pic = resource_icon(name, icon)
+                if pic is not None:
+                    frame.paste(pic, (x, cur_y - 1), pic)
+                draw.text((x + icon + 2, cur_y), text[i], fill=TEXT,
+                          font=self.font_small)
+                x += icon + gap + cols[i]
+            cur_y += step
+        return cur_y
+
     def _draw_panel(self, frame, scene, day_no):
         draw = ImageDraw.Draw(frame)
         self.charts = []                 # геометрия графиков — заново на кадр
@@ -2074,22 +2344,7 @@ class Anim:
                   fill=DIM_TEXT, font=self.font)
         cur_y += self.font.size + 8
 
-        draw.text((x0, cur_y), "города / шахты / герои:", fill=DIM_TEXT,
-                  font=self.font_small)
-        cur_y += self.font_small.size + 2
-        for p in range(gm1map.PLAYER_COUNT):
-            towns = sum(1 for t in scene["towns"] if t["owner"] == p)
-            mines = sum(1 for t in scene["mines"] if t["owner"] == p)
-            heroes = sum(1 for h in scene["heroes"] if h["owner"] == p)
-            if not (towns or mines or heroes):
-                continue
-            draw.rectangle([x0, cur_y + 2, x0 + 10, cur_y + 12],
-                           fill=player_color(p), outline=(0, 0, 0))
-            draw.text((x0 + 16, cur_y),
-                      "%-11s %2d / %2d / %d" % (PLAYER_NAMES[p], towns, mines,
-                                                heroes),
-                      fill=TEXT, font=self.font_small)
-            cur_y += self.font_small.size + 3
+        cur_y = self._draw_resources(frame, draw, x0, cur_y, width - 4, scene)
 
         # история — дни до текущего + сцена дня: на промежуточном кадре её
         # последняя точка едет по прямой к значениям нового дня
