@@ -11,12 +11,12 @@
     полупрозрачным чёрным (`Tile+7`, бит 0); для двухуровневой карты два
     ряда (уровень 0 и уровень 1) либо один выбранный уровень;
   * города    — спрайт из сейва (`AVCforf0` и т.п.: форт/цитадель/замок) +
-    флаг владельца на пустом древке; без спрайта (Bulwark, цитадель
-    Dungeon) — квадрат 3×3 с числом зданий;
-  * шахты     — спрайт под террейн клетки (`mine_sprites`) + флаг
+    флаг владельца нарисован на самом спрайте и залит его цветом; без
+    спрайта (Bulwark, цитадель Dungeon) — квадрат 3×3 с числом зданий;
+  * шахты     — спрайт под террейн клетки (`mine_sprites`) с флагом
     владельца; без спрайта — кружок с иконкой ресурса;
   * жилища    — спрайт по дефу из сейва (`avgpike0.def` и т. п.,
-    `dwelling_sprites`) + флаг владельца; без спрайта — ромб с уровнем;
+    `dwelling_sprites`) с флагом владельца; без спрайта — ромб с уровнем;
   * важные объекты — сокровищницы (нага-банк, сокровищница гномов и др.),
     утопия драконов и „качалки“ (башня Марлетто, колизей магов, библиотека
     Просвещения, сад Откровения и др.) — спрайтами по дефу из сейва;
@@ -34,9 +34,9 @@
     диаметром в одну клетку, без числа;
   * исчезнувшее — собранный вчера артефакт и убитый вчера монстр ещё один
     день видны полупрозрачными (30 %, `GHOST_ALPHA`): видно, что забрали;
-  * герои     — спрайт всадника по классу героя + флаг владельца над
-    головой и полоска цвета владельца (у классов без спрайта — кружок
-    с уровнем, на мелком масштабе — щит владельца);
+  * герои     — спрайт всадника по классу героя, флаг владельца на пустом
+    древке над головой и полоска цвета владельца (у классов без спрайта —
+    кружок с уровнем, на мелком масштабе — щит владельца);
   * плашка    — месяц/неделя/день и номер хода;
   * сбоку     — ресурсы каждого цвета иконками и числами (дерево, ртуть,
     руда, сера, кристаллы, самоцветы, золото) и графики по дням:
@@ -46,8 +46,11 @@
     плюс вспышка захвата города;
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
     за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`);
-  * флаг владельца — 0.6 клетки, как в игре (полотно 13×20 при клетке 32);
-    сейчас флаги временно не рисуются вовсе — `FLAGS_ENABLED = False`.
+  * флаг владельца — часть спрайта объекта: полотно (13–15×5 при клетке 32)
+    уже нарисовано на городах, жилищах и шахтах, и игра заливает его цветом
+    игрока — здесь то же самое по маскам `data/flag_masks.json`. У героев
+    наоборот: над головой пустое древко, и на него кладётся спрайт флага
+    (`data/flags.png`, зеркально — полотно висит слева от древка).
 
 Слои `obstacles`, `artifacts`, `monsters` и `objects` (сокровищницы
 с охраной, утопия драконов, «качалки») включаются/выключаются флагом
@@ -141,24 +144,16 @@ MONSTER_EDGE = (20, 8, 8)
 # Полупрозрачные «призраки» того, что исчезло в этот день: собранный
 # артефакт и побеждённый монстр остаются на карте на один день (30 %).
 GHOST_ALPHA = 76
-# Высота флага игрока в долях клетки: в игре полотно с древком 13×20 при
-# клетке 32, то есть 0.625 клетки.
-FLAG_CELL_H_FRACTION = 20.0 / 32.0
-# Флаги владельцев временно не рисуются вовсе: встают они всё равно не туда
-# (флаг должен цепляться за пустое древко, и на половине спрайтов этого древка
-# нет), а на мелком масштабе перекрывают сами объекты. Один переключатель на
-# всё: и кадры CLI, и окно-плеер. Вернуть — FLAGS_ENABLED = True.
-FLAGS_ENABLED = False
+# Флаг владельца объекта — часть самого спрайта: у городов, жилищ и шахт
+# полотно флага уже нарисовано, и его внутренность закрашивается цветом
+# игрока по маске из `data/flag_masks.json` (маски считает
+# `tools/gen_flag_masks.py`). У героев наоборот — над головой только пустое
+# древко, и туда кладётся спрайт флага (`data/flags.png`), как в игре.
 
 
 def small_scale(s):
     """Мелкий масштаб: вместо спрайтов рисуются значки (см. `VW_ICON_MAX_S`)."""
     return s < VW_ICON_MAX_S
-
-
-def flag_height(s):
-    """Высота флага владельца на кадре: около 0.6 клетки, но не меньше 6 px."""
-    return max(6, min(40, int(round(FLAG_CELL_H_FRACTION * s))))
 
 
 def marker_radius(kind, s):
@@ -225,6 +220,13 @@ VWMARKS_JSON = os.path.join(DATA_DIR, "vwmarks.json")
 VW_ICON_MAX_S = 10
 FLAG_SPRITES_PATH = os.path.join(DATA_DIR, "flags.png")
 FLAG_SPRITES_JSON = os.path.join(DATA_DIR, "flags.json")
+# маски полотна флага на спрайтах городов/жилищ/шахт (собраны
+# `tools/gen_flag_masks.py`)
+FLAG_MASKS_PATH = os.path.join(DATA_DIR, "flag_masks.json")
+# клетка флагов в `flags.png`: полотно вместе с древком, древко — две левые
+# колонки. Для героя клетка зеркалится: в игре полотно висит слева от древка.
+FLAG_CELL = (13, 20)
+FLAG_POLE_W = 2
 UNITS_PORTRAITS_PATH = os.path.join(DATA_DIR, "units_portraits.png")
 HERO_PORTRAITS_PATH = os.path.join(DATA_DIR, "hero_portraits.png")
 HERO_UI_DIR = os.path.join(DATA_DIR, "hero_ui")
@@ -423,6 +425,162 @@ def _scaled(img, size, crisp=False):
                        max(1, int(round(img.height * k)))), resample)
 
 
+# --- флаги владельцев ------------------------------------------------------
+# У городов, жилищ и шахт флаг нарисован на самом спрайте: древко и полотно,
+# внутренность которого в игре заливается цветом игрока. Маски этой
+# внутренности лежат в `data/flag_masks.json` (по-клеточно, в пикселях клетки
+# таблицы) — их считает `tools/gen_flag_masks.py`.
+FLAG_TABLES = {TOWN_SPRITES_PATH: "town_sprites",
+               DWELLING_SPRITES_PATH: "dwelling_sprites",
+               MINE_SPRITES_PATH: "mine_sprites"}
+_FLAG_COLORS = None
+
+
+def _flag_colors():
+    """Плоские цвета флагов по номеру игрока — из `data/flags.png`.
+
+    В спрайтах `AdventureFlags` полотно закрашено с градиентом; берётся
+    медиана (по яркости) — один цвет без переходов, как в игре на карте.
+    """
+    global _FLAG_COLORS
+    if _FLAG_COLORS is not None:
+        return _FLAG_COLORS
+    out = {}
+    sheet = _atlas(FLAG_SPRITES_PATH)
+    cw, ch = FLAG_CELL
+    if sheet is not None:
+        for i in range(sheet.width // cw):
+            cell = sheet.crop((i * cw, 0, (i + 1) * cw, ch))
+            px = cell.load()
+            # полотно — широкие строки правее древка (само древко — две
+            # левые колонки, ниже полотна оно тоньше)
+            pts = []
+            for y in range(ch):
+                row = [px[x, y][:3] for x in range(FLAG_POLE_W, cw)
+                       if px[x, y][3] >= 200]
+                if len(row) >= 4:
+                    pts.extend(row)
+            if pts:
+                pts.sort(key=lambda c: c[0] + c[1] + c[2])
+                out[i] = pts[len(pts) // 2]
+    _FLAG_COLORS = out or dict(PLAYER_COLORS)
+    return _FLAG_COLORS
+
+
+def flag_color(owner):
+    """Цвет флага игрока (None — объекта ничей, флаг не заливается)."""
+    if owner is None:
+        return None
+    try:
+        owner = int(owner)
+    except (TypeError, ValueError):
+        return None
+    return _flag_colors().get(owner)
+
+
+def flag_masks(table):
+    """Маски полотна: номер клетки таблицы → [(x, y, w, h, строки)].
+
+    В JSON маски лежат по именам клеток (`avccast0`, `wood/snow`) — так файл
+    читается глазами; в спрайтах же адресация по номеру клетки, поэтому
+    здесь имена переводятся в номера (таблицы уже загружены выше).
+    """
+    cache_key = "flag_masks:" + table
+    if cache_key in _CELLS:
+        return _CELLS[cache_key]
+    raw = _json_meta(FLAG_MASKS_PATH).get(table)
+    out = {}
+    if isinstance(raw, dict):
+        if table == "mine_sprites":
+            names = {"%s/%s" % (res, terr): index
+                     for res, by in mine_sprites().items()
+                     for terr, index in by.items()}
+        elif table == "town_sprites":
+            names = town_sprites()
+        else:
+            names = dwelling_sprites()
+        for name, boxes in raw.items():
+            index = names.get(name)
+            if index is not None:
+                out[int(index)] = boxes
+    _CELLS[cache_key] = out
+    return out
+
+
+def flag_tint(sprite, path, index, owner):
+    """Залить полотно флага на клетке спрайта цветом владельца.
+
+    `path` — таблица (`town_sprites.png` и т. п.), `index` — номер клетки в
+    ней. Маски лежат в координатах клетки, поэтому вызывать это надо до
+    обрезки клетки по альфе (и до любого масштабирования).
+    """
+    table = FLAG_TABLES.get(path)
+    colour = flag_color(owner)
+    if sprite is None or table is None or colour is None:
+        return sprite
+    boxes = flag_masks(table).get(index)
+    if not boxes:
+        return sprite
+    out = sprite.copy()
+    px = out.load()
+    fill = colour + (255,)
+    for x0, y0, _w, _h, rows in boxes:
+        for dy, row in enumerate(rows):
+            y = y0 + dy
+            if not 0 <= y < out.height:
+                continue
+            for dx, ch in enumerate(row):
+                x = x0 + dx
+                if ch == "#" and 0 <= x < out.width:
+                    px[x, y] = fill
+    return out
+
+
+def hero_flag_anchor(cls):
+    """Верх пустого древка над головой героя: (dx, dy) от угла спрайта."""
+    if cls is None:
+        return None
+    if "hero_flag" not in _CELLS:
+        raw = _def_table(HERO_MAP_JSON, "flag_anchors")
+        anchors = {}
+        for key, value in raw.items():
+            if not value:
+                continue
+            try:
+                anchors[int(key)] = (int(value[0]), int(value[1]))
+            except (TypeError, ValueError):
+                continue
+        _CELLS["hero_flag"] = anchors
+    try:
+        return _CELLS["hero_flag"].get(int(cls))
+    except (TypeError, ValueError):
+        return None
+
+
+def hero_flag_sprite(owner, k):
+    """Спрайт флага над древком героя — клетка `flags.png`, зеркально.
+
+    В `flags.png` полотно нарисовано справа от древка, а в игре над головой
+    героя висит слева, поэтому клетка зеркалится. Размер — как в игре: один
+    пиксель спрайта на пиксель карты (`k` = scale / 32), клетка 13×20.
+    """
+    if flag_color(owner) is None:
+        return None
+    key = ("heroflag", int(owner), round(float(k), 4))
+    if key in _SPRITES:
+        return _SPRITES[key]
+    sheet = _atlas(FLAG_SPRITES_PATH)
+    cw, ch = FLAG_CELL
+    sprite = None
+    if sheet is not None and (int(owner) + 1) * cw <= sheet.width:
+        sprite = sheet.crop((int(owner) * cw, 0, (int(owner) + 1) * cw, ch))
+        sprite = sprite.transpose(Image.FLIP_LEFT_RIGHT)
+        sprite = sprite.resize((max(1, int(round(cw * k))),
+                                max(1, int(round(ch * k)))), Image.NEAREST)
+    _SPRITES[key] = sprite
+    return sprite
+
+
 def _atlas_cell(path, index, cell, size, crisp=False):
     """Клетка `index` из таблицы `path`, вписанная в квадрат `size`.
 
@@ -515,7 +673,7 @@ def creature_map_icon(cid, size):
                        crisp=True)
 
 
-def _atlas_cell_k(path, index, cell, k):
+def _atlas_cell_k(path, index, cell, k, owner=None):
     """Клетка `index` в масштабе `k` пикселей картинки на пиксель спрайта.
 
     На карте один пиксель спрайта — это один пиксель карты (в игре существа
@@ -523,9 +681,12 @@ def _atlas_cell_k(path, index, cell, k):
     пикселей на клетку `scale`, то есть `k = scale / 32`. Так спрайт на зуме
     остаётся таким же пиксельным, как в игре, а не раздувается в десяток
     огромных квадратов.
+
+    `owner` — цвет владельца: тогда внутренность нарисованного на спрайте
+    флага заливается его цветом (`flag_tint`), ещё до масштабирования.
     """
     cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
-    key = (path, index, cell_w, cell_h, round(float(k), 4))
+    key = (path, index, cell_w, cell_h, round(float(k), 4), owner)
     if key in _SPRITES:
         return _SPRITES[key]
     sheet = _atlas(path)
@@ -534,6 +695,7 @@ def _atlas_cell_k(path, index, cell, k):
             and (index + 1) * cell_w <= sheet.width):
         sprite = sheet.crop((index * cell_w, 0, (index + 1) * cell_w, cell_h))
         bbox = sprite.split()[3].getbbox()
+        sprite = flag_tint(sprite, path, index, owner)
         if bbox:
             sprite = sprite.crop(bbox)
         sprite = sprite.resize(
@@ -575,17 +737,17 @@ def artifact_map_sprite(aid, k, sub=-1):
     return sprite
 
 
-def _atlas_cell_k_raw(path, index, cell, k):
+def _atlas_cell_k_raw(path, index, cell, k, owner=None):
     """Клетка `index` в масштабе `k` — без обрезки по альфе.
 
     У существ и иконок обрезка полей только помогает (значок вписывается
     в значок), но у героев и городов она ломает привязку: спрайт лежит в
     клетке уже выровненным (низ — низ клетки, центр — центр клетки), а
     альфа-bbox у города смещён вбок флагом и трубами. Поэтому тут клетка
-    берётся как есть.
+    берётся как есть. `owner` — как у `_atlas_cell_k`: залить флаг на спрайте.
     """
     cell_w, cell_h = (cell, cell) if isinstance(cell, int) else cell
-    key = (path, index, cell_w, cell_h, round(float(k), 4), "raw")
+    key = (path, index, cell_w, cell_h, round(float(k), 4), "raw", owner)
     if key in _SPRITES:
         return _SPRITES[key]
     sheet = _atlas(path)
@@ -593,6 +755,7 @@ def _atlas_cell_k_raw(path, index, cell, k):
     if (sheet is not None and index is not None and index >= 0
             and (index + 1) * cell_w <= sheet.width):
         sprite = sheet.crop((index * cell_w, 0, (index + 1) * cell_w, cell_h))
+        sprite = flag_tint(sprite, path, index, owner)
         sprite = sprite.resize(
             (max(1, int(round(sprite.width * k))),
              max(1, int(round(sprite.height * k)))), Image.NEAREST)
@@ -738,12 +901,13 @@ def town_sprites_cell():
     return _CELLS["town_sprites"]
 
 
-def town_map_sprite(def_name, k):
+def town_map_sprite(def_name, k, owner=None):
     """Спрайт города в масштабе карты; None — если такого дефа в таблице нет.
 
     `def_name` — имя дефа из сейва (`AVCforf0.def`), в таблице — нижний
     регистр без расширения. Именно деф, а не пара (замок, форт): игра уже
-    выбрала спрайт по постройкам, и пересчитывать нечего.
+    выбрала спрайт по постройкам, и пересчитывать нечего. `owner` — цвет
+    игрока: им заливается полотно флагов, уже нарисованных на спрайте.
     """
     if not def_name:
         return None
@@ -753,7 +917,8 @@ def town_map_sprite(def_name, k):
     index = town_sprites().get(stem)
     if index is None:
         return None
-    return _atlas_cell_k_raw(TOWN_SPRITES_PATH, index, town_sprites_cell(), k)
+    return _atlas_cell_k_raw(TOWN_SPRITES_PATH, index, town_sprites_cell(), k,
+                             owner)
 
 
 def mine_sprites():
@@ -776,7 +941,7 @@ def mine_sprites_cell():
     return _CELLS["mine_sprites"]
 
 
-def mine_map_sprite(resource, terrain, k):
+def mine_map_sprite(resource, terrain, k, owner=None):
     """Спрайт шахты в масштабе карты (`k` = scale / 32).
 
     `resource` — ресурс из `MINE_RESOURCES` (`wood`, `gold`, ...), `terrain` —
@@ -785,6 +950,9 @@ def mine_map_sprite(resource, terrain, k):
     (у лесопилки нет болота, у серы и кристаллов — один на все террейны),
     берётся `grass`; если нет и его — None, и вызывающий рисует прежний
     кружок с иконкой ресурса.
+
+    `owner` — цвет игрока: им заливается полотно флага, уже нарисованное на
+    спрайте (None — ничей объект, полотно остаётся прозрачным).
 
     В клетке спрайт прижат низом, а сверху может остаться прозрачный запас
     (клетка одна на все шахты: самая большая из них — 142×96), поэтому
@@ -799,7 +967,8 @@ def mine_map_sprite(resource, terrain, k):
         index = by_terrain.get("grass")
     if index is None:
         return None
-    return _atlas_cell_k(MINE_SPRITES_PATH, index, mine_sprites_cell(), k)
+    return _atlas_cell_k(MINE_SPRITES_PATH, index, mine_sprites_cell(), k,
+                         owner)
 
 
 def mine_map_cell(resource, terrain):
@@ -811,23 +980,6 @@ def mine_map_cell(resource, terrain):
     if index is None:
         index = by_terrain.get("grass")
     return index
-
-
-def flag_sprite(owner, height):
-    """Флаг владельца объекта высотой `height` пикселей.
-
-    `owner` — номер цвета игрока (0 — красный … 7 — розовый), `height` —
-    высота флага на кадре. Пропорции держатся от полотна 13×20 с древком:
-    в игре флаг нарисован 13×20 при клетке 32×32, то есть на мелком рендере
-    был бы меньше двух пикселей и не читался.
-    """
-    if owner is None or owner < 0:
-        return None
-    if "flags" not in _CELLS:
-        _CELLS["flags"] = _json_cell(FLAG_SPRITES_JSON, (13, 20))
-    cell = _CELLS["flags"]
-    k = float(height) / cell[1]
-    return _atlas_cell_k(FLAG_SPRITES_PATH, int(owner), cell, k)
 
 
 def _json_meta(path):
@@ -865,13 +1017,14 @@ def dwelling_sprites():
     return _def_table(DWELLING_SPRITES_JSON, "dwellings")
 
 
-def dwelling_map_sprite(def_name, k):
+def dwelling_map_sprite(def_name, k, owner=None):
     """Спрайт жилища в масштабе карты (`k` = scale / 32).
 
     В записи жилища лежит только id существа, а спрайт в игре выбирается
     дефом объекта (`avgpike0.def`, `avggorg0.def` …), поэтому таблица
     индексируется именем дефа из списка объектов сейва (см. `extract_day`).
-    None — если дефа нет в таблице (тогда рисуется прежний ромб).
+    None — если дефа нет в таблице (тогда рисуется прежний ромб). `owner` —
+    цвет игрока: им заливается полотно флага, уже нарисованное на спрайте.
     """
     if not def_name:
         return None
@@ -884,7 +1037,8 @@ def dwelling_map_sprite(def_name, k):
     # клетка берётся целой (как у городов): спрайт в ней уже выровнен низом
     # и центром, а альфа-bbox сдвинут флагом и трубками
     return _atlas_cell_k_raw(DWELLING_SPRITES_PATH, index,
-                             _def_cell(DWELLING_SPRITES_JSON, (160, 137)), k)
+                             _def_cell(DWELLING_SPRITES_JSON, (160, 137)), k,
+                             owner)
 
 
 def object_sprites():
@@ -1106,33 +1260,6 @@ def vw_mark(kind, owner, size, crisp=False):
     cell = (int(meta.get("cell_width") or 20),
             int(meta.get("cell_height") or 16))
     return _atlas_cell(VWMARKS_PATH, index, cell, size, crisp=crisp)
-
-
-def flag_anchors(kind, key=None):
-    """Точка крепления флага на спрайте: [(dx, dy)] или словарь по ключу.
-
-    `kind` — таблица (`town_sprites`, `mine_sprites`, `dwelling_sprites`,
-    `hero_map`). Возвращает словарь «ключ → (dx, dy)», ключи — имена дефов
-    у городов/жилищ, номер клетки у шахт и класс у героев.
-    """
-    path = {"town_sprites": TOWN_SPRITES_JSON,
-            "mine_sprites": MINE_SPRITES_JSON,
-            "dwelling_sprites": DWELLING_SPRITES_JSON,
-            "hero_map": HERO_MAP_JSON}.get(kind)
-    if path is None:
-        return {}
-    cache_key = "anchors:" + kind
-    if cache_key in _CELLS:
-        return _CELLS[cache_key]
-    raw = _def_table(path, "flag_anchors")
-    out = {}
-    for k, v in raw.items():
-        if not v:
-            continue
-        key_out = int(k) if k.lstrip("-").isdigit() else k
-        out[key_out] = (int(v[0]), int(v[1]))
-    _CELLS[cache_key] = out
-    return out
 
 
 def creature_portrait(cid, size):
@@ -2047,7 +2174,9 @@ class Anim:
           * `pos` — (x, y) левого верхнего угла в координатах кадра;
           * `count` — (right, bottom, число) под спрайтом отряда;
           * `bar` — (x0, y0, x1, y1, цвет) полоска владельца под героем;
-          * `flag` — (x, y, владелец) — куда ставить флаг владельца.
+          * `flag` — (x, y, владелец) — куда пририсовать флаг над древком
+            героя (у городов, жилищ и шахт флаг заливается прямо на спрайте
+            и в список не попадает).
         """
         w = self.w
         per = w * w
@@ -2055,10 +2184,6 @@ class Anim:
         small = self.small(s)
         icon_size = max(12, int(round(1.6 * s)))
         k_map = s / float(MAP_TILE)
-        town_anchors = flag_anchors("town_sprites")
-        dwell_anchors = flag_anchors("dwelling_sprites")
-        mine_anchors = flag_anchors("mine_sprites")
-        hero_anchors = flag_anchors("hero_map")
         out = []
 
         def cell(v):
@@ -2085,25 +2210,6 @@ class Anim:
 
         def centered(spr, cx, cy):
             return (cx - spr.width // 2, cy - spr.height // 2)
-
-        def flag_at(point, owner):
-            """Флаг владельца в точке — или None, если флаги выключены."""
-            if not FLAGS_ENABLED or point is None:
-                return None
-            return (int(point[0]), int(point[1]), owner)
-
-        def anchored(spr, x0, y0, anchor):
-            """Точка крепления флага на нарисованном спрайте."""
-            if anchor is None:
-                return None
-            return (x0 + int(round(anchor[0] * k_map)),
-                    y0 + int(round(anchor[1] * k_map)))
-
-        def stem_of(record):
-            stem = (record.get("sprite") or "").lower()
-            if stem.endswith(".def"):
-                stem = stem[:-4]
-            return stem
 
         # Артефакты и отряды — под стратегическими объектами. Первыми идут
         # вчерашние: того, что собрали или убили в этот день, на карте уже
@@ -2190,18 +2296,14 @@ class Anim:
                 if icon is not None:
                     add("mine", m, icon, centered(icon, cx, cy))
                     continue
-            spr = (mine_map_sprite(m.get("resource"), terrain, k_map)
+            spr = (mine_map_sprite(m.get("resource"), terrain, k_map,
+                                   m.get("owner"))
                    if r >= 3 else None)
             if spr is not None:
-                x0, y0 = top_left(spr, cx, cy)
-                anchor = anchored(spr, x0, y0, mine_anchors.get(
-                    mine_map_cell(m.get("resource"), terrain)))
-                add("mine", m, spr, (x0, y0),
-                    flag=flag_at(anchor or (cx, y0), m["owner"]))
+                add("mine", m, spr, top_left(spr, cx, cy))
                 continue
             mark = self._mine_marker(r, m["owner"], m.get("resource"))
-            add("mine", m, mark, (cx - r - 1, cy - r - 1),
-                flag=flag_at((cx, cy - r), m["owner"]))
+            add("mine", m, mark, (cx - r - 1, cy - r - 1))
 
         for d in scene["dwellings"]:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
@@ -2209,18 +2311,16 @@ class Anim:
             cx, cy = px(d["x"], d["y"])
             r = marker_radius("dwelling", s)
             # Спрайт жилища — по дефу из сейва (`avgpike0.def` и т. п.), низом
-            # на клетке; флаг владельца цепляется за его пустое древко.
+            # на клетке.
             # На мелком масштабе спрайт занимает 5×4 клетки и закрывает карту —
             # остаётся ромб с уровнем существа и цветом владельца.
-            spr = None if small else dwelling_map_sprite(d.get("sprite"), k_map)
+            spr = (None if small
+                   else dwelling_map_sprite(d.get("sprite"), k_map,
+                                            d.get("owner")))
             if spr is not None:
                 # спрайт стоит на клетке объекта, а не на клетке-входе
                 cx = px(d.get("sprite_x", d["x"]), d["y"])[0]
-                x0, y0 = top_left(spr, cx, cy)
-                anchor = anchored(spr, x0, y0,
-                                  dwell_anchors.get(stem_of(d)))
-                add("dwelling", d, spr, (x0, y0),
-                    flag=flag_at(anchor or (cx, y0), d["owner"]))
+                add("dwelling", d, spr, top_left(spr, cx, cy))
                 continue
             mark = self._sprite(
                 ("dwelling", d.get("creature_level"), d["owner"], r), 2 * r + 3,
@@ -2235,20 +2335,17 @@ class Anim:
             # он уже учитывает форт/цитадель/замок. Привязан низом по центру
             # клетки — как в игре, где город занимает 5–6 клеток в ширину,
             # а низ спрайта стоит на клетке города.
-            spr = None if small else town_map_sprite(t.get("sprite"), k_map)
+            spr = (None if small
+                   else town_map_sprite(t.get("sprite"), k_map, t.get("owner")))
             if spr is not None:
-                x0, y0 = top_left(spr, cx, cy)
-                anchor = anchored(spr, x0, y0, town_anchors.get(stem_of(t)))
-                add("town", t, spr, (x0, y0),
-                    flag=flag_at(anchor or (cx, y0), t["owner"]))
+                add("town", t, spr, top_left(spr, cx, cy))
                 continue
             # мелкий масштаб — флаг владельца из `VwSymbol` (как в игре в
             # «просмотре мира»); без таблицы значков — прежний квадрат 3×3
             # с числом построек
             mark = self._town_mark(t["owner"], icon_size) if small else None
             if mark is not None:
-                add("town", t, mark, top_left(mark, cx, cy),
-                    flag=flag_at((cx, cy - mark.height), t["owner"]))
+                add("town", t, mark, top_left(mark, cx, cy))
                 continue
             spr = self._sprite(
                 ("town", t["owner"], t.get("buildings_count"), s), 3 * s,
@@ -2274,10 +2371,11 @@ class Anim:
                     extra["bar"] = (cx - bw // 2, cy + s // 2 - bh,
                                     cx + bw // 2 - 1, cy + s // 2 - 1,
                                     player_color(h["owner"]))
-                anchor = anchored(spr, x0, y0,
-                                  hero_anchors.get(h.get("hero_class")))
-                if anchor is not None:
-                    extra["flag"] = flag_at(anchor, h["owner"])
+                anchor = hero_flag_anchor(h.get("hero_class"))
+                if anchor is not None and flag_color(h["owner"]) is not None:
+                    extra["flag"] = (x0 + int(round(anchor[0] * k_map)),
+                                     y0 + int(round(anchor[1] * k_map)),
+                                     h["owner"])
                 add("hero", h, spr, (x0, y0), **extra)
                 continue
             mark = self._hero_mark(h["owner"], icon_size) if small else None
@@ -2331,13 +2429,13 @@ class Anim:
             draw.rectangle([x0, y0, x1, y1], fill=color)
         if item.get("flag"):
             ax, ay, owner = item["flag"]
-            flag = flag_sprite(owner, flag_height(s))
+            flag = hero_flag_sprite(owner, s / float(MAP_TILE))
             if flag is not None:
-                # полотно свисает с верхушки древка вниз, а само древко
-                # флага ложится на древко объекта — так флаг стоит на месте
-                # пустого флага, а не висит в воздухе над спрайтом
-                pole = max(1, int(round(flag.width * 0.22)))
-                frame.paste(flag, (ax - pole, ay), flag)
+                # спрайт флага зеркалён: полотно слева, древко — две правые
+                # колонки. Древко флага ложится на пустое древко героя, верх
+                # флага — на верх древка: как в игре, где флаг висит на нём.
+                pole = max(1, int(round(FLAG_POLE_W * s / float(MAP_TILE))))
+                frame.paste(flag, (ax - flag.width + pole, ay), flag)
 
     def _artifact_mark(self, size):
         """Значок артефакта, когда иконки инвентаря нет (мелкий масштаб).
