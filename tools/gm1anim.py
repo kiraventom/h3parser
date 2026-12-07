@@ -20,12 +20,13 @@
   * важные объекты — сокровищницы (нага-банк, сокровищница гномов и др.),
     утопия драконов и „качалки“ (башня Марлетто, колизей магов, библиотека
     Просвещения, сад Откровения и др.) — спрайтами по дефу из сейва;
-  * мелкий масштаб (до 10 px на клетку, `VW_ICON_MAX_S`) — вместо спрайтов
-    значки: шахты — иконки „просмотра мира“ (`VwSymbol`) в цвете владельца,
-    город — квадрат 3×3 с числом построек, герой — кружок с уровнем, жилище
-    — ромб с уровнем, важный объект — тёмный ромб с золотым рантом. Спрайт
-    жилища или сокровищницы занимает 5–6 клеток, и на таком масштабе они
-    закрывали карту целиком;
+  * мелкий масштаб (меньше 10 px на клетку **на экране**, `VW_ICON_MAX_S`;
+    при показе кадр ещё и уменьшается — см. `Anim.view_factor`) — вместо
+    спрайтов значки: шахты — иконки „просмотра мира“ (`VwSymbol`) в цвете
+    владельца, город — квадрат 3×3 с числом построек, герой — кружок
+    с уровнем, жилище — ромб с уровнем, важный объект — тёмный ромб
+    с золотым рантом. Спрайт жилища или сокровищницы занимает 5–6 клеток,
+    и на таком масштабе они закрывали карту целиком;
   * артефакты — иконки из инвентаря (только те, что ещё лежат на карте,
     тип 5), на мелком масштабе — золотая звезда;
   * монстры   — спрайты существ (тип 54) и число существ под спрайтом
@@ -45,7 +46,8 @@
     плюс вспышка захвата города;
   * внутри дня — герой едет по прямой от точки к точке, стрелки дорисовываются
     за ним, а объекты перекрашиваются на приходе героя (`gm1timeline`);
-  * флаг владельца — 0.6 клетки, как в игре (полотно 13×20 при клетке 32).
+  * флаг владельца — 0.6 клетки, как в игре (полотно 13×20 при клетке 32);
+    сейчас флаги временно не рисуются вовсе — `FLAGS_ENABLED = False`.
 
 Слои `obstacles`, `artifacts` и `monsters` включаются/выключаются флагом
 `--show` (в окне — клавишами o/a/m); по умолчанию включены все три.
@@ -138,6 +140,11 @@ GHOST_ALPHA = 76
 # Высота флага игрока в долях клетки: в игре полотно с древком 13×20 при
 # клетке 32, то есть 0.625 клетки.
 FLAG_CELL_H_FRACTION = 20.0 / 32.0
+# Флаги владельцев временно не рисуются вовсе: встают они всё равно не туда
+# (флаг должен цепляться за пустое древко, и на половине спрайтов этого древка
+# нет), а на мелком масштабе перекрывают сами объекты. Один переключатель на
+# всё: и кадры CLI, и окно-плеер. Вернуть — FLAGS_ENABLED = True.
+FLAGS_ENABLED = False
 
 
 def small_scale(s):
@@ -268,9 +275,11 @@ MONSTER_LEVELS = {54: None, 71: None, 72: 1, 73: 2, 74: 3, 75: 4,
 # спрайт шириной 5–6 клеток привязан низом-центром к клетке.
 TOWN_OBJECT = 98
 TOWN_DEF_DX = 2
-# Объекты-жилища в таблице прототипов: 17 — обычное жилище, 21–22 —
-# случайное жилище. Спрайт жилища в игре тоже выбирается дефом объекта.
-DWELLING_OBJECTS = (17, 21, 22)
+# Объекты-жилища в таблице прототипов: 17 — обычное жилище, 20 — фабрика
+# големов (`AVGgolm0.def`), 21–22 — случайное жилище. Спрайт жилища в игре
+# тоже выбирается дефом объекта. Без 20 у фабрики големов не находился деф
+# в списке объектов, и на карте оставался ромб с уровнем.
+DWELLING_OBJECTS = (17, 20, 21, 22)
 # Слои кадра: препятствия (подложка) и маркеры объектов. По умолчанию все три
 # включены; `--show` в CLI и клавиши в окне выключают их по одному.
 SHOW_LAYERS = ("obstacles", "artifacts", "monsters")
@@ -453,13 +462,21 @@ def artifact_icon(aid, size, sub=-1, crisp=False):
 
 
 def _json_cell(path, fallback):
-    """(ширина, высота) клетки таблицы из её json-описания."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            meta = json.load(fh)
-        return (int(meta["cell_width"]), int(meta["cell_height"]))
-    except (OSError, ValueError, KeyError):
-        return fallback
+    """(ширина, высота) клетки таблицы из её json-описания.
+
+    Кешируется по пути: функция зовётся на каждом нарисованном объекте, и
+    без кеша это был разбор одного и того же JSON сотни раз на кадр (на
+    приближенной карте — четверть всего времени рендера).
+    """
+    key = "cell:" + path
+    if key not in _CELLS:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                meta = json.load(fh)
+            _CELLS[key] = (int(meta["cell_width"]), int(meta["cell_height"]))
+        except (OSError, ValueError, KeyError):
+            _CELLS[key] = fallback
+    return _CELLS[key]
 
 
 def units_map_cell():
@@ -831,6 +848,10 @@ def object_info(def_name):
 # Имена — как у `MINE_RESOURCES` и в `data/res_icons` (`gem.png`): одни и те же
 # иконки рисуются и на шахтах, и в линии ресурсов панели.
 RESOURCES = ("wood", "mercury", "ore", "sulfur", "crystal", "gem", "gold")
+# Размеры шрифта строки ресурсов в панели — от крупного к мелкому. Берётся
+# первый, при котором семь колонок ещё влезают во всю ширину панели: чем
+# шире панель, тем крупнее цифры и иконки (было жёстко 12 px в левом углу).
+RES_ROW_SIZES = (24, 22, 20, 18, 16, 15, 14, 13, 12)
 # Родительный падеж — текст идёт только с числом: «6 серы, 3000 золота».
 RESOURCE_WORDS = {"wood": "дерева", "mercury": "ртути", "ore": "руды",
                   "sulfur": "серы", "crystal": "кристаллов",
@@ -1415,6 +1436,12 @@ def extract_day(path):
                               "z": d["z"], "creature": cid,
                               "creature_name": cname,
                               "creature_level": clevel,
+                              # сколько существ ждёт найма: в записи жилища
+                              # лежат четыре счётчика по типам существ, для
+                              # обычного жилища заполнен первый (на 1-м дне
+                              # карты 2 ганслингера, 1 дредноут). Растёт
+                              # каждую неделю, как в игре.
+                              "available": (d.get("creature_counts") or [0])[0],
                               "sprite": def_name, "sprite_x": def_x})
 
     town_rows = []
@@ -1601,10 +1628,15 @@ def _fill_bank_levels(days):
 class Anim:
     def __init__(self, days, scale=4, level="both", player=None, fps=6,
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
-                 hold=gm1timeline.HOLD_SEC, show=None):
+                 hold=gm1timeline.HOLD_SEC, show=None, view_factor=1.0):
         self.days = days
         _fill_bank_levels(days)
         self.scale = scale
+        # Во сколько раз готовый кадр уменьшается при показе. Окно-плеер
+        # подбирает масштаб «крупнее, но со сжатием»: карта 108×108 может
+        # рисоваться 10 px на клетку и показываться 8.6 — и тогда спрайты
+        # в четыре клетки — это каша, а не карта (см. `Anim.small`).
+        self.view_factor = float(view_factor)
         self.fps = fps
         self.speed = speed                  # клеток в секунду (темп анимации)
         self.hold = hold                    # пауза на итоговом кадре дня
@@ -1663,6 +1695,18 @@ class Anim:
             return [0, 1]
         return [int(self.level_opt)]
 
+    def small(self, s):
+        """Мелкий ли масштаб вида: клетка на экране меньше `VW_ICON_MAX_S` px.
+
+        `s` — пикселей на клетку в самом кадре (или в куске карты в масштабе
+        зума). Смотреть надо не на него, а на то, что видит человек: кадр
+        показывается с коэффициентом `view_factor`, и при масштабе 10 в окне
+        на клетку приходится 8.6 px — спрайт жилища в 5×4 клетки закрывает
+        пол-экрана. По этой же проверке окно строит горячие зоны, иначе
+        попадание и картинка раз’едутся.
+        """
+        return small_scale(s * self.view_factor)
+
     def _terrain_image(self, lvl, scale=None):
         """Террейн уровня, растянутый на `scale` пикселей на клетку.
 
@@ -1693,6 +1737,22 @@ class Anim:
             cache.clear()
         cache[key] = img
         return img
+
+    def _terrain_crop(self, lvl, scale, x0, y0, cols, rows):
+        """Кусок террейна `cols`×`rows` в масштабе `scale` (px на клетку).
+
+        Сначала вырезаем клетки из карты в масштабе 1, потом растягиваем
+        вырезку. Растягивать террейн целиком в масштабе зума нельзя: на
+        восьмикратном зуме при масштабе кадра 8 это 108·64 = 6912 пикселей
+        в сторону — сотни мегабайт на уровень и секунды работы, а видно всё
+        равно кусок. Пиксели те же, что у `resize` целой карты: масштаб
+        целый, а границы вырезки кратны клетке (это проверяет тест «кусок
+        карты в масштабе кадра = кадр пиксель в пиксель»).
+        """
+        base = self._terrain_image(lvl, 1)
+        x0, y0 = int(x0), int(y0)
+        crop = base.crop((x0, y0, x0 + cols, y0 + rows))   # за картой — чёрное
+        return crop.resize((cols * scale, rows * scale), Image.NEAREST)
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -1907,7 +1967,7 @@ class Anim:
 
         # Мелкий масштаб: вместо спрайтов и цифр — значки. Так кадр читается
         # целиком, а не превращается в наложение спрайтов в четыре клетки.
-        small = small_scale(s)
+        small = self.small(s)
         icon_size = max(12, int(round(1.6 * s)))
 
         def paint_artifact(a, ghost=False):
@@ -2036,7 +2096,13 @@ class Anim:
             В игре флаг — отдельный спрайт, а древко под него нарисовано на
             самом объекте; поэтому флаг не висит в воздухе над спрайтом,
             а цепляется за его пустое древко (его верх — `flag_anchors`).
+
+            Сейчас флаги выключены целиком (`FLAGS_ENABLED = False`): якорь
+            есть не у каждого спрайта, и вместо флага на древке получалась
+            цветная тряпка в случайном месте.
             """
+            if not FLAGS_ENABLED:
+                return
             flag = flag_sprite(owner, flag_h)
             if flag is None:
                 return
@@ -2224,10 +2290,7 @@ class Anim:
         scale = max(1, int(scale))
         cols, rows = max(1, int(cols)), max(1, int(rows))
         img = Image.new("RGB", (cols * scale, rows * scale), (0, 0, 0))
-        terrain = self._terrain_image(lvl, scale)
-        img.paste(terrain.crop((x0 * scale, y0 * scale,
-                               (x0 + cols) * scale, (y0 + rows) * scale)),
-                  (0, 0))
+        img.paste(self._terrain_crop(lvl, scale, x0, y0, cols, rows), (0, 0))
         self._draw_map(img, scene, lvl, -int(round(x0 * scale)), int(day_no),
                        scale=scale, oy=-int(round(y0 * scale)),
                        terrain=False, label=False)
@@ -2280,13 +2343,20 @@ class Anim:
                             "points": dots})
 
     def _draw_resources(self, frame, draw, x0, cur_y, width, scene):
-        """Ресурсы каждого цвета иконками — вместо «города / шахты / герои».
+        """Ресурсы каждого цвета иконками — во всю ширину панели.
 
         Семь колонок (дерево, ртуть, руда, сера, кристаллы, самоцветы,
-        золото) — в том же порядке, что и в игре. Числа сначала пробуем
-        показать целиком; если не влезают в панель — сокращаем (12.3k,
-        1.2M). Иконки — из `data/res_icons` (те же, что у шахт на карте:
-        линия ресурсов Heroes III, `tsresour`).
+        золото) — в том же порядке, что и в игре. Колонки разложены по всей
+        ширине панели (`width`), как и графики под ними: раньше строка
+        жалась в левый край мелкими иконками и цифрами 12 px, а справа
+        до края панели оставалось пустое место.
+
+        Иконка стоит в начале своей колонки, число — по её правому краю, так
+        что цифры одного ресурса у всех цветов выстраиваются в столбик.
+        Шрифт и иконки берутся самые крупные из тех, при которых число ещё
+        влезает в колонку; если даже мелкий шрифт не влезает — числа
+        сокращаются (12.3k, 1.2M). Иконки — из `data/res_icons` (те же, что
+        у шахт на карте: линия ресурсов Heroes III, `tsresour`).
         """
         per = scene.get("res_per") or []
         if not per:
@@ -2295,37 +2365,55 @@ class Anim:
                    if any(v for v in per[p])]
         if not players:
             return cur_y
-        draw.text((x0, cur_y), "ресурсы по цветам:", fill=DIM_TEXT,
-                  font=self.font_small)
-        cur_y += self.font_small.size + 2
-
-        title = self.font_small.size + 1
-        swatch = 12
-        space = width - swatch - 6
-        # Сначала точные числа, потом сокращённые, потом иконки помельче и
-        # совсем короткие числа: в узкой панели (у CLI она может быть 300 px)
-        # семь колонок на восемь цветов с шестизначным золотом иначе не влезают.
-        layouts = ((title, 3, None), (title, 3, "short"),
-                   (10, 2, "short"), (10, 2, "brief"), (8, 1, "brief"))
-        for icon, gap, mode in layouts:
+        swatch = None                    # ширина плашки цвета — от иконок
+        text_w = 0                       # ширина самой длинной цифры
+        chosen = None
+        # Сначала точные числа самым крупным шрифтом, потом мельче,
+        # и только если совсем не влезают — сокращённые. Панель у CLI
+        # бывает и 300 px, и тогда семь колонок на восемь цветов с
+        # шестизначным золотом помещаются только так.
+        for mode in (None, "short", "brief"):
             texts = [_res_texts(per[p], mode) for p in players]
-            cols = [max(int(draw.textlength(t[i], font=self.font_small))
-                        for t in texts) + 2 for i in range(len(RESOURCES))]
-            total = sum(icon + gap + w for w in cols)
-            if total <= space:
+            for size in RES_ROW_SIZES:
+                icon = size + 1
+                swatch = icon + 4
+                cell = (width - swatch) / float(len(RESOURCES))
+                text_w = max(int(draw.textlength(t[i], font=_font(size)))
+                             for t in texts for i in range(len(RESOURCES)))
+                if icon + 3 + text_w <= cell:
+                    chosen = (mode, size, icon, texts)
+                    break
+            if chosen:
                 break
-        step = self.font_small.size + 3
+        if chosen is None:
+            mode, size = "brief", RES_ROW_SIZES[-1]
+            texts = [_res_texts(per[p], mode) for p in players]
+            icon, swatch = size + 1, size + 5
+            text_w = max(int(draw.textlength(t[i], font=_font(size)))
+                         for t in texts for i in range(len(RESOURCES)))
+            chosen = (mode, size, icon, texts)
+        mode, size, icon, texts = chosen
+        font = _font(size)
+        draw.text((x0, cur_y), "ресурсы по цветам:", fill=DIM_TEXT,
+                  font=_font(max(12, size)))
+        cur_y += max(12, size) + 3
+
+        step = max(size + 5, icon + 3)
+        cell = (width - swatch) / float(len(RESOURCES))
         for row, text in zip(players, texts):
-            draw.rectangle([x0, cur_y + 2, x0 + 10, cur_y + 12],
+            draw.rectangle([x0, cur_y + 2, x0 + swatch - 4, cur_y + size],
                            fill=player_color(row), outline=(0, 0, 0))
-            x = x0 + swatch
             for i, name in enumerate(RESOURCES):
+                cx = x0 + swatch + int(round(i * cell))
+                # пара «иконка + число» стоит по правому краю колонки: столбики
+                # цифр одного ресурса у всех цветов выстраиваются друг под другом
+                text_px = int(draw.textlength(text[i], font=font))
+                tx = cx + int(cell) - 2 - text_px
                 pic = resource_icon(name, icon)
                 if pic is not None:
-                    frame.paste(pic, (x, cur_y - 1), pic)
-                draw.text((x + icon + 2, cur_y), text[i], fill=TEXT,
-                          font=self.font_small)
-                x += icon + gap + cols[i]
+                    frame.paste(pic, (max(cx, tx - 3 - icon),
+                                      cur_y + (size - icon) // 2), pic)
+                draw.text((tx, cur_y), text[i], fill=TEXT, font=font)
             cur_y += step
         return cur_y
 

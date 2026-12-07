@@ -2,7 +2,7 @@
  "anchor": "bottom-center",
  "cell_height": 137,
  "cell_width": 160,
- "count": 74,
+ "count": 77,
  "dwellings": {
   "avg2ela": 0,
   "avg2ele": 1,
@@ -13,6 +13,7 @@
   "avgangl0": 6,
   "avgarma": 7,
   "avgauto": 8,
+  "avgbasl0": 74,
   "avgbhld0": 9,
   "avgbhmt0": 10,
   "avgbkni0": 11,
@@ -26,6 +27,7 @@
   "avgdevl0": 19,
   "avgdread": 20,
   "avgefre0": 21,
+  "avgelem0": 76,
   "avgelf0": 22,
   "avgelp": 23,
   "avgerth0": 24,
@@ -35,6 +37,7 @@
   "avggdrg0": 27,
   "avggeni0": 69,
   "avggogs0": 28,
+  "avggolm0": 75,
   "avggorg0": 29,
   "avggrem0": 70,
   "avggrff0": 30,
@@ -117,6 +120,10 @@
    95,
    34
   ],
+  "avgbasl0": [
+   93,
+   86
+  ],
   "avgbhld0": [
    89,
    60
@@ -169,6 +176,10 @@
    25,
    67
   ],
+  "avgelem0": [
+   79,
+   42
+  ],
   "avgelf0": [
    97,
    69
@@ -204,6 +215,10 @@
   "avggogs0": [
    94,
    91
+  ],
+  "avggolm0": [
+   82,
+   32
   ],
   "avggorg0": [
    65,
