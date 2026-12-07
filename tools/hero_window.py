@@ -34,9 +34,17 @@
 """
 import os
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageDraw
 
 import gm1anim
+# Общие примитивы попапов живут в `popup_canvas`: тем же кодом рисуются и
+# остальные попапы (`sprite_popups`). Имена с подчёркиванием оставлены
+# алиасами — на них смотрят тесты и `gm1gui`.
+from popup_canvas import (ADD, CELL,  # noqa: F401
+                          badge as _badge, diff_text as _diff_text,
+                          icon_cell as _icon_cell, paste as _paste,
+                          recolor_blue as _recolor_blue, sheet as _sheet,
+                          text as _text)
 
 BG_PATH = os.path.join(gm1anim.HERO_UI_DIR, "heroqscr.png")
 PSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "pskill.png")
@@ -44,7 +52,6 @@ SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
 SECSKILL_FIRST = 1                # в таблице Secsk32 первая клетка — пустая
 
 SIZE = (671, 586)                 # размер фона Heroscr3.png
-CELL = 44                         # сторона слота куклы на фоне
 
 # --- геометрия фона ---------------------------------------------------------
 # Прямоугольники слотов сняты с самого фона (связные области тёмной заливки
@@ -121,12 +128,6 @@ PSKILL_ICON = 30                  # иконка первичного навык
 
 TEXT = gm1anim.TEXT
 DIM = gm1anim.DIM_TEXT
-BADGE_BG = (26, 20, 16)
-# дифф с прошлым днём: прирост — зелёный, уменьшение и потери — красный —
-# как зелёный/красный текст окна героя в самой игре (его потеряли, когда
-# окно стало картинкой).
-ADD = (110, 230, 120)
-GONE = (240, 100, 100)
 # уровень навыка — словом по-русски: в окне все подписи русские, и слово
 # «продвинутый»/«экспертный» зелёным читается как в игре
 SKILL_LEVEL_WORDS = {"Basic": "базовый", "Advanced": "продвинутый",
@@ -150,36 +151,6 @@ def _bg():
     return _bg.bg
 
 
-def _recolor_blue(img):
-    """Синие заливки фона -> тёмно-коричневые той же светлоты.
-
-    Сделано на масках PIL, а не попиксельно: на 671×586 пиксельный цикл
-    занимает ~190 мс и первый показ окна тормозит, а маски — ~10 мс.
-    """
-    r, g, b = img.split()
-    mask = ImageChops.darker(
-        b.point(lambda v: 255 if v > 55 else 0),
-        ImageChops.darker(
-            ImageChops.subtract(b, r).point(lambda v: 255 if v > 25 else 0),
-            ImageChops.subtract(b, g).point(lambda v: 255 if v > 10 else 0)))
-    src = ImageChops.lighter(ImageChops.lighter(r, g), b)
-    brown = Image.merge("RGB", (src.point(lambda v: min(255, int(v * 0.66))),
-                                src.point(lambda v: min(255, int(v * 0.44))),
-                                src.point(lambda v: min(255, int(v * 0.30)))))
-    return Image.composite(brown, img, mask)
-
-
-def _sheet(path):
-    """Таблица иконок (pskill/secskill) — один раз на процесс."""
-    cache = _sheet.__dict__
-    if path not in cache:
-        try:
-            cache[path] = Image.open(path).convert("RGBA")
-        except OSError:
-            cache[path] = None
-    return cache[path]
-
-
 def _secskill_cell(sid, level):
     """Клетка таблицы `Secsk32` для навыка `sid` уровня `level`.
 
@@ -195,80 +166,6 @@ def _secskill_cell(sid, level):
     """
     step = {"Basic": 0, "Advanced": 1, "Expert": 2}.get(level, 0)
     return SECSKILL_FIRST + 3 * sid + step
-
-
-def _icon_cell(sheet, index, size, count=None):
-    """Клетка `index` (32×32) из таблицы иконок, вписанная в квадрат `size`."""
-    if sheet is None or index is None or index < 0:
-        return None
-    cell = 32
-    total = sheet.width // cell
-    if count is not None:
-        total = min(total, count)
-    if index >= total:
-        return None
-    icon = sheet.crop((index * cell, 0, (index + 1) * cell, cell))
-    if icon.getbbox() is None:
-        return None
-    return icon.resize((size, size), Image.LANCZOS)
-
-
-def _text(draw, xy, text, size=13, fill=TEXT, weight="regular", anchor=None,
-          stroke=2):
-    """Подпись с тёмной обводкой: читается и на коже, и на золоте."""
-    draw.text(xy, text, font=gm1anim._font(size, weight), fill=fill,
-              anchor=anchor, stroke_width=stroke, stroke_fill=(12, 8, 6))
-
-
-def _diff_text(draw, right, bottom, old, new, size=12, arrow="→",
-               max_width=None):
-    """Пара «старое → новое»: старое зачёркнуто и тусклое, новое цветное.
-
-    Цвет — зелёный при приросте и красный при уменьшении (в том числе при
-    потере отряда: там новое число — 0).
-    """
-    color = ADD if new > old else GONE
-    limit = (CELL - 6) if max_width is None else max_width
-    while size > 8:
-        font = gm1anim._font(size, "semibold")
-        w_old = draw.textlength(str(old), font=font)
-        w_arr = draw.textlength(arrow, font=font)
-        w_new = draw.textlength(str(new), font=font)
-        if w_old + w_arr + w_new <= limit:
-            break
-        size -= 1
-    font = gm1anim._font(size, "semibold")
-    x = right - (w_old + w_arr + w_new)
-    y = bottom - font.size - 1
-    draw.text((x, y), str(old), font=font, fill=DIM,
-              stroke_width=1, stroke_fill=(12, 8, 6))
-    mid = y + font.size * 0.55
-    draw.line([(x, mid), (x + w_old, mid)], fill=DIM, width=1)
-    draw.text((x + w_old, y), arrow, font=font, fill=color,
-              stroke_width=1, stroke_fill=(12, 8, 6))
-    draw.text((x + w_old + w_arr, y), str(new), font=font, fill=color,
-              stroke_width=1, stroke_fill=(12, 8, 6))
-
-
-def _paste(canvas, icon, slot, size=None):
-    """Вставить иконку по центру слота (slot — левый верхний угол слота)."""
-    if icon is None:
-        return False
-    x = slot[0] + (CELL - icon.width) // 2
-    y = slot[1] + (CELL - icon.height) // 2
-    canvas.paste(icon, (x, y), icon)
-    return True
-
-
-def _badge(canvas, draw, xy, text, size=11):
-    """Маленькая плашка с числом (число заклинаний в книге, «+N» рюкзака)."""
-    font = gm1anim._font(size)
-    box = draw.textbbox((0, 0), text, font=font)
-    w, h = box[2] - box[0] + 4, box[3] - box[1] + 2
-    draw.rectangle([xy[0], xy[1], xy[0] + w, xy[1] + h], fill=BADGE_BG,
-                   outline=(120, 100, 60))
-    draw.text((xy[0] + 2 - box[0], xy[1] + 1 - box[1]), text, font=font,
-              fill=TEXT)
 
 
 def hero_class_name(hero):

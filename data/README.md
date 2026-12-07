@@ -197,6 +197,8 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `vwsymbol.json` | раскладка иконок | `icons`: семь шахт по ресурсам, `per_player: 7`, `players: 9` (8 цветов игроков + ничейный) |
 | `vwmarks.png` | значки «просмотра мира» для мелкого масштаба: флаг города, щит героя, звезда артефакта | одна строка, клетка 20×16; пары «флаг, щит» на каждый из девяти цветов (8 игроков + нейтральный), затем одна голубая пятиконечная звезда; в клетке значок прижат низом по центру |
 | `vwmarks.json` | раскладка значков | `kinds: ["flag", "shield", "star"]`, `per_color: 2`, `players: 9`; индекс = `цвет × per_color + (0 — флаг, 1 — щит)`, звезда — последняя клетка (`18`) |
+| `popup_ui/frame.png`, `popup_ui/fill.png` | подложка попапов: рамка диалога и кожа внутри | рамка — `Recq320.png` с вики 320×320 (угол 20×20 с золотым орнаментом, полоса 14 px); кожа — `Diboxbck.png` 256×256, бесшовная (разрыв на стыке 7.0 при среднем шаге текстуры 6.9), тайлится; оба — со страницы `Extracted/UI/Back` |
+| `popup_ui/popup_ui.json` | геометрия 9-slice | `corner: 20`, `border: 14`, `tint: 0.72` (яркость центра относительно исходной текстуры: интерьер рамки — (41,21,16), у кожи — (76,49,27)) |
 
 Как это собирается — `tools/gen_sprites.py` (одноразовый скрипт, в рантайме не
 участвует): он берёт каталог с выгрузкой вики и раскладывает её в файлы выше.
@@ -221,9 +223,9 @@ python3 tools/gen_sprites.py --raw /path/to/raw --only units_map,hero_map  # ч�
 python3 tools/gen_sprites.py --check      # только «файлы на месте»
 ```
 
-Шаги называются `artifacts`, `units_portraits`, `units_map`, `hero_portraits`,
-`spell_scroll`, `hero_ui`, `hero_map`, `town_sprites`, `dwellings`, `objects`,
-`mines`, `flags`, `vwsymbol`, `vwmarks`;
+Шаги называются `popup_ui`, `artifacts`, `units_portraits`, `units_map`,
+`hero_portraits`, `spell_scroll`, `hero_ui`, `hero_map`, `town_sprites`,
+`dwellings`, `objects`, `mines`, `flags`, `vwsymbol`, `vwmarks`;
 `--only` собирает только указанные — так удобно, когда скачана лишь часть
 выгрузки (полная пересборка требует всех 174 спрайтов существ, 163 иконок
 артефактов и 144 портретов).

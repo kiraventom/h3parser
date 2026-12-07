@@ -33,16 +33,21 @@
     ссылки (`h`, `l`, `g`, `G`, `b`, `o`, `a`, `m`, `v`), поэтому всем
     интерфейсом можно управлять одной мышью;
   * наведение на героя, город, шахту, жилище, отряд или артефакт
-    подсвечивает объект и показывает подсказку. Горячие зоны строит
+    подсвечивает объект и показывает **попап картинкой**, как в игре:
+    у героя — целый экран героя (`hero_window`), у отряда, артефакта,
+    шахты, жилища, сокровищницы, утопии и качалки — карточка на общей
+    подложке (`sprite_popups`, `popup_canvas`). Текстовая подсказка
+    (`QToolTip`) осталась резервом — на случай, когда картинку собрать не
+    из чего, и у города (город ещё не переведён). Горячие зоны строит
     `gm1anim.Anim.places` — тот же список, по которому рисуется кадр, поэтому
     попадание и подсветка не могут раз’ехаться с картинкой. Подсветка идёт
     по силуэту спрайта (`gm1anim.sprite_mask`), а не по прямоугольнику с
     полями клетки таблицы;
     при зуме подсветка и попадание считаются по той же трансформации карты;
-  * в подсказках героя, города и шахты видно, что изменилось с прошлого дня:
-    добавившиеся существа, артефакты, заклинания, статы и навыки — зелёным,
-    исчезнувшие — красным. Если отряда стало меньше, красное только число,
-    а исчезнувший отряд зачёркнут вместе с названием;
+  * в попапах и подсказках героя, города и шахты видно, что изменилось с
+    прошлого дня: добавившиеся существа, артефакты, заклинания, статы и
+    навыки — зелёным, исчезнувшие — красным. Если отряда стало меньше,
+    красное только число, а исчезнувший отряд зачёркнут вместе с названием;
   * наведение на точку графика показывает её значение: «день N · игрок: число».
 
 Запуск:
@@ -66,6 +71,7 @@ sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 import gm1timeline                                                # noqa: E402
 import hero_window                                                # noqa: E402
+import sprite_popups                                              # noqa: E402
 
 from PIL import Image, ImageChops, ImageFilter                # noqa: E402
 
@@ -216,7 +222,7 @@ def pil_to_qimage_rgba(img):
 
 
 def owner_name(owner):
-    return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
+    return sprite_popups.owner_name(owner)
 
 
 def _key3(obj):
@@ -353,30 +359,25 @@ def stack_items(now, prev):
     `prev is None` — сравнивать не с чем (первый день), цветов нет.
     Добавившийся стек — зелёным; стало меньше — красным только число;
     стек исчез целиком — красным вместе с названием и зачёркнутым.
+
+    Само сравнение живёт в `sprite_popups.stack_diff`: по тем же данным
+    строятся портреты в спрайтовых попапах, и две реализации раз’ехались бы.
     """
-    prev_by = None if prev is None else _by_name(prev)
     items = []
-    seen = set()
-    for stack in now or ():
-        name = stack.get("name")
-        count = stack.get("count") or 0
-        seen.add(name)
-        old = (prev_by or {}).get(name)
-        if prev_by is None:
+    for row in sprite_popups.stack_diff(now, prev):
+        name = row.get("name")
+        count = row.get("count") or 0
+        if row.get("died"):
+            items.append([seg("%d %s" % (count, name), GONE_COLOR, True)])
+        elif prev is None:
             items.append([seg("%d %s" % (count, name))])
-        elif old is None:
+        elif row.get("added"):
             items.append([seg("%d %s" % (count, name), ADD_COLOR)])
         else:
-            old_count = old.get("count") or 0
-            color = (ADD_COLOR if count > old_count
-                     else GONE_COLOR if count < old_count else None)
+            was = row.get("was") or 0
+            color = (ADD_COLOR if count > was
+                     else GONE_COLOR if count < was else None)
             items.append([seg("%d" % count, color), seg(" %s" % name)])
-    for stack in prev or ():
-        name = stack.get("name")
-        if name in seen:
-            continue
-        items.append([seg("%d %s" % (stack.get("count") or 0, name),
-                          GONE_COLOR, True)])
     return items
 
 
@@ -509,9 +510,9 @@ def town_popup(town, prev=None):
 
 def mine_popup(mine, prev=None):
     """Подсказка шахты: ресурс, владелец, заброшенность, гарнизон."""
-    popup = Popup().add(seg("шахта: %s · владелец: %s"
-                            % (mine.get("resource") or "?",
-                               owner_name(mine["owner"]))))
+    popup = Popup().add(seg("%s · %s" % (sprite_popups.mine_title(mine),
+                                          sprite_popups.owner_line(
+                                              mine["owner"]))))
     popup.extend(stack_lines("гарнизон: ", mine.get("guards"),
                              None if prev is None else prev.get("guards")))
     if mine.get("abandoned"):
@@ -519,11 +520,10 @@ def mine_popup(mine, prev=None):
     return popup
 
 
-OBJECT_KIND_WORDS = {"bank": "сокровищница", "utopia": "утопия драконов",
-                     "booster": "качалка"}
+OBJECT_KIND_WORDS = sprite_popups.OBJECT_KIND_WORDS
 # Объекты, у которых имя в `object_sprites.json` — уже готовое название:
 # подставлять «качалка: университет» к ним не надо.
-SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw"}
+SELF_NAMED_OBJECTS = sprite_popups.SELF_NAMED_OBJECTS
 
 
 def reward_words(bank):
@@ -557,18 +557,12 @@ def object_popup(obj, prev=None):
     Уровень разграбленного банка берётся из прошлого дня: в сейве от уровня
     остаётся только размер охраны, а у разграбленного он обнулён.
     """
-    kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
-    name = (obj.get("name") or obj.get("bank_type") or obj.get("name_en")
-            or obj.get("def") or "?")
     bank = dict(obj.get("bank") or {})
     if bank.get("level") is None and prev is not None:
         bank["level"] = (prev.get("bank") or {}).get("level")
-    # У университета и древа знаний название объекта и есть его имя —
-    # «качалка: университет» или «качалка: древо знаний» читается хуже.
-    if obj.get("def") in SELF_NAMED_OBJECTS:
-        line = [seg(name)]
-    else:
-        line = [seg("%s: %s" % (kind, name))]
+    # Заголовок — тот же, что в шапке спрайтового попапа: вид, имя, а у
+    # самоназванных (университет, древо знаний) — только имя.
+    line = [seg(sprite_popups.object_title(obj))]
     if bank.get("level"):
         line.append(seg(" · уровень %d" % bank["level"]))
     if bank.get("cleared"):
@@ -599,17 +593,9 @@ def dwelling_popup(dwelling):
     видно в окне жилища. В подсказке она нужна у любого жилища — и у
     захваченного, и у нейтрального: заходить за существами можно и в чужое.
     """
-    name = dwelling.get("creature_name")
-    level = dwelling.get("creature_level")
     hire = dwelling.get("available")
-    if name and level:
-        text = "жилище: %s (уровень %d) · владелец: %s" % (
-            name, level, owner_name(dwelling["owner"]))
-    elif name:
-        text = "жилище: %s · владелец: %s" % (name,
-                                              owner_name(dwelling["owner"]))
-    else:
-        text = "жилище · владелец: %s" % owner_name(dwelling["owner"])
+    text = "%s · %s" % (sprite_popups.dwelling_title(dwelling),
+                        sprite_popups.owner_line(dwelling["owner"]))
     popup = Popup().add(seg(text))
     if hire:
         popup.add(seg("доступно для найма: %d" % hire))
@@ -618,7 +604,7 @@ def dwelling_popup(dwelling):
 
 def monster_popup(monster):
     """Подсказка отряда: существо, число, уровень."""
-    text = "монстр: %s" % monster.get("name")
+    text = sprite_popups.monster_title(monster)
     if monster.get("count"):
         text += " · %d существ" % monster["count"]
     if monster.get("level"):
@@ -627,14 +613,14 @@ def monster_popup(monster):
 
 
 # ---------------------------------------------------------------------------
-# 3. Окно героя: отдельное окно-картинка рядом с курсором
+# 3. Спрайтовый попап: окно-картинка рядом с курсором
 # ---------------------------------------------------------------------------
-class HeroPopup(QWidget):
-    """Окно героя картинкой (671×586) рядом с курсором.
+class SpritePopup(QWidget):
+    """Попап картинкой рядом с курсором: окно героя или объект карты.
 
     Это отдельное окно без рамки и без захвата фокуса: мышь в него не
     попадает (ToolTip-окно событий мыши не получает), поэтому достаточно
-    показать его при наведении на героя и спрятать при уходе.
+    показать его при наведении на объект и спрятать при уходе.
     """
 
     OFFSET = 18                      # насколько отступить от курсора
@@ -682,9 +668,9 @@ class PlayerView(QWidget):
     def __init__(self, fps=ANIM_FPS, level="both", scale=None,
                  speed=DAY_SPEED, hold=DAY_HOLD, show=None, parent=None):
         super().__init__(parent)
-        self._hero_popup = None          # окно героя картинкой (создаётся лениво)
-        self._hero_key = None            # для чего собрана текущая картинка
-        self._hero_img = None
+        self._sprite_popup = None          # окно героя картинкой (создаётся лениво)
+        self._sprite_key = None            # для чего собрана текущая картинка
+        self._sprite_img = None
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.forced_scale = scale
@@ -855,7 +841,7 @@ class PlayerView(QWidget):
         self._chart_hover = None
         self._view = []                  # куски карты в масштабе зума
         self._view_ready = None
-        self._hide_hero_window()        # кадр пересобран — герой уже не тот
+        self._hide_sprite_popup()        # кадр пересобран — герой уже не тот
         self._clamp_pan()
         self.update()
 
@@ -1104,7 +1090,7 @@ class PlayerView(QWidget):
         self._hover = None
         self._hover_text = None
         self._chart_hover = None
-        self._hide_hero_window()        # объект под курсором сместился
+        self._hide_sprite_popup()        # объект под курсором сместился
         return True
 
     def reset_view(self):
@@ -1258,7 +1244,7 @@ class PlayerView(QWidget):
                     prev = prev_heroes.get(data.get("hero_id"))
                     popup = hero_popup(data, prev)
                 elif kind == "artifact":
-                    popup = Popup().add(seg("артефакт: %s" % data.get("name")))
+                    popup = Popup().add(seg(sprite_popups.artifact_title(data)))
                 else:
                     popup = monster_popup(data)
                 spr = place.get("spr")
@@ -1277,7 +1263,7 @@ class PlayerView(QWidget):
                 if kind == "hero":
                     # по этой записи рисуется окно героя картинкой
                     item["hero"] = data
-                    item["hero_prev"] = prev
+                item["prev"] = prev
                 hot.append(item)
         self._hot = hot
         self._hot_pos = self.pos
@@ -1398,33 +1384,41 @@ class PlayerView(QWidget):
             self._hover_text = None
             QToolTip.hideText()
 
-    # --- окно героя картинкой ----------------------------------------------
-    def hero_image(self, item):
-        """Картинка окна героя для горячей зоны (кеш на текущий объект).
+    # --- спрайтовый попап --------------------------------------------------
+    def sprite_image(self, item):
+        """Картинка попапа для горячей зоны (кеш на текущий объект).
 
-        Собирается Pillow-ом (`hero_window`), а не рисуется виджетами: так
-        окно выглядит как экран из игры и его можно проверить без экрана.
+        Собирается Pillow-ом, а не рисуется виджетами: так попап выглядит
+        как экран из игры и его можно проверить без экрана. Герой —
+        `hero_window` (целый экран героя), остальные виды — `sprite_popups`
+        на общей подложке (`popup_canvas`). None — если картинку собрать не
+        из чего (нет ассетов): тогда показывается прежняя текстовая подсказка.
         """
         key = id(item)
-        if self._hero_key == key:
-            return self._hero_img
-        img = hero_window.hero_window(item.get("hero") or {},
-                                      prev=item.get("hero_prev"))
-        self._hero_img = pil_to_qimage(img) if img is not None else None
-        self._hero_key = key
-        return self._hero_img
+        if self._sprite_key == key:
+            return self._sprite_img
+        if item.get("kind") == "hero":
+            img = hero_window.hero_window(item.get("hero") or {},
+                                          prev=item.get("prev"))
+        else:
+            img = sprite_popups.popup_image(item.get("kind"),
+                                            item.get("data") or {},
+                                            item.get("prev"))
+        self._sprite_img = pil_to_qimage(img) if img is not None else None
+        self._sprite_key = key
+        return self._sprite_img
 
-    def _hide_hero_window(self):
-        if self._hero_popup is not None and self._hero_popup.isVisible():
-            self._hero_popup.hide()
+    def _hide_sprite_popup(self):
+        if self._sprite_popup is not None and self._sprite_popup.isVisible():
+            self._sprite_popup.hide()
 
-    def _show_hero_window(self, item, at):
-        image = self.hero_image(item)
+    def _show_sprite(self, item, at):
+        image = self.sprite_image(item)
         if image is None:               # нет фона/данных — остаётся текст
             return False
-        if self._hero_popup is None:
-            self._hero_popup = HeroPopup(self)
-        self._hero_popup.show_image(image, at)
+        if self._sprite_popup is None:
+            self._sprite_popup = SpritePopup(self)
+        self._sprite_popup.show_image(image, at)
         return True
 
     def mouseMoveEvent(self, event):
@@ -1452,13 +1446,13 @@ class PlayerView(QWidget):
         if item is not self._hover:
             self._hover = item
             self.update()
-        if item is not None and item.get("kind") == "hero" \
-                and self._show_hero_window(item, event.globalPosition().toPoint()):
-            # у героя вместо текстовой подсказки — окно героя, как в игре
+        if item is not None and self._show_sprite(
+                item, event.globalPosition().toPoint()):
+            # вместо текстовой подсказки — попап картинкой, как в игре
             self._hide_tooltip()
             event.accept()
             return
-        self._hide_hero_window()
+        self._hide_sprite_popup()
         self._show_tooltip(event, item["html"] if item else None)
         event.accept()
 
@@ -1507,7 +1501,7 @@ class PlayerView(QWidget):
         self._hover = None
         self._chart_hover = None
         self._hide_tooltip()
-        self._hide_hero_window()
+        self._hide_sprite_popup()
         self.update()
         super().leaveEvent(event)
 
@@ -1520,7 +1514,7 @@ class PlayerView(QWidget):
         if float(idx) != self.pos:
             self.pos = float(idx)
             self._hover = None
-            self._hide_hero_window()    # герой уехал из-под курсора
+            self._hide_sprite_popup()    # герой уехал из-под курсора
             self.update()
         self.indexChanged.emit()
 
@@ -1533,7 +1527,7 @@ class PlayerView(QWidget):
         if pos != self.pos:
             self.pos = pos
             self._hover = None
-            self._hide_hero_window()    # герой уехал из-под курсора
+            self._hide_sprite_popup()    # герой уехал из-под курсора
             self.update()
         self.indexChanged.emit()
 

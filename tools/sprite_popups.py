@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Спрайтовые попапы объектов карты — вместо текстовых подсказок `QToolTip`.
+
+Попап рисуется Pillow-ом, как окно героя (`hero_window`), и проверяется в
+тестах без экрана. Подложка — общая с окном героя: рамка 9-slice и кожа из
+`popup_canvas` (`data/popup_ui/`).
+
+Что показывается (слова те же, что были в текстовых подсказках `gm1gui`):
+
+  * отряд — портрет существа, число и уровень;
+  * артефакт — иконка из инвентаря и имя;
+  * шахта — иконка ресурса, флаг владельца, охрана портретами, «заброшена»;
+  * жилище — портрет существа, уровень, «доступно для найма: N», владелец;
+  * сокровищница / утопия / качалка — спрайт объекта, охрана портретами и
+    «сила N», награда иконками ресурсов и существ, артефакты утопии, навыки
+    университета, чем платить за уровень у древа знаний.
+
+Дифф с прошлым днём — как в окне героя: у отряда «зачёркнутое старое → новое»
+зелёным при приросте и красным при потере, погибший отряд — призрачный
+портрет с «было → 0».
+
+`popup_image(kind, data, prev)` возвращает PIL RGB или None, если подложки нет
+(тогда `gm1gui` показывает прежнюю текстовую подсказку).
+"""
+import math
+import os
+
+from PIL import Image, ImageDraw
+
+import gm1anim
+import popup_canvas
+
+WIDTH = 360                       # ширина попапа (рамка + поля)
+PAD = 10                          # поле внутри рамки
+HEADER_ICON = 64                  # слот картинки объекта в шапке
+ROW_ICON = 58                     # ширина клетки портрета в сетке
+ROW_CELL = 60                     # шаг клетки портрета
+ROW_H = 64                        # высота картинки в клетке
+ROW_BLOCK = ROW_H + 16            # клетка вместе с числом под портретом
+REWARD_ICON = 32                  # иконка ресурса/артефакта в награде
+REWARD_CELL = 44
+SKILL_ICON = 32
+LINE_H = 16
+SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
+
+TEXT = popup_canvas.TEXT
+DIM = popup_canvas.DIM
+ADD = popup_canvas.ADD
+GONE = popup_canvas.GONE
+
+
+# ---------------------------------------------------------------------------
+# Подписи: одни и те же слова, что в текстовых подсказках `gm1gui`
+# ---------------------------------------------------------------------------
+OBJECT_KIND_WORDS = {"bank": "сокровищница", "utopia": "утопия драконов",
+                     "booster": "качалка"}
+# Объекты, у которых имя уже готовое название: «качалка: университет» не надо
+SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw"}
+
+
+def owner_name(owner):
+    """Имя владельца по номеру цвета: «красный», «нейтральный», …"""
+    return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
+
+
+def mine_title(mine):
+    return "шахта: %s" % (mine.get("resource") or "?")
+
+
+def owner_line(owner):
+    return "владелец: %s" % owner_name(owner)
+
+
+def dwelling_title(dwelling):
+    name = dwelling.get("creature_name")
+    level = dwelling.get("creature_level")
+    if name and level:
+        return "жилище: %s (уровень %d)" % (name, level)
+    if name:
+        return "жилище: %s" % name
+    return "жилище"
+
+
+def monster_title(monster):
+    return "монстр: %s" % monster.get("name")
+
+
+def artifact_title(artifact):
+    return "артефакт: %s" % artifact.get("name")
+
+
+def object_title(obj):
+    """Заголовок важного объекта: вид, имя и уровень (как в тексте)."""
+    kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
+    name = (obj.get("name") or obj.get("bank_type") or obj.get("name_en")
+            or obj.get("def") or "?")
+    if obj.get("def") in SELF_NAMED_OBJECTS:
+        return name
+    return "%s: %s" % (kind, name)
+
+
+# ---------------------------------------------------------------------------
+# Дифф отряда: одна логика и для картинок, и для текста (`gm1gui`)
+# ---------------------------------------------------------------------------
+def stack_diff(now, prev):
+    """Стеки отряда с тем, что было в прошлом дне (по имени, как в тексте).
+
+    Возвращает список словарей:
+    `creature`, `name`, `count`, `was` (None — сравнивать не с чем или стек
+    новый), `added` (стек появился при известном прошлом дне), `died` (стек
+    был вчера и исчез — тогда `count` — вчерашнее число).
+    """
+    rows = []
+    if prev is None:
+        for stack in now or ():
+            rows.append({"creature": stack.get("creature"),
+                         "name": stack.get("name"),
+                         "count": stack.get("count") or 0,
+                         "was": None, "added": False, "died": False})
+        return rows
+    prev_by = {}
+    for stack in prev or ():
+        prev_by.setdefault(stack.get("name"), stack)
+    seen = set()
+    for stack in now or ():
+        name = stack.get("name")
+        count = stack.get("count") or 0
+        seen.add(name)
+        old = prev_by.get(name)
+        if old is None:
+            rows.append({"creature": stack.get("creature"), "name": name,
+                         "count": count, "was": 0, "added": True,
+                         "died": False})
+        else:
+            rows.append({"creature": stack.get("creature"), "name": name,
+                         "count": count,
+                         "was": old.get("count") or 0, "added": False,
+                         "died": False})
+    for stack in prev or ():
+        name = stack.get("name")
+        if name in seen:
+            continue
+        rows.append({"creature": stack.get("creature"), "name": name,
+                     "count": stack.get("count") or 0, "was": None,
+                     "added": False, "died": True})
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Карточка: шапка, подписи, сетки иконок
+# ---------------------------------------------------------------------------
+class Card:
+    """Полотно попапа: блоки рисуются сверху вниз, размер — по содержимому."""
+
+    def __init__(self, width=WIDTH):
+        self.width = width
+        self.blocks = []
+        border = popup_canvas.meta()["border"]
+        self.x = border + PAD
+        self.right = width - border - PAD
+
+    # --- блоки ---------------------------------------------------------
+    def header(self, icon, title, subtitle=None, flag=None):
+        """Шапка: картинка объекта в слоте, имя и вторая строка мельче."""
+        self.blocks.append(("header", {"icon": icon, "title": title,
+                                       "subtitle": subtitle, "flag": flag}))
+        return self
+
+    def label(self, value, color=None):
+        self.blocks.append(("label", {"text": value, "color": color}))
+        return self
+
+    def line(self, value, color=None):
+        self.blocks.append(("line", {"text": value, "color": color}))
+        return self
+
+    def grid(self, items, label=None):
+        """Сетка портретов с числами (армия, гарнизон, охрана)."""
+        self.blocks.append(("grid", {"items": items, "label": label}))
+        return self
+
+    def icons(self, items, label=None):
+        """Сетка мелких иконок с числом под ними (награда, артефакты)."""
+        self.blocks.append(("icons", {"items": items, "label": label}))
+        return self
+
+    def skills(self, items, label=None):
+        """Сетка навыков: иконка и название (университет)."""
+        self.blocks.append(("skills", {"items": items, "label": label}))
+        return self
+
+    # --- отрисовка -----------------------------------------------------
+    def _block_height(self, draw, block):
+        kind, data = block
+        inner = self.right - self.x
+        if kind == "header":
+            lines, size, sub = self._header_layout(draw, data)
+            title_h = len(lines) * (size + 4)
+            body = title_h + 2 + len(sub) * LINE_H
+            return max(HEADER_ICON, body) + 8
+        if kind in ("label", "line"):
+            size = 13 if kind == "label" else 12
+            text = data["text"]
+            return len(_wrap(draw, text, size,
+                             inner)) * LINE_H + (2 if kind == "line" else 0)
+        if kind == "grid":
+            cols = max(1, inner // ROW_CELL)
+            rows = int(math.ceil(len(data["items"]) / float(cols)))
+            return (16 if data["label"] else 0) + rows * ROW_BLOCK
+        if kind == "icons":
+            cols = max(1, inner // REWARD_CELL)
+            rows = int(math.ceil(len(data["items"]) / float(cols)))
+            return (16 if data["label"] else 0) + rows * (REWARD_ICON + 16)
+        if kind == "skills":
+            cols = 2
+            rows = int(math.ceil(len(data["items"]) / float(cols)))
+            return (16 if data["label"] else 0) + rows * (SKILL_ICON + 6)
+        return 0
+
+    def _draw_block(self, canvas, draw, block, y):
+        kind, data = block
+        inner = self.right - self.x
+        if kind == "header":
+            return self._draw_header(canvas, draw, data, y)
+        if kind in ("label", "line"):
+            size = 13 if kind == "label" else 12
+            color = data.get("color") or (TEXT if kind == "label" else DIM)
+            for part in _wrap(draw, data["text"], size, inner):
+                popup_canvas.text(draw, (self.x, y), part, size=size,
+                                  fill=color, stroke=1)
+                y += LINE_H
+            return y
+        if kind == "grid":
+            if data["label"]:
+                popup_canvas.text(draw, (self.x, y), data["label"], size=12,
+                                  fill=DIM, stroke=1)
+                y += 16
+            cols = max(1, inner // ROW_CELL)
+            for i, item in enumerate(data["items"]):
+                cx = self.x + (i % cols) * ROW_CELL
+                cy = y + (i // cols) * ROW_BLOCK
+                self._draw_grid_item(canvas, draw, item, (cx, cy))
+            rows = int(math.ceil(len(data["items"]) / float(cols)))
+            return y + rows * ROW_BLOCK
+        if kind == "icons":
+            if data["label"]:
+                popup_canvas.text(draw, (self.x, y), data["label"], size=12,
+                                  fill=DIM, stroke=1)
+                y += 16
+            cols = max(1, inner // REWARD_CELL)
+            for i, item in enumerate(data["items"]):
+                cx = self.x + (i % cols) * REWARD_CELL
+                cy = y + (i // cols) * (REWARD_ICON + 16)
+                self._draw_icon_item(canvas, draw, item, (cx, cy))
+            rows = int(math.ceil(len(data["items"]) / float(cols)))
+            return y + rows * (REWARD_ICON + 16)
+        if kind == "skills":
+            if data["label"]:
+                popup_canvas.text(draw, (self.x, y), data["label"], size=12,
+                                  fill=DIM, stroke=1)
+                y += 16
+            col_w = inner // 2
+            for i, item in enumerate(data["items"]):
+                cx = self.x + (i % 2) * col_w
+                cy = y + (i // 2) * (SKILL_ICON + 6)
+                icon = item.get("icon")
+                if icon is not None:
+                    canvas.paste(icon, (cx, cy), icon)
+                popup_canvas.text(draw, (cx + SKILL_ICON + 6, cy + 9),
+                                  item.get("name") or "", size=12, stroke=1)
+            rows = int(math.ceil(len(data["items"]) / 2.0))
+            return y + rows * (SKILL_ICON + 6)
+        return y
+
+    def _draw_header(self, canvas, draw, data, y):
+        popup_canvas.slot(draw, (self.x, y), (HEADER_ICON, HEADER_ICON))
+        icon = popup_canvas.fit(data.get("icon"), (HEADER_ICON - 6,
+                                                   HEADER_ICON - 6))
+        if icon is not None:
+            popup_canvas.paste(canvas, icon,
+                              (self.x + 3, y + 3), cell=HEADER_ICON - 6)
+        tx = self.x + HEADER_ICON + 8
+        lines, size, sub = self._header_layout(draw, data)
+        top = y + 2
+        for i, part in enumerate(lines):
+            popup_canvas.text(draw, (tx, top + i * (size + 4)), part,
+                              size=size, weight="semibold", stroke=1)
+        top += len(lines) * (size + 4) + 2
+        for i, part in enumerate(sub):
+            popup_canvas.text(draw, (tx, top + i * LINE_H), part, size=12,
+                              fill=DIM, stroke=1)
+        flag = data.get("flag")
+        if flag is not None:
+            canvas.paste(flag, (self.right - flag.width, y + 2), flag)
+        return y + max(HEADER_ICON, len(lines) * (size + 4) + 2
+                       + len(sub) * LINE_H) + 8
+
+    def _header_layout(self, draw, data):
+        """Заголовок и подзаголовок шапки: ужать или перенести, но не лезть в рамку.
+
+        Имена артефактов и сокровищниц длинные («Breastplate of Brimstone»,
+        «склады циклопов»), а справа ещё стоит флаг владельца: без ужимания
+        заголовок уезжал прямо на золотую рамку.
+        """
+        tx = self.x + HEADER_ICON + 8
+        flag = data.get("flag")
+        reserve = (flag.width + 8) if flag is not None else 0
+        avail = max(48, self.right - tx - reserve)
+        title = data.get("title") or ""
+        size = 15
+        while size > 11 and draw.textlength(
+                title, font=gm1anim._font(size, "semibold")) > avail:
+            size -= 1
+        lines = [title]
+        if draw.textlength(
+                title, font=gm1anim._font(size, "semibold")) > avail:
+            lines = _wrap(draw, title, size, avail, "semibold")
+        sub = _wrap(draw, data.get("subtitle"), 12, avail) \
+            if data.get("subtitle") else []
+        return lines, size, sub
+
+    def _draw_grid_item(self, canvas, draw, item, xy):
+        x, y = xy
+        popup_canvas.slot(draw, (x, y), (ROW_ICON, ROW_H))
+        icon = popup_canvas.fit(item.get("icon"), (ROW_ICON, ROW_H))
+        if icon is not None:
+            if item.get("died"):
+                # погибший отряд — призрачный портрет, как в окне героя
+                ghost = icon.copy()
+                ghost.putalpha(ghost.getchannel("A").point(
+                    lambda v: int(v * 0.35)))
+                icon = ghost
+            canvas.paste(icon, (x + (ROW_ICON - icon.width) // 2,
+                                y + (ROW_H - icon.height) // 2), icon)
+        count = item.get("count") or 0
+        was = item.get("was")
+        right = x + ROW_ICON - 1
+        bottom = y + ROW_H + 13
+        if item.get("died"):
+            popup_canvas.diff_text(draw, right, bottom, count, 0, size=12,
+                                   max_width=ROW_ICON - 4)
+        elif was is None:
+            if count:
+                popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
+                                  str(count), size=12, weight="semibold",
+                                  anchor="ma", stroke=1)
+        elif was != count:
+            popup_canvas.diff_text(draw, right, bottom, was, count, size=12,
+                                   max_width=ROW_ICON - 4)
+        else:
+            popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
+                              str(count), size=12, weight="semibold",
+                              anchor="ma", stroke=1)
+
+    def _draw_icon_item(self, canvas, draw, item, xy):
+        x, y = xy
+        icon = popup_canvas.fit(item.get("icon"),
+                                (REWARD_ICON, REWARD_ICON))
+        if icon is not None:
+            canvas.paste(icon, (x + (REWARD_ICON - icon.width) // 2,
+                                y + (REWARD_ICON - icon.height) // 2), icon)
+        value = item.get("count")
+        if value:
+            popup_canvas.text(draw, (x + REWARD_ICON // 2, y + REWARD_ICON + 1),
+                              str(value), size=11, anchor="ma", stroke=1,
+                              fill=item.get("color") or TEXT)
+
+    def image(self):
+        """Собрать картинку попапа; None — если подложки нет."""
+        scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        height = 0
+        for block in self.blocks:
+            height += self._block_height(scratch, block)
+        height += 2 * PAD
+        canvas = popup_canvas.background(self.width, height)
+        if canvas is None:
+            return None
+        canvas = canvas.copy()
+        draw = ImageDraw.Draw(canvas)
+        y = PAD
+        for block in self.blocks:
+            y = self._draw_block(canvas, draw, block, y)
+        return canvas
+
+
+def _wrap(draw, value, size, width, weight="regular"):
+    """Разбить строку по ширине (по словам, шрифтом нужного размера).
+
+    `weight` обязателен тому же, каким строка будет нарисована: заголовок —
+    semibold, и мерять его обычным шрифтом значит ошибиться на пару букв и
+    оставить одну строку вместо двух.
+    """
+    font = gm1anim._font(size, weight)
+    words = str(value).split()
+    lines = []
+    current = ""
+    for word in words:
+        probe = word if not current else current + " " + word
+        if draw.textlength(probe, font=font) <= width or not current:
+            current = probe
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [""]
+
+
+# ---------------------------------------------------------------------------
+# Данные -> блоки
+# ---------------------------------------------------------------------------
+def _stack_items(stacks):
+    """Портреты отряда для сетки (без диффа — охрана банка, первый день)."""
+    items = []
+    for stack in stacks or ():
+        cid = stack.get("creature")
+        icon = gm1anim.creature_portrait(cid, ROW_H)
+        if icon is None:
+            icon = gm1anim.creature_map_icon(cid, ROW_H)
+        items.append({"icon": icon, "count": stack.get("count") or 0,
+                      "was": None, "died": False})
+    return items
+
+
+def _diff_stack_items(rows):
+    """Сетка отряда с диффом к прошлому дню (армия, гарнизон, охрана)."""
+    items = []
+    for row in rows:
+        cid = row.get("creature")
+        icon = gm1anim.creature_portrait(cid, ROW_H)
+        if icon is None:
+            icon = gm1anim.creature_map_icon(cid, ROW_H)
+        items.append({"icon": icon, "count": row.get("count") or 0,
+                      "was": row.get("was"), "died": row.get("died"),
+                      "added": row.get("added")})
+    return items
+
+
+def monster_image(monster):
+    cid = monster.get("creature")
+    icon = gm1anim.creature_portrait(cid, HEADER_ICON)
+    if icon is None:
+        icon = gm1anim.creature_map_icon(cid, HEADER_ICON)
+    parts = []
+    if monster.get("count"):
+        parts.append("%d существ" % monster["count"])
+    if monster.get("level"):
+        parts.append("уровень %d" % monster["level"])
+    card = Card().header(icon, monster_title(monster), " · ".join(parts))
+    return card.image()
+
+
+def artifact_image(artifact):
+    aid = artifact.get("artifact")
+    icon = gm1anim.artifact_icon(aid, HEADER_ICON, artifact.get("sub", -1))
+    card = Card().header(icon, artifact_title(artifact))
+    return card.image()
+
+
+def mine_image(mine, prev=None):
+    icon = gm1anim.resource_icon(mine.get("resource"), HEADER_ICON)
+    flag = popup_canvas.owner_flag(mine.get("owner"), 20)
+    card = Card().header(icon, mine_title(mine), owner_line(mine.get("owner")),
+                         flag=flag)
+    guards = mine.get("guards") or []
+    rows = stack_diff(guards, None if prev is None else prev.get("guards"))
+    if rows:
+        card.grid(_diff_stack_items(rows), "гарнизон:")
+    else:
+        card.line("гарнизон: пусто")
+    if mine.get("abandoned"):
+        card.line("заброшена", GONE)
+    return card.image()
+
+
+def dwelling_image(dwelling):
+    cid = dwelling.get("creature")
+    icon = gm1anim.creature_portrait(cid, HEADER_ICON)
+    if icon is None:
+        icon = gm1anim.creature_map_icon(cid, HEADER_ICON)
+    flag = popup_canvas.owner_flag(dwelling.get("owner"), 20)
+    card = Card().header(icon, dwelling_title(dwelling),
+                         owner_line(dwelling.get("owner")), flag=flag)
+    if dwelling.get("available"):
+        card.line("доступно для найма: %d" % dwelling["available"], TEXT)
+    return card.image()
+
+
+def _resources_items(resources):
+    items = []
+    for item in resources or ():
+        icon = gm1anim.resource_icon(item.get("resource"), REWARD_ICON)
+        items.append({"icon": icon, "count": item.get("count") or 0})
+    return items
+
+
+def object_image(obj, prev=None):
+    """Сокровищница, утопия драконов или качалка: содержимое картинками."""
+    bank = dict(obj.get("bank") or {})
+    if bank.get("level") is None and prev is not None:
+        bank["level"] = (prev.get("bank") or {}).get("level")
+    icon = gm1anim.object_map_sprite(obj.get("def"), 1.0)
+    if icon is not None:
+        # клетка таблицы (196×141) с прозрачным запасом вокруг: в шапку
+        # вписывается сам объект, а не пустое поле клетки
+        bbox = icon.split()[3].getbbox()
+        if bbox:
+            icon = icon.crop(bbox)
+    flag = popup_canvas.owner_flag(obj.get("owner"), 20)
+    parts = []
+    if bank.get("level"):
+        parts.append("уровень %d" % bank["level"])
+    if bank.get("cleared"):
+        parts.append("разграблена")
+    card = Card().header(icon, object_title(obj), " · ".join(parts),
+                         flag=flag)
+    guards = bank.get("guards") or []
+    if guards:
+        card.grid(_stack_items(guards), "охрана:")
+        if bank.get("guards_ai"):
+            card.line("сила %d" % bank["guards_ai"])
+    reward = _resources_items(bank.get("resources"))
+    creature = bank.get("creature_reward")
+    if creature and creature.get("count"):
+        cid = creature.get("creature")
+        portrait = gm1anim.creature_portrait(cid, REWARD_ICON)
+        if portrait is None:
+            portrait = gm1anim.creature_map_icon(cid, REWARD_ICON)
+        reward.append({"icon": portrait, "count": creature["count"]})
+    if reward:
+        card.icons(reward, "награда:")
+    artifacts = bank.get("artifacts") or []
+    if artifacts:
+        card.icons([{"icon": gm1anim.artifact_icon(a.get("id"), REWARD_ICON),
+                     "count": 0} for a in artifacts], "артефакты:")
+    skills = obj.get("skills") or []
+    if skills:
+        card.skills([{"icon": _skill_icon(s.get("id")),
+                      "name": s.get("name") or ""} for s in skills],
+                    "навыки:")
+    if obj.get("tree_cost"):
+        card.line("уровень даётся за: %s" % obj["tree_cost"], TEXT)
+    return card.image()
+
+
+def _skill_icon(sid):
+    """Иконка навыка из `Secsk32` — базовая, как в окне университета."""
+    sheet = popup_canvas.sheet(SECSKILL_PATH)
+    return popup_canvas.icon_cell(sheet, 1 + 3 * int(sid or 0), SKILL_ICON)
+
+
+_DRAW = {"monster": lambda data, prev: monster_image(data),
+         "artifact": lambda data, prev: artifact_image(data),
+         "mine": mine_image,
+         "dwelling": lambda data, prev: dwelling_image(data),
+         "object": object_image}
+
+
+def popup_image(kind, data, prev=None):
+    """Картинка попапа для вида объекта; None — если собрать не из чего."""
+    builder = _DRAW.get(kind)
+    if builder is None or not data:
+        return None
+    try:
+        image = builder(data, prev)
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    if image is None:
+        return None
+    return image.convert("RGB")

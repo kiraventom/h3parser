@@ -57,6 +57,8 @@ import gm1anim                                                       # noqa: E40
 import gm1gui                                                        # noqa: E402
 import gm1map                                                        # noqa: E402
 import gm1timeline                                                   # noqa: E402
+import popup_canvas                                                  # noqa: E402
+import sprite_popups                                                # noqa: E402
 
 try:
     from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
@@ -585,7 +587,7 @@ def test_corpus(label, folder):
           and "experience" in hero_data and "mana" in hero_data
           and "machines" in hero_data,
           "полей %d" % len(hero_data))
-    image = player.hero_image(hero_item)
+    image = player.sprite_image(hero_item)
     check("%s: окно героя собирается картинкой 671×586" % label,
           image is not None and not image.isNull()
           and (image.width(), image.height()) == gm1gui.hero_window.SIZE,
@@ -641,10 +643,10 @@ def test_corpus(label, folder):
     skill_box = (winm.SKILL_SLOTS[0][0], winm.SKILL_SLOTS[0][1],
                  winm.SKILL_SLOTS[0][0] + 130, winm.SKILL_SLOTS[0][1] + 44)
     check("%s: уровень навыка зелёный, если вырос" % label,
-          has_color(with_diff, skill_box, winm.ADD)
-          and not has_color(no_diff, skill_box, winm.ADD, tol=25),
+          has_color(with_diff, skill_box, popup_canvas.ADD)
+          and not has_color(no_diff, skill_box, popup_canvas.ADD, tol=25),
           "зелёный в без диффа: %s" % has_color(no_diff, skill_box,
-                                                 winm.ADD, tol=25))
+                                                 popup_canvas.ADD, tol=25))
 
     # погибший отряд: спрайт полупрозрачный и «было → 0» красным
     died_prev = dict(stripped)
@@ -656,7 +658,7 @@ def test_corpus(label, folder):
     army_box = (winm.ARMY_LEFT, winm.ARMY_TOP, 671,
                 winm.ARMY_COUNT_Y + 2)
     check("%s: погибший отряд — полупрозрачный и красное «-> 0»" % label,
-          has_color(died_img, army_box, winm.GONE)
+          has_color(died_img, army_box, popup_canvas.GONE)
           and died_img.crop(army_box).tobytes()
           != winm.hero_window(died_cur).convert("RGB").crop(army_box).tobytes(),
           "красный в полосе армии")
@@ -675,9 +677,9 @@ def test_corpus(label, folder):
     slot_box = (winm.ARMY_LEFT + winm.ARMY_STEP, winm.ARMY_TOP,
                 winm.ARMY_LEFT + 2 * winm.ARMY_STEP, winm.ARMY_COUNT_Y + 2)
     check("%s: новый отряд — зачёркнутый 0 и зелёное число" % label,
-          has_color(add_img, slot_box, winm.ADD)
-          and not has_color(add_plain, slot_box, winm.ADD, tol=25),
-          "зелёный в слоте 2: %s" % has_color(add_img, slot_box, winm.ADD))
+          has_color(add_img, slot_box, popup_canvas.ADD)
+          and not has_color(add_plain, slot_box, popup_canvas.ADD, tol=25),
+          "зелёный в слоте 2: %s" % has_color(add_img, slot_box, popup_canvas.ADD))
 
     # новый артефакт на кукле — зелёная рамка вокруг слота
     art_cur = dict(stripped)
@@ -690,8 +692,8 @@ def test_corpus(label, folder):
     slot0 = winm.SLOT_POS[0]
     frame_box = (slot0[0], slot0[1], slot0[0] + 44, slot0[1] + 44)
     check("%s: новый артефакт обведён зелёной рамкой" % label,
-          has_color(framed, frame_box, winm.ADD)
-          and not has_color(plain, frame_box, winm.ADD, tol=25),
+          has_color(framed, frame_box, popup_canvas.ADD)
+          and not has_color(plain, frame_box, popup_canvas.ADD, tol=25),
           "рамка слота 0")
 
     # та же картинка без артефактов/армии — окно обязано измениться
@@ -829,9 +831,9 @@ def test_corpus(label, folder):
     screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
                           int(player._frame_rect.y() + point.y() * player._factor))
     QTest.mouseMove(player, screen_point)
-    wait_for(lambda: player._hero_popup is not None
-             and player._hero_popup.isVisible(), timeout=2.0)
-    popup = player._hero_popup
+    wait_for(lambda: player._sprite_popup is not None
+             and player._sprite_popup.isVisible(), timeout=2.0)
+    popup = player._sprite_popup
     ok = popup is not None and popup.isVisible()
     inside = True
     if ok:
@@ -845,7 +847,69 @@ def test_corpus(label, folder):
     QTest.mouseMove(player, QPoint(1, 1))
     wait_for(lambda: player._hover is None, timeout=2.0)
     check("%s: уход мыши прячет окно героя" % label,
-          player._hero_popup is None or not player._hero_popup.isVisible())
+          player._sprite_popup is None or not player._sprite_popup.isVisible())
+
+    # --- спрайтовые попапы остальных видов (город ещё не переведён) -------
+    made = {}
+    for kind in ("monster", "artifact", "mine", "dwelling", "object"):
+        items = [h for h in hot if h["kind"] == kind]
+        if not items:
+            continue
+        image = player.sprite_image(items[0])
+        if image is not None and not image.isNull():
+            made[kind] = image
+    check("%s: попапы отряда, артефакта, шахты, жилища и сокровищницы — картинкой"
+          % label,
+          len(made) >= 4
+          and all(v.width() == sprite_popups.WIDTH for v in made.values()),
+          ", ".join("%s %dx%d" % (k, v.width(), v.height())
+                    for k, v in sorted(made.items())) or "ничего не собралось")
+    check("%s: попап картинкой меняется от объекта к объекту" % label,
+          len({v.constBits()[:len(v.bits())] for v in made.values()})
+          == len(made))
+    one = [h for h in hot if h["kind"] == "mine"][0]
+    check("%s: картинка попапа кешируется на текущий объект" % label,
+          player.sprite_image(one) is player.sprite_image(one))
+
+    def hover_sprite(kind):
+        """Навести на объект и вернуть (объект, виден ли попап, текст подсказки)."""
+        for item in [h for h in hot if h["kind"] == kind]:
+            point = shape_point(item)
+            screen = QPoint(int(player._frame_rect.x()
+                                + point.x() * player._factor),
+                            int(player._frame_rect.y()
+                                + point.y() * player._factor))
+            if player._hit(screen) is not item:
+                continue
+            QTest.mouseMove(player, screen)
+            wait_for(lambda: player._hover is not None, timeout=2.0)
+            shown = (player._sprite_popup is not None
+                     and player._sprite_popup.isVisible())
+            text = player._hover_text
+            QTest.mouseMove(player, QPoint(1, 1))
+            wait_for(lambda: player._hover is None, timeout=2.0)
+            return item, shown, text
+        return None, False, None
+
+    for kind, word in (("mine", "шахту"), ("dwelling", "жилище")):
+        item, shown, text = hover_sprite(kind)
+        check("%s: при наведении на %s видно попап картинкой, а не текст"
+              % (label, word),
+              item is not None and shown and not text,
+              "окно %s, текст %r" % (shown, text))
+
+    # нет ассетов попапа — возвращается текстовая подсказка
+    real = gm1gui.sprite_popups.popup_image
+    gm1gui.sprite_popups.popup_image = lambda *a, **k: None
+    player._sprite_key = None
+    try:
+        item, shown, text = hover_sprite("mine")
+    finally:
+        gm1gui.sprite_popups.popup_image = real
+        player._sprite_key = None
+    check("%s: без картинки возвращается текстовая подсказка" % label,
+          item is not None and not shown and bool(text),
+          "окно %s, текст %r" % (shown, (text or "")[:40]))
 
     # слои: выключенный слой убирает маркеры и горячие зоны
     before = kinds.get("monster", 0)
