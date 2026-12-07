@@ -151,10 +151,11 @@ def run_corpus(label, saves_dir):
     no_obs = gm1anim.Anim(days, scale=4,
                           show=("artifacts", "monsters")).frame(len(days) - 1)
     hashes = {hashlib.md5(img.tobytes()).hexdigest()
-              for img in (plain, only_art, only_mon, only_obs, frames[-1])}
+              for img in (plain, only_art, only_mon, only_obs, no_obs,
+                          frames[-1])}
     check("[%s] 3e. слои препятствий/артефактов/монстров включаются и выключаются"
           % tag,
-          len(hashes) == 5
+          len(hashes) == 6
           and gm1anim.parse_layers("artifacts,monsters") == {"artifacts", "monsters"}
           and gm1anim.parse_layers("none") == set()
           and gm1anim.parse_layers(" monsters ") == {"monsters"}
@@ -394,7 +395,7 @@ def run_corpus(label, saves_dir):
              gm1anim.vw_icon)
     try:
         gm1anim.hero_map_sprite = lambda _cls, _k: None
-        gm1anim.town_map_sprite = lambda _name, _k: None
+        gm1anim.town_map_sprite = lambda _name, _k, _o=None: None
         # мелкий масштаб теперь рисуется иконками «просмотра мира» — без них
         # включается прежний кружок/квадрат
         gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
@@ -422,32 +423,29 @@ def run_corpus(label, saves_dir):
              is not None]
     bad_terrain = [t for t in mine_terrains
                    if t and gm1anim.mine_map_sprite("ore", t, 0.5) is None]
-    flag = gm1anim.flag_sprite(0, 12)
-    flag_big = gm1anim.flag_sprite(0, 24)
+    # флаг владельца на шахте — залитое полотно на самом спрайте: у ничейной
+    # шахты полотно серое, у принадлежащей игроку — его цветом
+    mine_cell = gm1anim.mine_map_cell("ore", sorted(mine_terrains)[0] or "grass")
+    plain_mine = gm1anim.mine_map_sprite("ore", sorted(mine_terrains)[0], 1.0)
+    own_mine = gm1anim.mine_map_sprite("ore", sorted(mine_terrains)[0], 1.0, 3)
+    masks = gm1anim.flag_masks("mine_sprites")
     check("[%s] 3h4. шахты — спрайтами по террейну, у владельца — флаг" % tag,
           len(drawn) == len(mine_resources) and not bad_terrain
           and gm1anim.mine_map_sprite("nonexistent", "grass", 0.5) is None
-          and flag is not None and flag_big is not None
-          and flag_big.width >= 2 * flag.width - 1
-          and gm1anim.flag_sprite(-1, 12) is None,
-          "ресурсы %s → %s, террейны %s, флаг %s"
-          % (mine_resources, drawn, sorted(t for t in mine_terrains if t),
-             flag.size if flag else None))
+          and masks and mine_cell in masks
+          and own_mine is not None and plain_mine is not None
+          and own_mine.tobytes() != plain_mine.tobytes(),
+          "ресурсы %s → %s, полотен на шахтах %d, клетка %s"
+          % (mine_resources, drawn, len(masks), mine_cell))
     # без спрайтов шахт рисуется прежний кружок с иконкой ресурса
-    saved = (gm1anim.mine_map_sprite, gm1anim.flag_sprite, gm1anim.vw_icon)
+    saved = (gm1anim.mine_map_sprite, gm1anim.vw_icon)
     try:
-        gm1anim.mine_map_sprite = lambda _r, _t, _k: None
+        gm1anim.mine_map_sprite = lambda _r, _t, _k, _o=None: None
         gm1anim.vw_icon = lambda _n, _o, _s, crisp=True: None
         gm1anim._SPRITES.clear()
         no_mines = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
-        gm1anim.mine_map_sprite = saved[0]
-        gm1anim.vw_icon = saved[2]
-        gm1anim.flag_sprite = lambda _o, _h: None
-        gm1anim._SPRITES.clear()
-        no_flags = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
-        (gm1anim.mine_map_sprite, gm1anim.flag_sprite,
-         gm1anim.vw_icon) = saved
+        (gm1anim.mine_map_sprite, gm1anim.vw_icon) = saved
         gm1anim._SPRITES.clear()
     # 3h6. жилища рисуются спрайтами по дефу из сейва (`avgpike0.def` …)
     dwell_defs = sorted({d["sprite"] for day in days for d in day["dwellings"]
@@ -461,7 +459,7 @@ def run_corpus(label, saves_dir):
           % (len(dwell_defs), len(dwell_drawn)))
     saved = gm1anim.dwelling_map_sprite
     try:
-        gm1anim.dwelling_map_sprite = lambda _n, _k: None
+        gm1anim.dwelling_map_sprite = lambda _n, _k, _o=None: None
         gm1anim._SPRITES.clear()
         no_dwell = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     finally:
@@ -530,58 +528,68 @@ def run_corpus(label, saves_dir):
           != hashlib.md5(frames[-1].tobytes()).hexdigest(),
           "кадр с иконками и без них различается")
 
-    # 3h12. флаг цепляется за пустое древко: якоря есть у всех городов,
-    # шахт и жилищ и лежат внутри спрайта
+    # 3h12. полотно флага на городе и жилище заливается цветом владельца:
+    # меняются только пиксели маски, и спрайт с владельцем отличается от
+    # ничейного
     bad = []
-    town_anch = gm1anim.flag_anchors("town_sprites")
-    mine_anch = gm1anim.flag_anchors("mine_sprites")
-    dwell_anch = gm1anim.flag_anchors("dwelling_sprites")
-    # проверяем только те города, у которых спрайт есть: цитадели Dungeon
-    # и городов Bulwark на вики нет — у них остаётся квадрат (см. data/README)
-    table = gm1anim.town_sprites()
-    for name in town_defs:
-        stem = name.lower().replace(".def", "")
-        if stem not in table:
-            continue
-        spr = gm1anim.town_map_sprite(name, 1.0)
-        anc = town_anch.get(stem)
-        if spr is None or anc is None or not (0 <= anc[0] < spr.width
-                                               and 0 <= anc[1] < spr.height):
-            bad.append(("город", name, anc))
-    for d in dwell_defs:
-        spr = gm1anim.dwelling_map_sprite(d, 1.0)
-        anc = dwell_anch.get(d.lower().replace(".def", ""))
-        if spr is None or anc is None or not (0 <= anc[0] < spr.width
-                                               and 0 <= anc[1] < spr.height):
-            bad.append(("жилище", d, anc))
-    check("[%s] 3h12. у города и жилища якорь флага внутри спрайта" % tag,
-          not bad and mine_anch,
-          "мимо: %s, якорей шахт %d" % (bad[:3], len(mine_anch)))
+    checked = 0
+    missed = []
+    for kind, name, table, sprite_of in (
+            ("город", town_defs, "town_sprites", gm1anim.town_map_sprite),
+            ("жилище", dwell_defs, "dwelling_sprites",
+             gm1anim.dwelling_map_sprite)):
+        masks = gm1anim.flag_masks(table)
+        for item in name:
+            stem = item.lower().replace(".def", "")
+            index = (gm1anim.town_sprites().get(stem) if table == "town_sprites"
+                     else gm1anim.dwelling_sprites().get(stem))
+            plain = sprite_of(item, 1.0)
+            own = sprite_of(item, 1.0, 3)
+            if plain is None or own is None:
+                continue
+            boxes = masks.get(index)
+            if not boxes:
+                # полотно не нашлось (чёрное на чёрном, закрыто соседями) —
+                # такие клетки перечислены в data/README.md, флаг у них
+                # остаётся как нарисован в спрайте
+                missed.append(item)
+                continue
+            checked += 1
+            diff = [i for i, (a, b) in enumerate(zip(plain.getdata(),
+                                                     own.getdata())) if a != b]
+            allowed = set()
+            for x0, y0, _w, _h, rows in boxes:
+                for dy, row in enumerate(rows):
+                    for dx, ch in enumerate(row):
+                        if ch == "#":
+                            allowed.add((y0 + dy) * own.width + x0 + dx)
+            outside = [i for i in diff if i not in allowed]
+            if not diff or outside:
+                bad.append((kind, item, "мимо маски: %d" % len(outside)))
+    check("[%s] 3h12. у города и жилища флаг залит цветом владельца" % tag,
+          not bad and checked > 0 and len(missed) <= 3,
+          "проверено %d спрайтов, без полотна %s, мимо: %s"
+          % (checked, missed, bad[:3]))
 
     big_frame = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
-    check("[%s] 3h5. без спрайтов шахт — прежний кружок, флаги выключены"
-          % tag,
+    check("[%s] 3h5. без спрайтов шахт — прежний кружок" % tag,
           hashlib.md5(no_mines.tobytes()).hexdigest()
-          != hashlib.md5(big_frame.tobytes()).hexdigest()
-          and not gm1anim.FLAGS_ENABLED
-          and hashlib.md5(no_flags.tobytes()).hexdigest()
-          == hashlib.md5(big_frame.tobytes()).hexdigest(),
-          "без шахт кадр другой; флаги выключены, поэтому подмена флага на None"
-          " кадр не меняет")
-
-    # 3h5b. при включённых флагах кадр снова другой — переключатель живой
-    saved_flag = gm1anim.FLAGS_ENABLED
-    try:
-        gm1anim.FLAGS_ENABLED = True
-        gm1anim._SPRITES.clear()
-        flagged = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
-    finally:
-        gm1anim.FLAGS_ENABLED = saved_flag
-        gm1anim._SPRITES.clear()
-    check("[%s] 3h5b. FLAGS_ENABLED = True возвращает флаги" % tag,
-          hashlib.md5(flagged.tobytes()).hexdigest()
           != hashlib.md5(big_frame.tobytes()).hexdigest(),
-          "кадр с флагами отличается от кадра без них")
+          "без шахт кадр другой")
+
+    # 3h5b. цвет полотна флага — из спрайтов AdventureFlags (`data/flags.png`):
+    # восемь разных плоских цветов по номерам игроков; ничейный объект
+    # (owner 0xFF / None) — серый, как значок нейтрального города в vwmarks
+    colors = [gm1anim.flag_color(p) for p in range(8)]
+    neutral_rgb = gm1anim.flag_color(0xFF)
+    check("[%s] 3h5b. цвет флага берётся из спрайтов флагов" % tag,
+          len({c for c in colors if c}) == 8
+          and neutral_rgb is not None and neutral_rgb not in colors
+          and max(neutral_rgb) - min(neutral_rgb) <= 12
+          and gm1anim.flag_color(None) == neutral_rgb
+          and gm1anim.player_flag(0xFF) is None
+          and gm1anim.player_flag(3) == 3,
+          "цвета: %s, ничейный %s" % (colors, neutral_rgb))
 
     # 3h13. Рамка подсветки и горячая зона — по видимому содержимому спрайта,
     # а не по клетке таблицы: у городов, жилищ и сокровищниц клетка одна на
@@ -607,17 +615,23 @@ def run_corpus(label, saves_dir):
           bool(boxes) and len(tight) == len(boxes),
           "спрайтов %d, все с полями внутри клетки" % len(boxes))
 
-    # 3h14. флаг владельца вернулся к игровому размеру: в игре полотно с
-    # древком 13×20 при клетке 32, то есть 0.6 клетки (было 2.2 клетки).
-    big_flag = gm1anim.flag_sprite(0, gm1anim.flag_height(32))
-    check("[%s] 3h14. флаг — 0.6 клетки, а не две" % tag,
-          gm1anim.flag_height(32) == 20
-          and gm1anim.flag_height(4) == 6
-          and gm1anim.flag_height(100) == 40
-          and big_flag is not None and big_flag.width <= 20,
-          "высоты: 32→%d, 4→%d, 100→%d (флаг %s)"
-          % (gm1anim.flag_height(32), gm1anim.flag_height(4),
-             gm1anim.flag_height(100), big_flag.size if big_flag else None))
+    # 3h14. флаг героя — спрайт флагов 13×20 при клетке 32, зеркалённый:
+    # полотно слева, древко — две правые колонки (как в игре над головой)
+    hero_flag = gm1anim.hero_flag_sprite(0, 1.0)
+    anchor = gm1anim.hero_flag_anchor(0)
+    pole = []
+    if hero_flag is not None:
+        px = hero_flag.load()
+        # зеркалённая клетка: древко прижато к правому краю, слева — полотно
+        pole = [all(px[hero_flag.width - 1, y][3] >= 200
+                    for y in range(hero_flag.height)),
+                any(px[0, y][3] < 200 for y in range(hero_flag.height))]
+    check("[%s] 3h14. флаг героя — 13×20, древком на пустое древко" % tag,
+          hero_flag is not None and hero_flag.size == (13, 20)
+          and all(pole) and anchor is not None
+          and gm1anim.hero_flag_sprite(0, 2.0).size == (26, 40),
+          "флаг %s, древко справа %s, якорь %s"
+          % (hero_flag.size if hero_flag else None, pole, anchor))
 
     # 3h15. жилища Башни и алтарь желаний (HotA 1.8): раньше у них не было
     # спрайта и на карте оставался ромб с уровнем
@@ -705,13 +719,16 @@ def run_corpus(label, saves_dir):
     no_sprite = [d for d in new_defs
                  if gm1anim.dwelling_map_sprite(d + ".def", 0.5) is None]
     table = gm1anim.dwelling_sprites()
-    no_anchor = [d for d in new_defs if not gm1anim.flag_anchors(
-        "dwelling_sprites").get(d)]
+    # у фабрики големов (`avggolm0`) на спрайте только пустые древки —
+    # полотна нет, красить нечего (см. data/README.md)
+    masks = gm1anim.flag_masks("dwelling_sprites")
+    no_mask = [d for d in ("avgbasl0", "avgelem0")
+               if table.get(d) not in masks]
     check("[%s] 3h19. жилища василиска, голема и элементалей — спрайтами" % tag,
           20 in gm1anim.DWELLING_OBJECTS and not no_sprite
-          and not no_anchor and len(table) >= 77,
-          "нет спрайта: %s, нет якоря: %s, жилищ в таблице %d"
-          % (no_sprite, no_anchor, len(table)))
+          and not no_mask and len(table) >= 77,
+          "нет спрайта: %s, без полотна флага: %s, жилищ в таблице %d"
+          % (no_sprite, no_mask, len(table)))
 
     # 3h20. строка ресурсов занимает всю ширину панели (как графики под ней),
     # а не жмётся в левый край, и цифры при этом крупнее прежних 12 px
@@ -774,18 +791,39 @@ def run_corpus(label, saves_dir):
     shields = [gm1anim.vw_mark("shield", p, 16) for p in range(8)]
     star = gm1anim.vw_mark("star", None, 16)
     neutral = gm1anim.vw_mark("flag", 0xFF, 16)
+    # полоса склеена парами «флаг, щит» на цвет, звезда — последняя клетка:
+    # проверяем, что у каждого цвета флаг и щит разные (при старой раскладке
+    # «9 флагов, потом 9 щитов» у синего города был красный щит)
+    pairs_ok = all(a is not None and b is not None
+                   and a.tobytes() != b.tobytes()
+                   for a, b in zip(flags, shields))
+    neutral_shield = gm1anim.vw_mark("shield", 0xFF, 16)
+
+    def greyish(img):
+        """Серый ли значок: полотно серое (кроме золотого древка у флага)."""
+        if img is None:
+            return False
+        px = img.load()
+        cols = [px[x, y] for y in range(img.height) for x in range(img.width)
+                if px[x, y][3] >= 200]
+        grey = [c for c in cols if max(c[:3]) - min(c[:3]) <= 12]
+        return bool(cols) and len(grey) >= 0.5 * len(cols)
+
     check("[%s] 3h21. значки городов/героев/артефактов: 9 цветов и звезда"
           % tag,
           marks.get("kinds") == ["flag", "shield", "star"]
-          and marks.get("per_kind") == [9, 9, 1]
+          and marks.get("per_color") == 2
           and marks.get("players") == 9
           and all(i is not None for i in flags + shields)
           and len({i.tobytes() for i in flags if i}) == 8
           and len({i.tobytes() for i in shields if i}) == 8
+          and pairs_ok
           and star is not None and neutral is not None
           and neutral.tobytes() not in {i.tobytes() for i in flags if i}
+          and greyish(neutral) and greyish(neutral_shield)
           and gm1anim.vw_mark("nonexistent", 0, 16) is None,
-          "клетки %s, цветов %d" % (marks.get("per_kind"), marks.get("players")))
+          "клеток на цвет %s, цветов %s, флаг и щит пары %s"
+          % (marks.get("per_color"), marks.get("players"), pairs_ok))
     saved_mark = gm1anim.vw_mark
     try:
         gm1anim.vw_mark = lambda *a, **k: None

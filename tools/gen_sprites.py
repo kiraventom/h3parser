@@ -206,8 +206,13 @@ VWMARKS_FILE = "Vwsymbol.png"
 VWMARKS_FLAGS = (0, 385, 604, 823, 1042, 1261, 1480, 1699, 1918)
 VWMARKS_ICON = (15, 16)        # флаг и щит: 15×16
 VWMARKS_STAR = (30, 50)        # звезда артефакта: 20×16 в полосе
+# Полоса склеена парами «флаг, щит» на каждый цвет, звезда — в самом конце:
+# клетка = цвет × 2 + (0 — флаг, 1 — щит), 18 — звезда. В `vwmarks.json` это
+# `per_color: 2`; раньше там стояло «девять флагов, потом девять щитов», и
+# значки всех цветов кроме красного брались не те (у синего города — красный
+# щит, у нейтрального — оранжевый флаг).
 VWMARKS_KINDS = ("flag", "shield", "star")
-VWMARKS_PER_KIND = (len(VWMARKS_FLAGS), len(VWMARKS_FLAGS), 1)
+VWMARKS_PER_COLOR = 2          # клеток на цвет: флаг и щит
 VWMARKS_CELL = (20, 16)        # клетка готовой таблицы (по звезде)
 
 
@@ -443,13 +448,14 @@ def sprite_frame(path):
 
 
 def flag_anchor(frame):
-    """Точка крепления флага на спрайте — верх «пустого древка».
+    """Верх пустого древка на спрайте героя: `(dx, dy)` от левого верхнего угла.
 
-    В игре флаг — отдельный спрайт, а древко под него нарисовано на самом
-    объекте: тонкий вертикальный выступ сверху. Ищем самую верхнюю узкую
-    (≤ 4 px) полоску содержимого и берём её центр; если сверху сразу широкая
-    крыша или скала — берём центр верхней строки спрайта. Возвращает
-    `(dx, dy)` в пикселях от левого верхнего угла спрайта.
+    У героя над головой нарисовано пустое древко — тонкий вертикальный
+    выступ сверху, и флаг в игре висит на нём (у городов, жилищ и шахт
+    полотно нарисовано на самом спрайте, и якорей им не нужно — см.
+    `tools/gen_flag_masks.py`). Ищем самую верхнюю узкую (≤ 4 px) полоску
+    содержимого и берём её центр; если сверху сразу широкая шапка — берём
+    центр верхней строки спрайта.
     """
     alpha = frame.split()[3]
     bbox = alpha.getbbox()
@@ -799,17 +805,11 @@ def build_town_sprites(raw):
     cell_w = max(f.width for f in frames.values())
     cell_h = max(f.height for f in frames.values())
     out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
-    index, anchors = {}, {}
+    index = {}
     for i, (stem, frame) in enumerate(sorted(frames.items())):
         oy = cell_h - frame.height
         out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), frame)
         index[stem] = i
-        # город рисуется целой клеткой (без обрезки по альфе) — якорь тоже
-        # должен быть в координатах клетки
-        anchor = flag_anchor(frame)
-        if anchor:
-            anchors[stem] = [anchor[0] + (cell_w - frame.width) // 2,
-                            anchor[1] + oy]
     save(out, os.path.join(DATA, "town_sprites.png"))
     with open(os.path.join(DATA, "town_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -820,10 +820,6 @@ def build_town_sprites(raw):
                    "source": "heroes.thelazy.net Extracted/Sprites/"
                              "AdventureObjects1 и Extracted/Unknown (Factory); "
                              "файлы Avc<замок><форт>0.png",
-                   "flag_anchors": anchors,
-                   "flag_anchor_note": "dx, dy от левого-верхнего угла "
-                                       "обрезанного спрайта — туда цепляется "
-                                       "флаг владельца (верх пустого древка)",
                    "towns": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
@@ -890,7 +886,7 @@ def build_mines(raw):
     cell_h = max(f.height for f in frames.values())
     total = len(MINE_FILES) * len(MINE_TERRAINS)
     out = Image.new("RGBA", (cell_w * total, cell_h), (0, 0, 0, 0))
-    index, anchors = {}, {}
+    index = {}
     for row, res in enumerate(MINE_FILES):
         index[res] = {}
         for col, terrain in enumerate(MINE_TERRAINS):
@@ -901,7 +897,6 @@ def build_mines(raw):
             x = cell * cell_w + (cell_w - frame.width) // 2
             out.paste(frame, (x, cell_h - frame.height), frame)
             index[res][terrain] = cell
-            anchors[cell] = flag_anchor(frame)
     save(out, os.path.join(DATA, "mine_sprites.png"))
     with open(os.path.join(DATA, "mine_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -913,10 +908,6 @@ def build_mines(raw):
                    "fallback": "grass (если варианта для террейна нет)",
                    "source": "heroes.thelazy.net Extracted/Sprites/"
                              "AdventureObjects2 (файлы Avm*.png)",
-                   "flag_anchors": anchors,
-                   "flag_anchor_note": "клетка -> [dx, dy] от левого-верхнего "
-                                       "угла обрезанного спрайта (верх пустого "
-                                       "древка)",
                    "mines": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
@@ -980,17 +971,11 @@ def build_dwellings(raw):
     cell_w = max(f.width for f in frames.values())
     cell_h = max(f.height for f in frames.values())
     out = Image.new("RGBA", (cell_w * len(frames), cell_h), (0, 0, 0, 0))
-    index, anchors = {}, {}
+    index = {}
     for i, (stem, frame) in enumerate(sorted(frames.items())):
         oy = cell_h - frame.height
         out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), frame)
         index[stem] = i
-        # город рисуется целой клеткой (без обрезки по альфе) — якорь тоже
-        # должен быть в координатах клетки
-        anchor = flag_anchor(frame)
-        if anchor:
-            anchors[stem] = [anchor[0] + (cell_w - frame.width) // 2,
-                            anchor[1] + oy]
     save(out, os.path.join(DATA, "dwelling_sprites.png"))
     with open(os.path.join(DATA, "dwelling_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -1001,10 +986,6 @@ def build_dwellings(raw):
                    "source": "heroes.thelazy.net Extracted/Sprites/"
                              "AdventureObjects1 и AdventureObjects3, плюс "
                              "Extracted/Unknown (HotA-жилища без спрайта)",
-                   "flag_anchors": anchors,
-                   "flag_anchor_note": "деф -> [dx, dy] от левого-верхнего "
-                                       "угла обрезанного спрайта (верх пустого "
-                                       "древка)",
                    "dwellings": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
@@ -1121,7 +1102,6 @@ def append_frames(raw, kind):
     out = Image.new("RGBA", (cell_w * (count + len(frames)), cell_h),
                     (0, 0, 0, 0))
     out.paste(atlas.crop((0, 0, cell_w * count, cell_h)), (0, 0))
-    anchors = dict(meta.get("flag_anchors") or {})
     names = dict(meta.get("names") or {})
     kinds = dict(meta.get("kinds") or {})
     for stem, frame in sorted(frames.items()):
@@ -1130,11 +1110,7 @@ def append_frames(raw, kind):
         oy = cell_h - frame.height
         out.paste(frame, (i * cell_w + ox // 2, oy), frame)
         index[stem] = i
-        if kind == "dwellings":
-            anchor = flag_anchor(frame)
-            if anchor:
-                anchors[stem] = [anchor[0] + ox // 2, anchor[1] + oy]
-        else:
+        if kind != "dwellings":
             en, ru = OBJECT_NAMES[stem]
             names[stem] = {"en": en, "ru": ru}
             kinds[stem] = ("bank" if stem in BANK_DEFS
@@ -1142,9 +1118,7 @@ def append_frames(raw, kind):
     save(out, png)
     meta["count"] = len(index)
     meta[key] = index
-    if kind == "dwellings":
-        meta["flag_anchors"] = anchors
-    else:
+    if kind != "dwellings":
         meta["names"] = names
         meta["kinds"] = kinds
     with open(meta_path, "w", encoding="utf-8") as fh:
@@ -1233,7 +1207,8 @@ def build_vwmarks(raw):
 
     Готовая таблица: 20×16 клетка, флаг и щит в девяти цветах (8 игроков +
     нейтральный, как у иконок шахт), звезда одна. В клетке значок стоит
-    низом по центру: в игре он тоже стоит на клетке.
+    низом по центру: в игре он тоже стоит на клетке. Порядок — парами:
+    клетка = цвет × 2 + (0 — флаг, 1 — щит), звезда — последняя (`18`).
     """
     path = os.path.join(raw, VWMARKS_DIR, VWMARKS_FILE)
     if not os.path.exists(path):
@@ -1260,10 +1235,11 @@ def build_vwmarks(raw):
         json.dump({"cell_width": cell_w, "cell_height": cell_h,
                    "count": len(icons),
                    "kinds": [name for name in VWMARKS_KINDS],
-                   "per_kind": [n for n in VWMARKS_PER_KIND],
+                   "per_color": VWMARKS_PER_COLOR,
                    "players": len(VWMARKS_FLAGS),
-                   "index": "вид × players + цвет игрока (0…7, "
-                            "последний — нейтральный); звезда одна",
+                   "index": "цвет × per_color + (0 — флаг, 1 — щит); "
+                            "цвет 0…7 — игроки, последний — нейтральный; "
+                            "звезда — последняя клетка",
                    "anchor": "bottom-center",
                    "source": "heroes.thelazy.net Vwsymbol.png "
                              "(кадры VwSymbol.def)"},
@@ -1425,6 +1401,7 @@ def main(argv=None):
                 os.path.join(DATA, "object_sprites.json"),
                 os.path.join(DATA, "flags.png"),
                 os.path.join(DATA, "flags.json"),
+                os.path.join(DATA, "flag_masks.json"),
                 os.path.join(DATA, "vwsymbol.png"),
                 os.path.join(DATA, "vwsymbol.json"),
                 os.path.join(DATA, "vwmarks.png"),
