@@ -1,0 +1,10 @@
+{
+ "corner": 20,
+ "border": 14,
+ "tint": 0.72,
+ "frame": "frame.png",
+ "fill": "fill.png",
+ "index": "9-slice: угол corner×corner, полоса border; центр — тайлинг fill",
+ "tint_index": "яркость центра относительно исходной текстуры",
+ "source": "heroes.thelazy.net Extracted/UI/Back: Recq320.png, Diboxbck.png"
+}

@@ -1336,7 +1336,52 @@ def build_hero_ui(raw):
     return "окно героя: фон и иконки навыков"
 
 
-STEPS = (("artifacts", build_art_icons),
+POPUP_UI_CORNER = 20
+POPUP_UI_BORDER = 14
+POPUP_UI_TINT = 0.72
+
+
+def build_popup_ui(raw):
+    """Подложка попапов: рамка 9-slice и кожаная текстура внутри.
+
+    Обе картинки — с вики, страница `Extracted/UI/Back` (в
+    `Extracted/Sprites` рамок нет вообще). `Recq320.png` (320×320) — игровая
+    рамка диалога: угол с золотым орнаментом на синей полосе 20×20, сама
+    полоса 14 px, края однородные (их можно тянуть и тайлить).
+    `Diboxbck.png` (256×256) — кожа из диалогового окна, бесшовная: разрыв
+    на стыке 7.0 при среднем шаге текстуры 6.9, так что тайлинг не даёт
+    видимого шва. Центр при отрисовке затемняется до тона рамки
+    (`popup_canvas.fill_image`), а не здесь: файл — исходная текстура.
+    """
+    dst = os.path.join(DATA, "popup_ui")
+    frame_path = os.path.join(raw, "Recq320.png")
+    fill_path = os.path.join(raw, "Diboxbck.png")
+    for path in (frame_path, fill_path):
+        if not os.path.exists(path):
+            raise SystemExit("нет файла подложки: %s" % path)
+    frame = Image.open(frame_path).convert("RGBA")
+    fill = Image.open(fill_path).convert("RGBA")
+    save(frame, os.path.join(dst, "frame.png"))
+    save(fill, os.path.join(dst, "fill.png"))
+    with open(os.path.join(dst, "popup_ui.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({
+            "corner": POPUP_UI_CORNER,
+            "border": POPUP_UI_BORDER,
+            "tint": POPUP_UI_TINT,
+            "frame": "frame.png",
+            "fill": "fill.png",
+            "index": "9-slice: угол corner×corner, полоса border; центр — тайлинг fill",
+            "tint_index": "яркость центра относительно исходной текстуры",
+            "source": "heroes.thelazy.net Extracted/UI/Back: Recq320.png, Diboxbck.png",
+        }, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+    return "подложка попапа: рамка %d×%d, кожа %d×%d" % (
+        frame.width, frame.height, fill.width, fill.height)
+
+
+STEPS = (("popup_ui", build_popup_ui),
+         ("artifacts", build_art_icons),
          ("units_portraits", build_units_portraits),
          ("units_map", build_units_map),
          ("hero_portraits", build_hero_portraits),
@@ -1350,7 +1395,8 @@ STEPS = (("artifacts", build_art_icons),
          ("flags", build_flags),
          ("vwsymbol", build_vwsymbol),
          ("vwmarks", build_vwmarks))
-STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портреты существ",
+STEP_TITLES = {"popup_ui": "подложка попапа",
+               "artifacts": "артефакты", "units_portraits": "портреты существ",
                "units_map": "существа на карте",
                "hero_portraits": "портреты героев",
                "spell_scroll": "свитки с заклинанием",
@@ -1381,7 +1427,10 @@ def main(argv=None):
                          "пару иконок, а полной выгрузки вики под рукой нет")
     args = ap.parse_args(argv)
     if args.check:
-        need = [os.path.join(DATA, "art_icons"),
+        need = [os.path.join(DATA, "popup_ui", "frame.png"),
+                os.path.join(DATA, "popup_ui", "fill.png"),
+                os.path.join(DATA, "popup_ui", "popup_ui.json"),
+                os.path.join(DATA, "art_icons"),
                 os.path.join(DATA, "units_portraits.png"),
                 os.path.join(DATA, "units_map.png"),
                 os.path.join(DATA, "units_map.json"),
