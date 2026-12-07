@@ -84,8 +84,17 @@ def normalized(cell):
     return cell
 
 
+def near(colour, seed):
+    """Тот же цвет: полотно в спрайтах залито одним цветом, без градиента.
+
+    Сравнение идёт с цветом «зерна» области, а не с соседом: иначе заливка
+    утянула бы область в соседний цвет.
+    """
+    return colour == seed
+
+
 def flat_comps(cell, min_area=25, max_area=400):
-    """4-связные области одного цвета, не выходящие на край клетки.
+    """4-связные области близких цветов, не выходящие на край клетки.
 
     «Не выходят на край» — значит заперты в спрайте: снаружи фон прозрачный,
     и всё, что с ним связано, краем не считается. Полотно — как раз такая
@@ -114,7 +123,7 @@ def flat_comps(cell, min_area=25, max_area=400):
                 for nx, ny in ((cx + 1, cy), (cx - 1, cy),
                                (cx, cy + 1), (cx, cy - 1)):
                     if (0 <= nx < w and 0 <= ny < h and not seen[ny][nx]
-                            and px[nx, ny] == colour):
+                            and near(px[nx, ny], colour)):
                         seen[ny][nx] = True
                         queue.append((nx, ny))
             if not edge and min_area <= len(pts) <= max_area:
@@ -168,13 +177,18 @@ def border_dark(cell, pts):
 
 
 def pole_ok(cell, pts):
-    """Сбоку от полотна — древко: непрозрачная полоса во всю его высоту."""
+    """Сбоку от полотна — древко: непрозрачная полоса во всю его высоту.
+
+    Полотно смотрит от древка наружу, поэтому древко бывает и справа
+    (клин влево), и слева (клин вправо — так нарисованы вторые флаги городов
+    и часть шахт); проверяются обе стороны.
+    """
     px = cell.load()
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
-    x1, y0, y1 = max(xs), min(ys), max(ys)
-    for x in (x1, x1 + 1, x1 + 2):
-        if x >= cell.width:
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    for x in (x0 - 3, x0 - 2, x0 - 1, x1 + 1, x1 + 2, x1 + 3):
+        if not 0 <= x < cell.width:
             continue
         if all(px[x, y][3] >= 200 for y in range(y0, y1 + 1)):
             return True
