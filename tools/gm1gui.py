@@ -24,7 +24,10 @@
     включения проигрывания;
   * **колесо** над картой — зум относительно курсора, **перетаскивание** —
     пан, **двойной клик** — назад к 1:1. Приближается только карта: панель
-    с датой и графиками стоит на месте;
+    с датой и графиками стоит на месте. Карта на зуме рисуется заново
+    в масштабе зума (а не растягивается из кадра), причём сразу и с запасом
+    вокруг видимой части: перетаскивание — это сдвиг готовой картинки,
+    поэтому при пане ничего не перерисовывается и не мигает;
   * снизу тонкая полоса: «день N / M», **кликабельная** полоса дней (клик —
     перемотка на этот день), состояние, клавиши. Подписи клавиш в полосе —
     ссылки (`h`, `l`, `g`, `G`, `b`, `o`, `a`, `m`), поэтому всем
@@ -81,6 +84,10 @@ DIM = gm1anim.DIM_TEXT
 BAR_H = 28
 CHART_HIT_R = 7        # px кадра: насколько близко к точке графика считается наведение
 HINT_LINK_COLOR = "#8ab4e8"
+# Запас вокруг видимой части карты при рендере в масштабе зума (доля
+# видимой части в каждую сторону). Пана в это время не видно: карта уже
+# нарисована, и сдвиг — это сдвиг готовой картинки, а не перерисовка.
+VIEW_MARGIN = 0.25
 
 # Сколько кадров в секунду перерисовывать и с какой скоростью едут герои.
 # `--fps` теперь именно кадры: день состоит из шагов, а не из одного кадра.
@@ -567,9 +574,16 @@ def object_popup(obj, prev=None):
 
 
 def dwelling_popup(dwelling):
-    """Подсказка жилища: существо, уровень, владелец."""
+    """Подсказка жилища: существо, уровень, сколько можно нанять, владелец.
+
+    `hire` — сколько существ ждёт найма (`creature_counts` записи жилища из
+    `object_properties`): в игре эта цифра растёт каждую неделю, и именно её
+    видно в окне жилища. В подсказке она нужна у любого жилища — и у
+    захваченного, и у нейтрального: заходить за существами можно и в чужое.
+    """
     name = dwelling.get("creature_name")
     level = dwelling.get("creature_level")
+    hire = dwelling.get("available")
     if name and level:
         text = "жилище: %s (уровень %d) · владелец: %s" % (
             name, level, owner_name(dwelling["owner"]))
@@ -578,7 +592,10 @@ def dwelling_popup(dwelling):
                                               owner_name(dwelling["owner"]))
     else:
         text = "жилище · владелец: %s" % owner_name(dwelling["owner"])
-    return Popup().add(seg(text))
+    popup = Popup().add(seg(text))
+    if hire:
+        popup.add(seg("доступно для найма: %d" % hire))
+    return popup
 
 
 # ---------------------------------------------------------------------------
@@ -682,12 +699,8 @@ class PlayerView(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         # приближенная карта: картинки видимой части в масштабе зума
-        self._view = []                  # [(QImage, QRectF)]
+        self._view = []                  # [(уровень, ix, cx, cy, cols, rows, QImage)]
         self._view_ready = None          # ключ вида, для которого они собраны
-        self._view_timer = QTimer(self)
-        self._view_timer.setSingleShot(True)
-        self._view_timer.setInterval(70)      # не рендерить на каждый шаг колеса
-        self._view_timer.timeout.connect(self._render_view)
         self._refit_timer = QTimer(self)
         self._refit_timer.setSingleShot(True)
         self._refit_timer.setInterval(120)          # не пересобирать Anim на каждый пиксель drag
@@ -751,6 +764,19 @@ class PlayerView(QWidget):
         fh += fh % 2
         return fw, fh
 
+    def _view_factor(self, scale):
+        """Во сколько раз кадр уменьшается при показе (1.0 — как есть).
+
+        Та же арифметика, что в `_draw_frame`: кадр сжимается только тогда,
+        когда в окно не влезает целиком. От этого зависит, рисовать ли
+        спрайты или значки (`gm1anim.Anim.small`): при масштабе кадра 10 в
+        окне на клетку приходится 8.6 px, и спрайты в четыре клетки
+        превращают карту в кашу.
+        """
+        fw, fh = self._frame_size(scale)
+        return min(1.0, self.width() / float(fw),
+                   self.height() / float(fh))
+
     def _best_scale(self, box_w, box_h):
         """Крупнейший масштаб, который заполняет окно.
 
@@ -789,13 +815,16 @@ class PlayerView(QWidget):
         self.anim = gm1anim.Anim(self.days, scale=scale, level=self.level_opt,
                                  fps=self.fps, panel_w=self._panel_w(scale),
                                  speed=self.speed, hold=self.hold,
-                                 show=self.show)
+                                 show=self.show,
+                                 view_factor=self._view_factor(scale))
         self._qimg = None
         self._qimg_pos = None
         self._hot = []
         self._hot_pos = None
         self._hover = None
         self._chart_hover = None
+        self._view = []                  # куски карты в масштабе зума
+        self._view_ready = None
         self._hide_hero_window()        # кадр пересобран — герой уже не тот
         self._clamp_pan()
         self.update()
@@ -867,27 +896,42 @@ class PlayerView(QWidget):
                           img,
                           QRectF(0, self.anim.header_h,
                                  self.anim.map_w, self.anim.map_h))
-        # поверх растянутого кадра — карта, нарисованная ЗАНОВО в масштабе
-        # зума: иначе на 8× каждая клетка — это 8 одинаковых пикселей, и
-        # спрайт существа — те же 16 огромных квадратов, что и до зума
+        # поверх кадра — карта, нарисованная в масштабе зума: растянутых
+        # пикселей не видно, каждая клетка и каждый спрайт нарисованы заново
+        # с тем же числом пикселей на клетку, с каким показываются
         self._draw_zoom_view(painter, rect)
         painter.restore()
 
     # --- приближенная карта -------------------------------------------------
     def _view_key(self):
-        """Ключ текущего вида: всё, от чего зависит приближенная карта."""
+        """Ключ текущего вида: всё, от чего зависит нарисованная карта.
+
+        Пана здесь намеренно нет: содержимое карты от него не зависит,
+        сдвиг делается по готовой картинке. Иначе перетаскивание каждый
+        раз сбрасывало бы её — это и было то самое «мигание».
+        """
         if self.anim is None:
             return None
         return (round(float(self.pos), 6), round(float(self.zoom), 4),
-                round(float(self.pan.x()), 1), round(float(self.pan.y()), 1),
                 self.width(), self.height(), self.level_opt,
                 tuple(sorted(self.show)), self.anim.scale, id(self.anim))
 
-    def _view_boxes(self):
-        """Что просить у `Anim.map_view`: [(уровень, клетки, куда рисовать)].
+    def _view_frame_rect(self):
+        """Видимый кусок карты в пикселях кадра (что сейчас в окне)."""
+        rect = self._map_rect()
+        sx, sy = self._map_scale()
+        if sx <= 0 or sy <= 0:
+            return QRectF()
+        return QRectF(self.pan.x() / sx, self.pan.y() / sy,
+                      rect.width() / sx, rect.height() / sy)
 
-        Считается по той же трансформации, что и растянутый кадр, поэтому
-        приближенная карта ложится пиксель в пиксель на своё место.
+    def _view_boxes(self):
+        """Что просить у `Anim.map_view`: [(уровень, клетки, ширина, высота)].
+
+        Куски берутся с запасом (`VIEW_MARGIN` видимой части в каждую
+        сторону): пан — это сдвиг уже нарисованной карты, а не повод
+        перерисовывать её. Пока видимый кусок остаётся внутри нарисованного,
+        карта на экране не меняется ни на пиксель — и мигать нечем.
         """
         rect = self._map_rect()
         if self.anim is None or self.zoom <= 1.0 or rect.width() <= 0:
@@ -895,62 +939,97 @@ class PlayerView(QWidget):
         sx, sy = self._map_scale()         # экранных пикселей на пиксель кадра
         s = float(self.anim.scale)
         w = self.anim.w
-        # видимый кусок карты в пикселях кадра, с запасом в одну клетку
-        fx0, fy0 = self.pan.x() / sx, self.pan.y() / sy
-        fx1 = (self.pan.x() + rect.width()) / sx
-        fy1 = (self.pan.y() + rect.height()) / sy
-        cy = int(math.floor(fy0 / s)) - 1
-        rows = int(math.ceil(fy1 / s)) + 2 - cy
-        # видимые клетки в координатах карты: уровни идут колонками,
+        view = self._view_frame_rect()
+        # запас в целых клетках — по видимой части
+        mx = int(math.ceil(view.width() / s * VIEW_MARGIN)) + 1
+        my = int(math.ceil(view.height() / s * VIEW_MARGIN)) + 1
+        cy = int(math.floor(view.y() / s)) - my
+        rows = int(math.ceil((view.y() + view.height()) / s)) + my - cy
+        # клетки в координатах карты: уровни идут колонками,
         # [i*w, (i+1)*w) — колонка уровня i
-        c0 = int(math.floor(fx0 / s)) - 1
-        c1 = int(math.ceil(fx1 / s)) + 1
+        c0 = int(math.floor(view.x() / s)) - mx
+        c1 = int(math.ceil((view.x() + view.width()) / s)) + mx
         boxes = []
         for i, lvl in enumerate(self.anim.shown):
             lo, hi = max(c0, i * w), min(c1, (i + 1) * w)
             if hi <= lo:
                 continue
-            dest = QRectF(rect.x() - self.pan.x() + lo * s * sx,
-                          rect.y() - self.pan.y() + cy * s * sy,
-                          (hi - lo) * s * sx, rows * s * sy)
-            boxes.append((lvl, lo - i * w, cy, hi - lo, rows, dest))
+            boxes.append((lvl, lo - i * w, cy, hi - lo, rows))
         return boxes
 
+    def _view_span(self):
+        """Прямоугольник нарисованной карты в пикселях кадра (без учёта пана)."""
+        if not self._view:
+            return QRectF()
+        s = float(self.anim.scale)
+        xs, ys, xe, ye = [], [], [], []
+        for _lvl, ix, cx, cy, cols, rows, _img in self._view:
+            xs.append((ix + cx) * s)
+            xe.append((ix + cx + cols) * s)
+            ys.append(cy * s)
+            ye.append((cy + rows) * s)
+        return QRectF(min(xs), min(ys), max(xe) - min(xs), max(ye) - min(ys))
+
+    def _view_covers(self):
+        """Нарисованного куска хватает, чтобы показать текущий вид?"""
+        if not self._view or self._view_ready != self._view_key():
+            return False
+        need = self._view_frame_rect()
+        span = self._view_span()
+        return (span.left() <= need.left() and span.top() <= need.top()
+                and span.right() >= need.right()
+                and span.bottom() >= need.bottom())
+
     def _render_view(self):
-        """Нарисовать видимую часть карты в масштабе зума (по таймеру)."""
+        """Нарисовать карту в масштабе зума (сразу, без отложенного таймера).
+
+        Рисуется всегда в том масштабе, с каким карта сейчас показывается:
+        растянутого кадра в качестве «пока не готово» больше нет — именно
+        из-за него при любом пане все спрайты перерисовывались в низком
+        разрешении. Пана в ключе нет: сдвиг карты использует уже нарисованное
+        (см. `_view_boxes`), перерисовка — только когда видимый кусок вышел
+        за нарисованный запас или поменялся зум/день/слои.
+        """
         if self.anim is None or self.zoom <= 1.0:
             self._view = []
             self._view_ready = None
-            self.update()
             return
-        key = self._view_key()
         scale_z = max(1, int(round(self.anim.scale * self.zoom)))
         scene = self.anim.scene_at(self.pos)
         day_no = self.anim.day_number(self.pos)
         out = []
-        for lvl, cx, cy, cols, rows, dest in self._view_boxes():
+        for lvl, cx, cy, cols, rows in self._view_boxes():
             img = self.anim.map_view(scene, lvl, scale_z, cx, cy, cols, rows,
                                      day_no)
-            out.append((pil_to_qimage(img), dest))
+            i = self.anim.shown.index(lvl)
+            out.append((lvl, i * self.anim.w, cx, cy, cols, rows,
+                        pil_to_qimage(img)))
         self._view = out
-        self._view_ready = key
-        self.update()
+        self._view_ready = self._view_key()
 
     def _draw_zoom_view(self, painter, rect):
-        """Заменить растянутую карту на нарисованную в масштабе зума."""
+        """Карта в масштабе зума — вместо растянутого кадра."""
         if self.zoom <= 1.0:
             return
-        key = self._view_key()
-        if self._view_ready != key:
-            # пока рендер не готов — видна растянутая карта; запускаем его
-            # с задержкой, чтобы колесо мыши не тормозило на каждом шаге
-            if not self._view_timer.isActive():
-                self._view_timer.start()
+        if not self._view_covers():
+            self._render_view()
+        if not self._view:
             return
+        sx, sy = self._map_scale()
+        s = float(self.anim.scale)
         painter.save()
-        painter.setClipRect(rect)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-        for img, dest in self._view:
+        # только по самой карте: за её краем (например, справа от последней
+        # колонки уровня) виден не чёрный запас рендера, а панель
+        painter.setClipRect(rect.intersected(QRectF(
+            rect.x() - self.pan.x(),
+            rect.y() - self.pan.y(),
+            self.anim.map_w * sx, self.anim.map_h * sy)))
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                              self._factor < 1.0)
+        for _lvl, ix, cx, cy, cols, rows, img in self._view:
+            dest = QRectF(rect.x() - self.pan.x() + (ix + cx) * s * sx,
+                          rect.y() - self.pan.y() + cy * s * sy,
+                          cols * s * sx, rows * s * sy)
             painter.drawImage(dest, img)
         painter.restore()
 
@@ -1121,7 +1200,8 @@ class PlayerView(QWidget):
 
         sprite_k = s / float(gm1anim.MAP_TILE)
         # мелкий масштаб: в кадре те же значки, что вычисляет `_draw_map`
-        marker_small = gm1anim.small_scale(s)
+        # (критерий общий — по пикселям на клетку НА ЭКРАНЕ, см. `Anim.small`)
+        marker_small = self.anim.small(s)
         flag_h = gm1anim.flag_height(s)
 
         def add(kind, shape, rect, popup, data=None, prev=None):
@@ -1184,7 +1264,10 @@ class PlayerView(QWidget):
                 if mine_spr is not None:
                     rect = sprite_rect(ox, m["x"], m["y"], mine_spr)
                     # флаг висит над спрайтом — включаем его в горячую зону
-                    rect = rect.adjusted(-flag_h // 2, -flag_h, flag_h // 2, 0)
+                    # (пока флаги рисуются: см. `gm1anim.FLAGS_ENABLED`)
+                    if gm1anim.FLAGS_ENABLED:
+                        rect = rect.adjusted(-flag_h // 2, -flag_h,
+                                             flag_h // 2, 0)
                     add("mine", "rect", rect,
                         mine_popup(m, prev_mines.get(_key3(m))))
                     continue

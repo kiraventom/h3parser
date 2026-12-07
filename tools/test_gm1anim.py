@@ -33,6 +33,8 @@ sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 import gm1map                                                     # noqa: E402
 
+from PIL import Image, ImageDraw                                  # noqa: E402
+
 # каталоги можно переопределить окружением (GM1_SAVES_OLD / GM1_SAVES_NEW),
 # иначе берутся рабочие пути автора
 WORK = (os.environ.get("GM1_ANIM_WORK")
@@ -556,13 +558,29 @@ def run_corpus(label, saves_dir):
           "мимо: %s, якорей шахт %d" % (bad[:3], len(mine_anch)))
 
     big_frame = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
-    check("[%s] 3h5. без спрайтов шахт — прежний кружок, без флагов — без них"
+    check("[%s] 3h5. без спрайтов шахт — прежний кружок, флаги выключены"
           % tag,
           hashlib.md5(no_mines.tobytes()).hexdigest()
           != hashlib.md5(big_frame.tobytes()).hexdigest()
+          and not gm1anim.FLAGS_ENABLED
           and hashlib.md5(no_flags.tobytes()).hexdigest()
+          == hashlib.md5(big_frame.tobytes()).hexdigest(),
+          "без шахт кадр другой; флаги выключены, поэтому подмена флага на None"
+          " кадр не меняет")
+
+    # 3h5b. при включённых флагах кадр снова другой — переключатель живой
+    saved_flag = gm1anim.FLAGS_ENABLED
+    try:
+        gm1anim.FLAGS_ENABLED = True
+        gm1anim._SPRITES.clear()
+        flagged = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
+    finally:
+        gm1anim.FLAGS_ENABLED = saved_flag
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h5b. FLAGS_ENABLED = True возвращает флаги" % tag,
+          hashlib.md5(flagged.tobytes()).hexdigest()
           != hashlib.md5(big_frame.tobytes()).hexdigest(),
-          "оба кадра отличаются от полного")
+          "кадр с флагами отличается от кадра без них")
 
     # 3h13. Рамка подсветки и горячая зона — по видимому содержимому спрайта,
     # а не по клетке таблицы: у городов, жилищ и сокровищниц клетка одна на
@@ -653,6 +671,71 @@ def run_corpus(label, saves_dir):
           and small_with.tobytes() == small_without.tobytes(),
           "отрядов с числом %d, крупный кадр меняется, мелкий — нет"
           % len(counts))
+
+    # 3h18. мельче 10 px на клетку считается ПО ЭКРАНУ: если кадр сжимается
+    # при показе (`view_factor`), спрайты заменяются значками, и числа
+    # существ прячутся. Иначе в окне на весь экран карта 108×108 рисуется
+    # 10 px на клетку и показывается 8.6 — спрайты жилищ закрывают всё.
+    eff_big = gm1anim.Anim(days, scale=BIG).frame(0)
+    eff_anim = gm1anim.Anim(days, scale=BIG, view_factor=0.5)
+    eff_small = eff_anim.frame(0)
+    crit = (not gm1anim.Anim(days, scale=BIG).small(BIG)
+            and gm1anim.Anim(days, scale=BIG, view_factor=0.5).small(BIG)
+            and big_frame.width == eff_big.width)
+    saved_count2 = gm1anim.Anim._paste_count
+    try:
+        gm1anim.Anim._paste_count = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        eff_no_count = gm1anim.Anim(days, scale=BIG,
+                                    view_factor=0.5).frame(0)
+        gm1anim._SPRITES.clear()
+    finally:
+        gm1anim.Anim._paste_count = staticmethod(saved_count2)
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h18. мелкий масштаб — по пикселям на клетку на экране" % tag,
+          crit and eff_small.tobytes() != eff_big.tobytes()
+          and eff_no_count.tobytes() == eff_small.tobytes(),
+          "view_factor 0.5: значки вместо спрайтов, числа уже скрыты")
+
+    # 3h19. у всех жилищ, которые встречаются в сейвах, есть спрайт: добавлены
+    # логова василиска (`avgbasl0`), голема (`avggolm0`, тип объекта 20) и
+    # элементалей воздуха (`avgelem0`, тоже тип 20)
+    new_defs = ("avgbasl0", "avggolm0", "avgelem0")
+    no_sprite = [d for d in new_defs
+                 if gm1anim.dwelling_map_sprite(d + ".def", 0.5) is None]
+    table = gm1anim.dwelling_sprites()
+    no_anchor = [d for d in new_defs if not gm1anim.flag_anchors(
+        "dwelling_sprites").get(d)]
+    check("[%s] 3h19. жилища василиска, голема и элементалей — спрайтами" % tag,
+          20 in gm1anim.DWELLING_OBJECTS and not no_sprite
+          and not no_anchor and len(table) >= 77,
+          "нет спрайта: %s, нет якоря: %s, жилищ в таблице %d"
+          % (no_sprite, no_anchor, len(table)))
+
+    # 3h20. строка ресурсов занимает всю ширину панели (как графики под ней),
+    # а не жмётся в левый край, и цифры при этом крупнее прежних 12 px
+    res_anim = gm1anim.Anim(days, scale=BIG, panel_w=560)
+    res_scene = res_anim.scene_at(float(len(days) - 1))
+    res_img = Image.new("RGB", (res_anim.panel_w, 400), gm1anim.PANEL_BG)
+    res_draw = ImageDraw.Draw(res_img)
+    res_width = res_anim.panel_w - 16
+    res_y1 = res_anim._draw_resources(res_img, res_draw, 8, 10, res_width,
+                                     res_scene)
+    res_px = res_img.load()
+    text_rgb = tuple(gm1anim.TEXT)
+    right = 0
+    for x in range(res_img.width - 1, 0, -1):
+        if any(res_px[x, y] == text_rgb for y in range(10, res_y1)):
+            right = x
+            break
+    res_rows = [p for p in range(len(res_scene.get("res_per") or []))
+                if any(res_scene["res_per"][p])]
+    step = (res_y1 - 10 - 13) / float(max(1, len(res_rows)))
+    check("[%s] 3h20. строка ресурсов — во всю ширину панели" % tag,
+          bool(res_rows) and right >= res_img.width * 0.95
+          and step >= 20,
+          "правый край %d из %d, шаг строки %.0f px, цветов %d"
+          % (right, res_img.width, step, len(res_rows)))
 
     # 3i. свиток заклинания рисуется с заклинанием, которое в нём лежит
     # (в выгрузке вики такой иконки нет — берём спрайт заклинания из Spellbon)

@@ -1292,6 +1292,19 @@ def test_popup_diff():
           popup.text == "древо знаний\nуровень даётся за: 10 самоцветов",
           popup.text)
 
+    # --- жилище: сколько существ ждёт найма, как в окне жилища в игре
+    dwell = {"creature_name": "Stone Golem", "creature_level": 3,
+             "owner": 255, "available": 2}
+    popup = gm1gui.dwelling_popup(dwell)
+    check("подсказки: у жилища видно, сколько существ доступно для найма",
+          popup.text == "жилище: Stone Golem (уровень 3) · владелец: "
+          "нейтральный\nдоступно для найма: 2", popup.text)
+    popup = gm1gui.dwelling_popup({"creature_name": "Stone Golem",
+                                   "creature_level": 3, "owner": 0,
+                                   "available": 0})
+    check("подсказки: пустой запас не рисуется строкой",
+          "доступно" not in popup.text, popup.text)
+
 
 def test_live_diff(label, folder):
     """На реальных сейвах: изменения с прошлого дня видны в подсказках."""
@@ -1410,15 +1423,42 @@ def test_zoom(label, folder):
     scale_z = max(1, int(round(player.anim.scale * player.zoom)))
     view_ok = view_ready and player._view
     if view_ok:
-        img, dest = player._view[0]
+        lvl, ix, cx, cy, cols, rows, img = player._view[0]
         # картинка вида — в масштабе зума, то есть на клетку scale_z пикселей
-        boxes = player._view_boxes()
-        view_ok = (boxes and img.height() == boxes[0][4] * scale_z
-                   and abs(dest.width() - boxes[0][3] * player.anim.scale
-                           * player._map_scale()[0]) <= 1.5)
+        view_ok = (img.width() == cols * scale_z
+                   and img.height() == rows * scale_z)
     check("%s: зум рисует карту в масштабе зума, а не растягивает кадр"
           % label, bool(view_ok),
           "кадров вида %d, масштаб зума %d" % (len(player._view), scale_z))
+
+    # 3b. карта нарисована заново сразу (синхронно) и с запасом под пан:
+    #     перетаскивание не перерисовывает её — именно из-за перерисовки на
+    #     каждый пан карта и мигала низким разрешением.
+    span = player._view_span()
+    need = player._view_frame_rect()
+    view3b = bool(player._view and player._view_covers())
+    if view3b:
+        lvl, ix, cx, cy, cols, rows, img = player._view[0]
+        view3b = (img.width() == cols * scale_z
+                  and img.height() == rows * scale_z
+                  and span.width() > need.width()
+                  and span.height() > need.height())
+    check("%s: карта в масштабе зума нарисована сразу и с запасом под пан"
+          % label, view3b,
+          "кадров %d, вид %s, запас %s"
+          % (len(player._view), need.toRect(), span.toRect()))
+
+    before_ids = [id(item[-1]) for item in player._view]
+    step = player._map_rect().width() * 0.05
+    player.pan = QPointF(player.pan.x() + step, player.pan.y())
+    player._clamp_pan()
+    player.repaint()
+    pump(0.2)
+    after_ids = [id(item[-1]) for item in player._view]
+    check("%s: пан не перерисовывает карту (тот же рендер)" % label,
+          bool(before_ids) and before_ids == after_ids
+          and player._view_covers(),
+          "до %s, после %s" % (before_ids, after_ids))
 
     # 4. на двухуровневой карте каждый уровень рисуется в своей колонке:
     #    клетки берутся из колонки уровня, а не из общего диапазона
@@ -1433,13 +1473,15 @@ def test_zoom(label, folder):
         sx = player._map_scale()[0]
         rect = player._map_rect()
         inside = []
-        for lvl, cx, cy, cols, rows, dest in player._view_boxes():
+        for lvl, cx, cy, cols, rows in player._view_boxes():
             i = player.anim.shown.index(lvl)
             left = rect.x() - player.pan.x() + i * player.anim.w * s * sx
             right = left + player.anim.w * s * sx
+            dest_x = (rect.x() - player.pan.x()
+                      + (i * player.anim.w + cx) * s * sx)
             ok = (0 <= cx and cx + cols <= player.anim.w
-                  and dest.x() >= left - 1.5
-                  and dest.x() + dest.width() <= right + 1.5)
+                  and dest_x >= left - 1.5
+                  and dest_x + cols * s * sx <= right + 1.5)
             inside.append((lvl, ok))
         check("%s: на стыке уровней каждый уровень в своей колонке" % label,
               bool(inside) and all(ok for _lvl, ok in inside),
