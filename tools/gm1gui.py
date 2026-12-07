@@ -496,13 +496,74 @@ def mine_popup(mine, prev=None):
 
 OBJECT_KIND_WORDS = {"bank": "сокровищница", "utopia": "утопия драконов",
                      "booster": "качалка"}
+# Объекты, у которых имя в `object_sprites.json` — уже готовое название:
+# подставлять «качалка: университет» к ним не надо.
+SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw"}
 
 
-def object_popup(obj):
-    """Подсказка важного объекта: что это (сокровищница, утопия, качалка)."""
+def reward_words(bank):
+    """Строка награды банка: ресурсы, существа и артефакты — по-русски.
+
+    В сейве награда лежит числами (`i32[7]` ресурсов, существо с количеством
+    и список id артефактов) — здесь она собирается в тот же текст, что в игре:
+    «6 серы, 3000 золота, 8 циклопов, артефакты: Меч Армагеддона».
+    """
+    parts = []
+    for item in bank.get("resources") or ():
+        word = gm1anim.RESOURCE_WORDS.get(item.get("resource"),
+                                          item.get("resource"))
+        if parts:
+            parts.append(seg(", "))
+        parts.append(seg("%d %s" % (item.get("count") or 0, word)))
+    creature = bank.get("creature_reward")
+    if creature and creature.get("count"):
+        if parts:
+            parts.append(seg(", "))
+        parts.append(seg("%d %s" % (creature["count"], creature.get("name"))))
+    return parts
+
+
+def object_popup(obj, prev=None):
+    """Подсказка важного объекта: что это и что внутри.
+
+    У сокровищницы — уровень (по составу охраны), охрана и награда;
+    у утопии драконов — артефакты, которые в ней лежат; у университета —
+    навыки, которые он предлагает; у древа знаний — чем платить за уровень.
+    Уровень разграбленного банка берётся из прошлого дня: в сейве от уровня
+    остаётся только размер охраны, а у разграбленного он обнулён.
+    """
     kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
-    name = obj.get("name") or obj.get("name_en") or obj.get("def") or "?"
-    return Popup().add(seg("%s: %s" % (kind, name)))
+    name = (obj.get("name") or obj.get("bank_type") or obj.get("name_en")
+            or obj.get("def") or "?")
+    bank = dict(obj.get("bank") or {})
+    if bank.get("level") is None and prev is not None:
+        bank["level"] = (prev.get("bank") or {}).get("level")
+    # У университета и древа знаний название объекта и есть его имя —
+    # «качалка: университет» или «качалка: древо знаний» читается хуже.
+    if obj.get("def") in SELF_NAMED_OBJECTS:
+        line = [seg(name)]
+    else:
+        line = [seg("%s: %s" % (kind, name))]
+    if bank.get("level"):
+        line.append(seg(" · уровень %d" % bank["level"]))
+    if bank.get("cleared"):
+        line.append(seg(" · разграблена"))
+    popup = Popup().add(*line)
+    if bank.get("guards"):
+        popup.extend(stack_lines("охрана: ", bank["guards"], None))
+        popup.append_last(seg(" (сила %d)" % bank.get("guards_ai")))
+    reward = reward_words(bank)
+    if reward:
+        popup.add(seg("награда: "), *reward)
+    artifacts = bank.get("artifacts") or []
+    if artifacts:
+        popup.extend(stacked("артефакты: ", [a.get("name") for a in artifacts]))
+    skills = obj.get("skills") or []
+    if skills:
+        popup.extend(stacked("навыки: ", [s.get("name") for s in skills]))
+    if obj.get("tree_cost"):
+        popup.add(seg("уровень даётся за: %s" % obj["tree_cost"]))
+    return popup
 
 
 def dwelling_popup(dwelling):
@@ -1018,6 +1079,8 @@ class PlayerView(QWidget):
                       if prev_day_objects is not None else {})
         prev_mines = ({_key3(t): t for t in prev_day_objects["mines"]}
                       if prev_day_objects is not None else {})
+        prev_objects = ({_key3(o): o for o in prev_day_objects["objects"]}
+                        if prev_day_objects is not None else {})
         s = self.anim.scale
         w = self.anim.w
         hh = self.anim.header_h
@@ -1139,7 +1202,8 @@ class PlayerView(QWidget):
                         if obj_spr is not None
                         else dot_rect(ox, o["x"], o["y"],
                                       gm1anim.marker_radius("object", s)))
-                add("object", "rect", rect, object_popup(o))
+                add("object", "rect", rect,
+                    object_popup(o, prev_objects.get(_key3(o))))
             for d in day["dwellings"]:
                 if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                     continue

@@ -1227,6 +1227,71 @@ def test_popup_diff():
           and gm1gui.GONE_COLOR in popup.html,
           popup.html)
 
+    # --- содержимое важных объектов: банк, утопия, университет, древо знаний
+    guards = [{"name": "Medusa", "count": 6} for _ in range(5)]
+    bank = {"kind": "bank", "name": "кладовые медуз", "level": 2,
+            "bank": {"level": 2, "cleared": False, "guards_ai": 5040,
+                     "guards": guards, "guards_total": 30,
+                     "resources": [{"resource": "sulfur", "count": 6},
+                                   {"resource": "gold", "count": 3000}],
+                     "creature_reward": None, "artifacts": []}}
+    popup = gm1gui.object_popup(bank)
+    check("подсказки: у сокровищницы уровень, охрана и награда",
+          popup.text.startswith("сокровищница: кладовые медуз · уровень 2")
+          and "6 Medusa" in popup.text
+          and "сила 5040" in popup.text
+          and "6 серы" in popup.text and "3000 золота" in popup.text,
+          popup.text)
+
+    utopia = {"kind": "utopia", "name": "утопия драконов", "level": 3,
+              "bank": {"level": 3, "cleared": False, "guards_ai": 1,
+                       "guards": [{"name": "Green Dragon", "count": 8}],
+                       "guards_total": 8,
+                       "resources": [{"resource": "gold", "count": 40000}],
+                       "creature_reward": None,
+                       "artifacts": [{"id": 1, "name": "Titan's Gladius"},
+                                     {"id": 2, "name": "Tome of Water"}]}}
+    popup = gm1gui.object_popup(utopia)
+    check("подсказки: у утопии драконов видно её артефакты",
+          "уровень 3" in popup.text
+          and "артефакты: Titan's Gladius, Tome of Water" in popup.text,
+          popup.text)
+
+    # У разграбленного банка охраны в сейве нет — уровень берётся из прошлого дня
+    looted = {"kind": "bank", "name": "нага-банк", "level": None,
+              "cleared": True,
+              "bank": {"level": None, "cleared": True, "guards": [],
+                       "guards_total": 0, "guards_ai": 0,
+                       "resources": [{"resource": "gold", "count": 8000}],
+                       "creature_reward": None,
+                       "artifacts": [{"id": 7, "name": "Orb"}]}}
+    prev_bank = {"bank": {"level": 4}}
+    popup = gm1gui.object_popup(looted)
+    popup_prev = gm1gui.object_popup(looted, prev_bank)
+    check("подсказки: разграбленная сокровищница — уровень из прошлого дня",
+          "уровень" not in popup.text and "разграблена" in popup.text
+          and "уровень 4" in popup_prev.text
+          and "охрана:" not in popup_prev.text,
+          popup_prev.text)
+
+    uni = {"kind": "booster", "name": "университет", "def": "avsuniv0",
+           "skills": [{"id": 3, "name": "Earth Magic"},
+                      {"id": 5, "name": "Archery"},
+                      {"id": 8, "name": "Air Magic"},
+                      {"id": 0, "name": "Pathfinding"}]}
+    popup = gm1gui.object_popup(uni)
+    check("подсказки: у университета видно его навыки",
+          popup.text.startswith("университет\nнавыки: Earth Magic, Archery, ")
+          and "Air Magic, Pathfinding" in popup.text,
+          popup.text)
+
+    tree = {"kind": "booster", "name": "древо знаний", "def": "avxtrek0",
+            "tree_cost_code": 2, "tree_cost": "10 самоцветов"}
+    popup = gm1gui.object_popup(tree)
+    check("подсказки: у древа знаний — чем платить за уровень",
+          popup.text == "древо знаний\nуровень даётся за: 10 самоцветов",
+          popup.text)
+
 
 def test_live_diff(label, folder):
     """На реальных сейвах: изменения с прошлого дня видны в подсказках."""

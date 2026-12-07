@@ -350,6 +350,13 @@ def scene(prev, cur, plan, frac=1.0):
         if field in prev and field in cur:
             out[field] = [prev[field][p] + (cur[field][p] - prev[field][p]) * frac
                           for p in range(len(cur[field]))]
+    # ресурсы в панели — так же: к концу дня в точности то, что в сейве
+    if "res_per" in prev and "res_per" in cur:
+        out["res_per"] = [
+            [prev["res_per"][p][i]
+             + (cur["res_per"][p][i] - prev["res_per"][p][i]) * frac
+             for i in range(len(cur["res_per"][p]))]
+            for p in range(len(cur["res_per"]))]
     return out
 
 

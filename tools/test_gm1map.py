@@ -764,6 +764,61 @@ def run_corpus(tag):
     for b in bad[:5]:
         print("      ", b)
 
+    # 15g. состояние объектов с клетки-входа (Tile+14): номер записи в хвосте.
+    # Без него не узнать, какой записи `creature_banks`/`universities`
+    # принадлежит объект. Два независимых признака того, что номер верный:
+    #   * у университетов индексы — ровно 0…n−1 без повторов (n = число
+    #     записей `tail.universities`), у банков — без повторов и в диапазоне;
+    #   * бит 25 того же поля («банк разграблен») включается ровно у тех
+    #     объектов, чья запись потеряла охрану (все отряды обнулены). Второй
+    #     признак лежит в совсем другом месте файла и с первым не связан, так
+    #     что сдвиг номера на единицу его немедленно ломает.
+    bad = []
+    stats = []
+    for name, res in parsed.items():
+        states = gm1map.object_states(res)
+        types = res["templates"]["types"]
+        banks = res["tail"]["creature_banks"]["entries"]
+        unis = res["tail"]["universities"]["entries"]
+        uni_idx, bank_idx = [], []
+        for i, o in enumerate(res["objects"]["list"]):
+            typ = types[o["def"]]
+            if typ not in (gm1map.BANK_OBJECT_TYPES + (gm1map.UNIVERSITY_OBJECT_TYPE,
+                                                      gm1map.TREE_OBJECT_TYPE)):
+                continue
+            state = states.get(i)
+            if state is None:
+                bad.append("%s: у объекта #%d (тип %d) нет клетки-входа"
+                           % (name, i, typ))
+                continue
+            if typ == gm1map.UNIVERSITY_OBJECT_TYPE:
+                uni_idx.append((state["props"] >> 13) & 0x7FF)
+            elif typ in gm1map.BANK_OBJECT_TYPES:
+                bank_idx.append((state["props"] >> 13) & 0x7FF)
+                no = bank_idx[-1]
+                if no >= len(banks):
+                    bad.append("%s: у банка #%d номер записи %d из %d"
+                               % (name, i, no, len(banks)))
+                    continue
+                cleared_bit = bool(state["props"] & (1 << 25))
+                cleared_rec = not banks[no]["guards"]["stacks"]
+                if cleared_bit != cleared_rec:
+                    bad.append("%s: банк #%d: бит разграбления %s, охрана %s"
+                               % (name, i, cleared_bit, cleared_rec))
+        if sorted(uni_idx) != list(range(len(unis))):
+            bad.append("%s: индексы университетов %s при %d записях"
+                       % (name, sorted(uni_idx)[:8], len(unis)))
+        if len(set(bank_idx)) != len(bank_idx):
+            bad.append("%s: у банков повторяются номера записей" % name)
+        stats.append((len(bank_idx), len(banks), len(uni_idx)))
+    check("[%s] 15g. стейт с клетки-входа: банки/университеты ↔ записи хвоста"
+          % tag, not bad,
+          "" if bad else "%d сейвов, банков %d…%d записей %d…%d"
+          % (len(stats), min(s[0] for s in stats), max(s[0] for s in stats),
+             min(s[1] for s in stats), max(s[1] for s in stats)))
+    for b in bad[:5]:
+        print("      ", b)
+
 
 def _write_gm1(raw, path):
     """Пишет байты сейва в один gzip-мембер (формат нашего `gunzip_save`)."""
