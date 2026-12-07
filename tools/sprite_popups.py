@@ -15,6 +15,12 @@
     «сила N», награда иконками ресурсов и существ, артефакты утопии, навыки
     университета, чем платить за уровень у древа знаний.
 
+Значок флага владельца есть только у того, что в игре можно захватить, —
+у шахты (город и герой рисуются своими попапами). Жилища, сокровищницы,
+утопии и качалки не захватываются: в записи жилища владелец всегда `0xFF`,
+а у банков поля владельца нет вовсе, так что флаг там был бы всегда серым
+и означал бы ровно ничего.
+
 Дифф с прошлым днём — как в окне героя: у отряда «зачёркнутое старое → новое»
 зелёным при приросте и красным при потере, погибший отряд — призрачный
 портрет с «было → 0».
@@ -478,9 +484,9 @@ def dwelling_image(dwelling):
     icon = gm1anim.creature_portrait(cid, HEADER_ICON)
     if icon is None:
         icon = gm1anim.creature_map_icon(cid, HEADER_ICON)
-    flag = popup_canvas.owner_flag(dwelling.get("owner"), 20)
+    # без флага: жилища не захватываются (владелец в сейве всегда 0xFF)
     card = Card().header(icon, dwelling_title(dwelling),
-                         owner_line(dwelling.get("owner")), flag=flag)
+                         owner_line(dwelling.get("owner")))
     if dwelling.get("available"):
         card.line("доступно для найма: %d" % dwelling["available"], TEXT)
     return card.image()
@@ -506,14 +512,13 @@ def object_image(obj, prev=None):
         bbox = icon.split()[3].getbbox()
         if bbox:
             icon = icon.crop(bbox)
-    flag = popup_canvas.owner_flag(obj.get("owner"), 20)
+    # без флага: сокровищницы, утопии и качалки не захватываются
     parts = []
     if bank.get("level"):
         parts.append("уровень %d" % bank["level"])
     if bank.get("cleared"):
         parts.append("разграблена")
-    card = Card().header(icon, object_title(obj), " · ".join(parts),
-                         flag=flag)
+    card = Card().header(icon, object_title(obj), " · ".join(parts))
     guards = bank.get("guards") or []
     if guards:
         card.grid(_stack_items(guards), "охрана:")
