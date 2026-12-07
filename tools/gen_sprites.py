@@ -206,8 +206,13 @@ VWMARKS_FILE = "Vwsymbol.png"
 VWMARKS_FLAGS = (0, 385, 604, 823, 1042, 1261, 1480, 1699, 1918)
 VWMARKS_ICON = (15, 16)        # флаг и щит: 15×16
 VWMARKS_STAR = (30, 50)        # звезда артефакта: 20×16 в полосе
+# Полоса склеена парами «флаг, щит» на каждый цвет, звезда — в самом конце:
+# клетка = цвет × 2 + (0 — флаг, 1 — щит), 18 — звезда. В `vwmarks.json` это
+# `per_color: 2`; раньше там стояло «девять флагов, потом девять щитов», и
+# значки всех цветов кроме красного брались не те (у синего города — красный
+# щит, у нейтрального — оранжевый флаг).
 VWMARKS_KINDS = ("flag", "shield", "star")
-VWMARKS_PER_KIND = (len(VWMARKS_FLAGS), len(VWMARKS_FLAGS), 1)
+VWMARKS_PER_COLOR = 2          # клеток на цвет: флаг и щит
 VWMARKS_CELL = (20, 16)        # клетка готовой таблицы (по звезде)
 
 
@@ -1202,7 +1207,8 @@ def build_vwmarks(raw):
 
     Готовая таблица: 20×16 клетка, флаг и щит в девяти цветах (8 игроков +
     нейтральный, как у иконок шахт), звезда одна. В клетке значок стоит
-    низом по центру: в игре он тоже стоит на клетке.
+    низом по центру: в игре он тоже стоит на клетке. Порядок — парами:
+    клетка = цвет × 2 + (0 — флаг, 1 — щит), звезда — последняя (`18`).
     """
     path = os.path.join(raw, VWMARKS_DIR, VWMARKS_FILE)
     if not os.path.exists(path):
@@ -1229,10 +1235,11 @@ def build_vwmarks(raw):
         json.dump({"cell_width": cell_w, "cell_height": cell_h,
                    "count": len(icons),
                    "kinds": [name for name in VWMARKS_KINDS],
-                   "per_kind": [n for n in VWMARKS_PER_KIND],
+                   "per_color": VWMARKS_PER_COLOR,
                    "players": len(VWMARKS_FLAGS),
-                   "index": "вид × players + цвет игрока (0…7, "
-                            "последний — нейтральный); звезда одна",
+                   "index": "цвет × per_color + (0 — флаг, 1 — щит); "
+                            "цвет 0…7 — игроки, последний — нейтральный; "
+                            "звезда — последняя клетка",
                    "anchor": "bottom-center",
                    "source": "heroes.thelazy.net Vwsymbol.png "
                              "(кадры VwSymbol.def)"},

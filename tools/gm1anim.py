@@ -50,7 +50,8 @@
     уже нарисовано на городах, жилищах и шахтах, и игра заливает его цветом
     игрока — здесь то же самое по маскам `data/flag_masks.json`. У героев
     наоборот: над головой пустое древко, и на него кладётся спрайт флага
-    (`data/flags.png`, зеркально — полотно висит слева от древка).
+    (`data/flags.png`, зеркально — полотно висит слева от древка). У ничейных
+    объектов (owner `0xFF`) полотно серое, как значок нейтрального города.
 
 Слои `obstacles`, `artifacts`, `monsters` и `objects` (сокровищницы
 с охраной, утопия драконов, «качалки») включаются/выключаются флагом
@@ -433,14 +434,18 @@ def _scaled(img, size, crisp=False):
 FLAG_TABLES = {TOWN_SPRITES_PATH: "town_sprites",
                DWELLING_SPRITES_PATH: "dwelling_sprites",
                MINE_SPRITES_PATH: "mine_sprites"}
+# ключ серого (ничейного) флага в таблице цветов
+NEUTRAL_FLAG = -1
 _FLAG_COLORS = None
 
 
 def _flag_colors():
-    """Плоские цвета флагов по номеру игрока — из `data/flags.png`.
+    """Плоские цвета полотна флага: 0…7 — игроки, `NEUTRAL_FLAG` — ничейный.
 
-    В спрайтах `AdventureFlags` полотно закрашено с градиентом; берётся
-    медиана (по яркости) — один цвет без переходов, как в игре на карте.
+    Цвета игроков — из спрайтов `AdventureFlags` (`data/flags.png`): полотно
+    там закрашено с градиентом, берётся медиана по яркости — один цвет без
+    переходов, как в игре на карте. Серый — из значка нейтрального города
+    в `data/vwmarks.png` (тот же серый, что у иконок мелкого масштаба).
     """
     global _FLAG_COLORS
     if _FLAG_COLORS is not None:
@@ -463,19 +468,59 @@ def _flag_colors():
             if pts:
                 pts.sort(key=lambda c: c[0] + c[1] + c[2])
                 out[i] = pts[len(pts) // 2]
-    _FLAG_COLORS = out or dict(PLAYER_COLORS)
+    out[NEUTRAL_FLAG] = _neutral_flag_color()
+    if not out.get(0):
+        # таблицы флагов нет — остаются прежние цвета игроков
+        for who, rgb in PLAYER_COLORS.items():
+            out[who] = rgb
+    _FLAG_COLORS = out
     return _FLAG_COLORS
 
 
+def _neutral_flag_color():
+    """Серый ничейного флага — из значка нейтрального города (`vwmarks`)."""
+    meta = vw_marks()
+    sheet = _atlas(VWMARKS_PATH)
+    kinds = list(meta.get("kinds") or ())
+    per_color = int(meta.get("per_color") or 0)
+    if sheet is None or not per_color or "flag" not in kinds:
+        return NEUTRAL_COLOR
+    index = ((max(0, int(meta.get("players") or 1) - 1)) * per_color
+             + kinds.index("flag"))
+    cw = int(meta.get("cell_width") or 20)
+    ch = int(meta.get("cell_height") or 16)
+    cell = sheet.crop((index * cw, 0, (index + 1) * cw, ch))
+    px = cell.load()
+    pts = sorted((px[x, y][:3] for y in range(ch) for x in range(cw)
+                  if px[x, y][3] >= 200), key=lambda c: c[0] + c[1] + c[2])
+    return pts[len(pts) // 2] if pts else NEUTRAL_COLOR
+
+
 def flag_color(owner):
-    """Цвет флага игрока (None — объекта ничей, флаг не заливается)."""
+    """Цвет полотна флага: цвет игрока 0…7, у ничейного объекта — серый."""
+    colors = _flag_colors()
+    if owner is None:
+        return colors.get(NEUTRAL_FLAG)
+    try:
+        who = int(owner)
+    except (TypeError, ValueError):
+        return colors.get(NEUTRAL_FLAG)
+    return colors.get(who, colors.get(NEUTRAL_FLAG))
+
+
+def player_flag(owner):
+    """Номер цвета игрока 0…7 из записи объекта; None — цвета нет.
+
+    Нужно там, где рисуется отдельный спрайт флага (герой): у ничейного
+    героя флага нет, а серым ничейным полотном помечаются только объекты.
+    """
     if owner is None:
         return None
     try:
-        owner = int(owner)
+        who = int(owner)
     except (TypeError, ValueError):
         return None
-    return _flag_colors().get(owner)
+    return who if who in _flag_colors() and who != NEUTRAL_FLAG else None
 
 
 def flag_masks(table):
@@ -563,17 +608,19 @@ def hero_flag_sprite(owner, k):
     В `flags.png` полотно нарисовано справа от древка, а в игре над головой
     героя висит слева, поэтому клетка зеркалится. Размер — как в игре: один
     пиксель спрайта на пиксель карты (`k` = scale / 32), клетка 13×20.
+    None — если у героя нет цвета игрока (у ничейного героя флага нет).
     """
-    if flag_color(owner) is None:
+    who = player_flag(owner)
+    if who is None:
         return None
-    key = ("heroflag", int(owner), round(float(k), 4))
+    key = ("heroflag", who, round(float(k), 4))
     if key in _SPRITES:
         return _SPRITES[key]
     sheet = _atlas(FLAG_SPRITES_PATH)
     cw, ch = FLAG_CELL
     sprite = None
-    if sheet is not None and (int(owner) + 1) * cw <= sheet.width:
-        sprite = sheet.crop((int(owner) * cw, 0, (int(owner) + 1) * cw, ch))
+    if sheet is not None and (who + 1) * cw <= sheet.width:
+        sprite = sheet.crop((who * cw, 0, (who + 1) * cw, ch))
         sprite = sprite.transpose(Image.FLIP_LEFT_RIGHT)
         sprite = sprite.resize((max(1, int(round(cw * k))),
                                 max(1, int(round(ch * k)))), Image.NEAREST)
@@ -952,7 +999,7 @@ def mine_map_sprite(resource, terrain, k, owner=None):
     кружок с иконкой ресурса.
 
     `owner` — цвет игрока: им заливается полотно флага, уже нарисованное на
-    спрайте (None — ничей объект, полотно остаётся прозрачным).
+    спрайте (None/`0xFF` — ничей объект, полотно серое).
 
     В клетке спрайт прижат низом, а сверху может остаться прозрачный запас
     (клетка одна на все шахты: самая большая из них — 142×96), поэтому
@@ -1232,22 +1279,24 @@ def vw_marks():
 def vw_mark(kind, owner, size, crisp=False):
     """Значок «просмотра мира» в цвете игрока, вписанный в квадрат `size`.
 
-    `kind` — `flag` (город), `shield` (герой) или `star` (артефакт). Флаг и
-    щит есть в девяти цветах — как у иконок шахт: 0…7 — игроки, последний —
-    нейтральный (у ничейного объекта), туда же попадает `None`/`0xFF`.
-    Звезда одна, она вне цветовых наборов.
+    `kind` — `flag` (город), `shield` (герой) или `star` (артефакт). В полосе
+    `Vwsymbol.png` значки склеены парами: флаг и щит на каждый из девяти
+    цветов (0…7 — игроки, последний — нейтральный, туда же попадает
+    `None`/`0xFF`); звезда одна и лежит последней клеткой. Раскладка — из
+    `vwmarks.json`: `цвет × per_color + (0 — флаг, 1 — щит)`.
     """
     meta = vw_marks()
     kinds = list(meta.get("kinds") or ())
     if kind not in kinds:
         return None
+    count = int(meta.get("count") or 0)
+    per_color = int(meta.get("per_color") or 0)
     where = kinds.index(kind)
-    per = [int(n) for n in (meta.get("per_kind") or ())]
-    if where >= len(per):
+    if per_color <= 0:
         return None
-    first = sum(per[:where])
-    if per[where] <= 1:
-        index = first
+    if where >= per_color:
+        # значки вне цветовых наборов (звезда) лежат в конце полосы
+        index = count - len(kinds) + where
     else:
         neutral = max(0, int(meta.get("players") or 1) - 1)
         try:
@@ -1256,7 +1305,7 @@ def vw_mark(kind, owner, size, crisp=False):
             who = neutral
         if not 0 <= who < neutral:
             who = neutral
-        index = first + who
+        index = who * per_color + where
     cell = (int(meta.get("cell_width") or 20),
             int(meta.get("cell_height") or 16))
     return _atlas_cell(VWMARKS_PATH, index, cell, size, crisp=crisp)
@@ -2372,7 +2421,7 @@ class Anim:
                                     cx + bw // 2 - 1, cy + s // 2 - 1,
                                     player_color(h["owner"]))
                 anchor = hero_flag_anchor(h.get("hero_class"))
-                if anchor is not None and flag_color(h["owner"]) is not None:
+                if anchor is not None and player_flag(h["owner"]) is not None:
                     extra["flag"] = (x0 + int(round(anchor[0] * k_map)),
                                      y0 + int(round(anchor[1] * k_map)),
                                      h["owner"])

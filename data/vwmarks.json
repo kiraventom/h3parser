@@ -3,17 +3,13 @@
  "cell_height": 16,
  "cell_width": 20,
  "count": 19,
- "index": "вид × players + цвет игрока (0…7, последний — нейтральный); звезда одна",
+ "index": "цвет × per_color + (0 — флаг, 1 — щит); цвет 0…7 — игроки, последний — нейтральный; звезда — последняя клетка",
  "kinds": [
   "flag",
   "shield",
   "star"
  ],
- "per_kind": [
-  9,
-  9,
-  1
- ],
+ "per_color": 2,
  "players": 9,
  "source": "heroes.thelazy.net Vwsymbol.png (кадры VwSymbol.def)"
 }

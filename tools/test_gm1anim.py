@@ -423,8 +423,8 @@ def run_corpus(label, saves_dir):
              is not None]
     bad_terrain = [t for t in mine_terrains
                    if t and gm1anim.mine_map_sprite("ore", t, 0.5) is None]
-    # флаг владельца на шахте — залитое полотно на самом спрайте: без
-    # владельца (ничейная шахта) спрайт один, с владельцем — другой
+    # флаг владельца на шахте — залитое полотно на самом спрайте: у ничейной
+    # шахты полотно серое, у принадлежащей игроку — его цветом
     mine_cell = gm1anim.mine_map_cell("ore", sorted(mine_terrains)[0] or "grass")
     plain_mine = gm1anim.mine_map_sprite("ore", sorted(mine_terrains)[0], 1.0)
     own_mine = gm1anim.mine_map_sprite("ore", sorted(mine_terrains)[0], 1.0, 3)
@@ -577,14 +577,19 @@ def run_corpus(label, saves_dir):
           != hashlib.md5(big_frame.tobytes()).hexdigest(),
           "без шахт кадр другой")
 
-    # 3h5b. цвет флага — из спрайтов AdventureFlags (`data/flags.png`):
-    # восемь разных плоских цветов по номерам игроков, у ничейного — None
+    # 3h5b. цвет полотна флага — из спрайтов AdventureFlags (`data/flags.png`):
+    # восемь разных плоских цветов по номерам игроков; ничейный объект
+    # (owner 0xFF / None) — серый, как значок нейтрального города в vwmarks
     colors = [gm1anim.flag_color(p) for p in range(8)]
+    neutral_rgb = gm1anim.flag_color(0xFF)
     check("[%s] 3h5b. цвет флага берётся из спрайтов флагов" % tag,
           len({c for c in colors if c}) == 8
-          and gm1anim.flag_color(None) is None
-          and gm1anim.flag_color(0xFF) is None,
-          "цвета: %s" % (colors,))
+          and neutral_rgb is not None and neutral_rgb not in colors
+          and max(neutral_rgb) - min(neutral_rgb) <= 12
+          and gm1anim.flag_color(None) == neutral_rgb
+          and gm1anim.player_flag(0xFF) is None
+          and gm1anim.player_flag(3) == 3,
+          "цвета: %s, ничейный %s" % (colors, neutral_rgb))
 
     # 3h13. Рамка подсветки и горячая зона — по видимому содержимому спрайта,
     # а не по клетке таблицы: у городов, жилищ и сокровищниц клетка одна на
@@ -786,18 +791,39 @@ def run_corpus(label, saves_dir):
     shields = [gm1anim.vw_mark("shield", p, 16) for p in range(8)]
     star = gm1anim.vw_mark("star", None, 16)
     neutral = gm1anim.vw_mark("flag", 0xFF, 16)
+    # полоса склеена парами «флаг, щит» на цвет, звезда — последняя клетка:
+    # проверяем, что у каждого цвета флаг и щит разные (при старой раскладке
+    # «9 флагов, потом 9 щитов» у синего города был красный щит)
+    pairs_ok = all(a is not None and b is not None
+                   and a.tobytes() != b.tobytes()
+                   for a, b in zip(flags, shields))
+    neutral_shield = gm1anim.vw_mark("shield", 0xFF, 16)
+
+    def greyish(img):
+        """Серый ли значок: полотно серое (кроме золотого древка у флага)."""
+        if img is None:
+            return False
+        px = img.load()
+        cols = [px[x, y] for y in range(img.height) for x in range(img.width)
+                if px[x, y][3] >= 200]
+        grey = [c for c in cols if max(c[:3]) - min(c[:3]) <= 12]
+        return bool(cols) and len(grey) >= 0.5 * len(cols)
+
     check("[%s] 3h21. значки городов/героев/артефактов: 9 цветов и звезда"
           % tag,
           marks.get("kinds") == ["flag", "shield", "star"]
-          and marks.get("per_kind") == [9, 9, 1]
+          and marks.get("per_color") == 2
           and marks.get("players") == 9
           and all(i is not None for i in flags + shields)
           and len({i.tobytes() for i in flags if i}) == 8
           and len({i.tobytes() for i in shields if i}) == 8
+          and pairs_ok
           and star is not None and neutral is not None
           and neutral.tobytes() not in {i.tobytes() for i in flags if i}
+          and greyish(neutral) and greyish(neutral_shield)
           and gm1anim.vw_mark("nonexistent", 0, 16) is None,
-          "клетки %s, цветов %d" % (marks.get("per_kind"), marks.get("players")))
+          "клеток на цвет %s, цветов %s, флаг и щит пары %s"
+          % (marks.get("per_color"), marks.get("players"), pairs_ok))
     saved_mark = gm1anim.vw_mark
     try:
         gm1anim.vw_mark = lambda *a, **k: None
