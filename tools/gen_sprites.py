@@ -192,6 +192,25 @@ VWSYMBOL_PER_PLAYER = len(VWSYMBOL_ICONS)
 VWSYMBOL_PLAYERS = len(VWSYMBOL_COLORS)
 VWSYMBOL_CELL = 16              # размер клетки в готовой таблице
 
+# --- значки «просмотра мира»: флаг города, щит героя, звезда артефакта ------
+# Полоса `Vwsymbol.png` с вики — склейка кадров VwSymbol.def: у каждого цвета
+# свой набор «флаг + щит + семь иконок шахт». Склеена она неровно, и шаг
+# приходится выписывать: у красного набора флаг стоит в самом начале полосы
+# (позиция 0), у синего — с 385, а с жёлтого и дальше шаг ровный, 219 px на
+# весь набор. Отсюда таблица позиций флагов (`VWMARKS_FLAGS`): считать их
+# формулой по среднему шагу нельзя — каждый следующий цвет съезжает.
+# Щит идёт сразу за флагом теми же 15 px, звезда артефакта одна на всю полосу
+# (она вне цветовых наборов, голубая).
+VWMARKS_DIR = "vwmarks"
+VWMARKS_FILE = "Vwsymbol.png"
+VWMARKS_FLAGS = (0, 385, 604, 823, 1042, 1261, 1480, 1699, 1918)
+VWMARKS_ICON = (15, 16)        # флаг и щит: 15×16
+VWMARKS_STAR = (30, 50)        # звезда артефакта: 20×16 в полосе
+VWMARKS_KINDS = ("flag", "shield", "star")
+VWMARKS_PER_KIND = (len(VWMARKS_FLAGS), len(VWMARKS_FLAGS), 1)
+VWMARKS_CELL = (20, 16)        # клетка готовой таблицы (по звезде)
+
+
 # --- существа на карте ------------------------------------------------------
 # id существа из сейва -> имя файла на вики (без префикса Avw и расширения).
 # Имена файлов в игре сокращены (`pike` — Pikeman, `hcrs` — Archer, `dfir` —
@@ -1203,6 +1222,57 @@ def build_vwsymbol(raw):
     return "иконки просмотра мира: %d по %d×%d" % (len(icons), cell_w, cell_h)
 
 
+def build_vwmarks(raw):
+    """Значки «просмотра мира» для мелкого масштаба: флаг, щит, звезда.
+
+    В игре на мелком масштабе города — флажки, герои — щиты, артефакты —
+    звёздочки (кадры `VwSymbol.def`). На вики они лежат одной полосой
+    `Vwsymbol.png`, отдельными файлами только иконки шахт (см.
+    `build_vwsymbol`). Полосу режем по таблице позиций: у первых наборов шаг
+    неровный (см. `VWMARKS_FLAGS`), и нарезка по среднему шагу давала сдвиг.
+
+    Готовая таблица: 20×16 клетка, флаг и щит в девяти цветах (8 игроков +
+    нейтральный, как у иконок шахт), звезда одна. В клетке значок стоит
+    низом по центру: в игре он тоже стоит на клетке.
+    """
+    path = os.path.join(raw, VWMARKS_DIR, VWMARKS_FILE)
+    if not os.path.exists(path):
+        print("нет полосы значков (raw/%s/%s)" % (VWMARKS_DIR, VWMARKS_FILE))
+        return "значки просмотра мира: 0"
+    strip = Image.open(path).convert("RGBA")
+    w, h = VWMARKS_ICON
+    icons = []
+    for x in VWMARKS_FLAGS:
+        icons.append(strip.crop((x, 0, x + w, h)))              # флаг
+        icons.append(strip.crop((x + w, 0, x + 2 * w, h)))      # щит
+    icons.append(strip.crop((VWMARKS_STAR[0], 0, VWMARKS_STAR[1], h)))
+    cell_w, cell_h = VWMARKS_CELL
+    out = Image.new("RGBA", (len(icons) * cell_w, cell_h), (0, 0, 0, 0))
+    for i, icon in enumerate(icons):
+        bbox = icon.split()[3].getbbox()
+        if bbox:
+            icon = icon.crop(bbox)
+        out.paste(icon, (i * cell_w + (cell_w - icon.width) // 2,
+                         cell_h - icon.height), icon)
+    save(out, os.path.join(DATA, "vwmarks.png"))
+    with open(os.path.join(DATA, "vwmarks.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"cell_width": cell_w, "cell_height": cell_h,
+                   "count": len(icons),
+                   "kinds": [name for name in VWMARKS_KINDS],
+                   "per_kind": [n for n in VWMARKS_PER_KIND],
+                   "players": len(VWMARKS_FLAGS),
+                   "index": "вид × players + цвет игрока (0…7, "
+                            "последний — нейтральный); звезда одна",
+                   "anchor": "bottom-center",
+                   "source": "heroes.thelazy.net Vwsymbol.png "
+                             "(кадры VwSymbol.def)"},
+                  fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    return "значки просмотра мира: %d клеток %d×%d" % (len(icons), cell_w,
+                                                       cell_h)
+
+
 def build_spell_scroll(raw):
     """Свиток с заклинанием: клетка = id заклинания, которое лежит в свитке.
 
@@ -1302,7 +1372,8 @@ STEPS = (("artifacts", build_art_icons),
          ("objects", build_objects),
          ("mines", build_mines),
          ("flags", build_flags),
-         ("vwsymbol", build_vwsymbol))
+         ("vwsymbol", build_vwsymbol),
+         ("vwmarks", build_vwmarks))
 STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портреты существ",
                "units_map": "существа на карте",
                "hero_portraits": "портреты героев",
@@ -1314,7 +1385,8 @@ STEP_TITLES = {"artifacts": "артефакты", "units_portraits": "портр
                "objects": "важные объекты",
                "mines": "шахты на карте",
                "flags": "флаги игроков",
-               "vwsymbol": "иконки просмотра мира"}
+               "vwsymbol": "иконки просмотра мира",
+               "vwmarks": "значки городов/героев/артефактов"}
 
 
 def main(argv=None):
@@ -1355,6 +1427,8 @@ def main(argv=None):
                 os.path.join(DATA, "flags.json"),
                 os.path.join(DATA, "vwsymbol.png"),
                 os.path.join(DATA, "vwsymbol.json"),
+                os.path.join(DATA, "vwmarks.png"),
+                os.path.join(DATA, "vwmarks.json"),
                 os.path.join(DATA, "hero_ui", "heroqscr.png"),
                 os.path.join(DATA, "hero_ui", "pskill.png"),
                 os.path.join(DATA, "hero_ui", "secskill.png")]

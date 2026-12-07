@@ -269,13 +269,43 @@ def test_cli():
           parser.parse_args(["/tmp/saves", "--play"]).play is True)
     check("CLI: --show по умолчанию — все слои, none выключает",
           gm1anim.parse_layers(parser.parse_args([]).show)
-          == {"obstacles", "artifacts", "monsters"}
+          == {"obstacles", "artifacts", "monsters", "objects"}
           and gm1anim.parse_layers(
               parser.parse_args(["/tmp", "--show", "none"]).show) == set()
           and gm1anim.parse_layers(
               parser.parse_args(["/tmp", "--show", "monsters"]).show)
           == {"monsters"},
           parser.parse_args([]).show)
+
+
+def screen_of_item(player, point):
+    """Точка кадра -> точка холста (с зумом и паном), как в `_map_point`."""
+    rect = player._map_rect()
+    sx, sy = player._map_scale()
+    return QPoint(int(rect.x() - player.pan.x() + point.x() * sx),
+                  int(rect.y() - player.pan.y()
+                      + (point.y() - player.anim.header_h) * sy))
+
+
+def shape_point(item):
+    """Точка кадра внутри силуэта горячей зоны (не bbox-центр).
+
+    Хит-карта считается по силуэту спрайта, а у города или жилища центр
+    видимого прямоугольника может оказаться в прозрачной середине — наводить
+    надо туда, где значок действительно нарисован.
+    """
+    mask = item.get("mask")
+    x, y = item["pos"]
+    if mask is None:
+        return item["rect"].center()
+    dx, dy, w, h, rows = mask
+    step = item.get("step") or 1.0
+    for i in range(h // 2, h):
+        if rows[i]:
+            a, b = rows[i][len(rows[i]) // 2]
+            return QPoint(int(round(x + (a + b) / 2.0 * step)),
+                          int(round(y + (dy + i) * step)))
+    return item["rect"].center()
 
 
 def test_fonts():
@@ -460,7 +490,7 @@ def test_corpus(label, folder):
     heroes = [h for h in hot if h["kind"] == "hero"]
     if heroes:
         hero = heroes[0]
-        point = hero["rect"].center()
+        point = shape_point(hero)
         screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
                               int(player._frame_rect.y() + point.y() * player._factor))
         QTest.mouseMove(player, screen_point)
@@ -485,7 +515,7 @@ def test_corpus(label, folder):
         сверху именно в своей точке.
         """
         for item in [h for h in hot if h["kind"] == kind]:
-            point = item["rect"].center()
+            point = shape_point(item)
             screen = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
                             int(player._frame_rect.y() + point.y() * player._factor))
             if player._hit(screen) is not item:
@@ -795,7 +825,7 @@ def test_corpus(label, folder):
           "земля 52, вода 49, мудрость 23, стрельба 5, Runes 88–90")
 
     # наведение мышью реально показывает окно, а не текст
-    point = hero_item["rect"].center()
+    point = shape_point(hero_item)
     screen_point = QPoint(int(player._frame_rect.x() + point.x() * player._factor),
                           int(player._frame_rect.y() + point.y() * player._factor))
     QTest.mouseMove(player, screen_point)
@@ -831,6 +861,21 @@ def test_corpus(label, folder):
           sum(1 for h in player._hotspots() if h["kind"] == "monster") == before
           and "монстры: вкл" in window.bar.hints.text())
 
+    # сокровищницы (клавиша v): отдельный слой важных объектов
+    before_obj = sum(1 for h in player._hotspots() if h["kind"] == "object")
+    player.toggle_layer("objects")
+    after_obj = sum(1 for h in player._hotspots() if h["kind"] == "object")
+    check("%s: переключатель v убирает сокровищницы с кадра и из хит-карты"
+          % label,
+          before_obj > 0 and after_obj == 0
+          and "сокровищницы: выкл" in window.bar.hints.text(),
+          "до %d, после %d" % (before_obj, after_obj))
+    player.toggle_layer("objects")
+    check("%s: повторное v возвращает сокровищницы" % label,
+          sum(1 for h in player._hotspots() if h["kind"] == "object")
+          == before_obj
+          and "сокровищницы: вкл" in window.bar.hints.text())
+
     # препятствия (клавиша o): слой запечён в подложку террейна, поэтому
     # выключение меняет кадр и подложку, а не только список маркеров
     QTest.qWait(0)
@@ -846,43 +891,84 @@ def test_corpus(label, folder):
           player.anim._terrain_image(player.anim.shown[0]).tobytes() == frame_obs
           and "препятствия: вкл" in window.bar.hints.text())
 
-    # --- геометрия подсветки --------------------------------------------
-    # прямоугольники хит-карты строятся ровно по тем же формулам, что и значки
-    # в gm1anim: центр и радиус должны совпадать, иначе обводка «уезжает»
-    scale = player.anim.scale
+    # --- геометрия подсветки ---------------------------------------------
+    # Горячая зона берётся из того же `places`, что и кадр, поэтому проверяем
+    # её независимой формулой: спрайт стоит низом по центру клетки, а рамка
+    # идёт по видимой части спрайта (не по клетке таблицы).
+    anim = player.anim
+    s_disp = anim.display_scale(player.zoom)
+    k = anim.scale / float(s_disp)
+    lvl0 = anim.shown[0]
+    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
+    hot = player._hotspots()          # список пересобран после слоёв
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
     hero_rect = hero_item["rect"]
-    lvl0 = player.anim.shown[0]
-    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
-    ox0 = 0
-    # горячая зона героя — тот самый спрайт, который рисует gm1anim:
-    # центр по клетке, низ — низ клетки (а без спрайта — прежний кружок)
-    # на мелком масштабе спрайта нет: окно рисует кружок с уровнем
-    hero_spr = (None if gm1anim.small_scale(scale)
+    hero_mark = (gm1anim.vw_mark("shield", day_hero.get("owner"),
+                                 max(12, int(round(1.6 * s_disp))))
+                 if anim.small(s_disp) else None)
+    hero_spr = (None if anim.small(s_disp)
                 else gm1anim.hero_map_sprite(day_hero.get("hero_class"),
-                                             scale / float(gm1anim.MAP_TILE)))
-    if hero_spr is not None:
-        # обводка — по видимой части спрайта: клетка таблицы у городов и
-        # жилищ одна на все спрайты, и рамка по ней была втрое больше картинки
+                                             s_disp / float(gm1anim.MAP_TILE)))
+    if hero_mark is not None:
+        # мелкий масштаб — щит владельца низом по центру клетки
+        x0 = day_hero["x"] * s_disp + s_disp // 2 - hero_mark.width // 2
+        y0 = day_hero["y"] * s_disp + s_disp // 2 + s_disp // 2 \
+            - hero_mark.height
+        want = QRect(int(round(x0 * k)),
+                     int(round(anim.header_h + y0 * k)),
+                     int(round(hero_mark.width * k)),
+                     int(round(hero_mark.height * k)))
+        ok_rect = (abs(hero_rect.x() - want.x()) <= 1
+                   and abs(hero_rect.y() - want.y()) <= 1
+                   and abs(hero_rect.width() - want.width()) <= 1
+                   and abs(hero_rect.height() - want.height()) <= 1)
+    elif hero_spr is not None:
         dx, dy, bw, bh = gm1anim.sprite_box(hero_spr)
-        want = QRect(ox0 + day_hero["x"] * scale + scale // 2
-                     - hero_spr.width // 2 + dx,
-                     player.anim.header_h + day_hero["y"] * scale
-                     + scale // 2 + scale // 2 - hero_spr.height + dy,
-                     bw, bh)
+        want = QRect(
+            int(round((day_hero["x"] * s_disp + s_disp // 2
+                       - hero_spr.width // 2 + dx) * k)),
+            int(round(anim.header_h
+                      + (day_hero["y"] * s_disp + s_disp // 2 + s_disp // 2
+                         - hero_spr.height + dy) * k)),
+            max(1, int(round(bw * k))), max(1, int(round(bh * k))))
         ok_rect = (abs(hero_rect.x() - want.x()) <= 1
                    and abs(hero_rect.y() - want.y()) <= 1
                    and abs(hero_rect.width() - want.width()) <= 1
                    and abs(hero_rect.height() - want.height()) <= 1)
     else:
-        radius = gm1anim.marker_radius("hero", scale)
-        want = QRect(ox0 + day_hero["x"] * scale + scale // 2 - radius,
-                     player.anim.header_h + day_hero["y"] * scale
-                     + scale // 2 - radius, 2 * radius, 2 * radius)
-        ok_rect = hero_rect == want
+        # без спрайта героя — прежний кружок с уровнем
+        radius = gm1anim.marker_radius("hero", s_disp)
+        want = QRect(int(round((day_hero["x"] * s_disp + s_disp // 2
+                                - radius - 1) * k)),
+                     int(round(anim.header_h
+                               + (day_hero["y"] * s_disp + s_disp // 2
+                                  - radius - 1) * k)),
+                     max(1, int(round((2 * radius + 3) * k))),
+                     max(1, int(round((2 * radius + 3) * k))))
+        ok_rect = (abs(hero_rect.x() - want.x()) <= 1
+                   and abs(hero_rect.y() - want.y()) <= 1)
     check("%s: обводка героя ложится ровно на спрайт (или на кружок)" % label,
-          ok_rect,
-          "подсветка %s, спрайт %s" % (hero_rect, want))
+          ok_rect, "подсветка %s, спрайт %s" % (hero_rect, want))
+
+    # попадание — по силуэту: точка внутри силуэта попадает, угол видимого
+    # прямоугольника (прозрачные поля клетки таблицы) — нет
+    hits, misses = 0, 0
+    for item in hot:
+        if item.get("mask") is None:
+            continue
+        point = shape_point(item)
+        got = player._hit(screen_of_item(player, point))
+        if got is not None and got is item:
+            hits += 1
+        rect = item["rect"]
+        corner = QPoint(rect.x() + 1, rect.y() + 1)
+        if not player._in_shape(item, corner):
+            misses += 1
+    # углы bbox мимо силуэта — у рыхлых спрайтов (город с башнями по углам,
+    # тени шахт) их меньше; хватает, чтобы таких была хотя бы четверть
+    check("%s: попадание идёт по силуэту, а не по прямоугольнику" % label,
+          hits > 0 and misses > 0 and misses * 4 >= hits,
+          "попало по силуэту %d, углы bbox мимо %d" % (hits, misses))
 
     # --- клавиши ---------------------------------------------------------
     player.pause()
@@ -1510,7 +1596,7 @@ def test_zoom(label, folder):
     for item in player._hotspots():
         if item["kind"] not in ("hero", "town"):
             continue
-        point = screen_of(player, QPointF(item["rect"].center()))
+        point = screen_of(player, QPointF(shape_point(item)))
         if not player._map_rect().contains(QPointF(point)):
             continue
         visible += 1
