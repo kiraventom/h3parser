@@ -548,8 +548,8 @@ def test_corpus(label, folder):
     towns_of_day = [t for t in day["towns"] if t["z"] in shown
                     and t["x"] < size and t["y"] < size]
     want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
-    check("%s: у города в подсказке есть фракция" % label,
-          town is not None and "фракция: %s" % want_faction in town["text"],
+    check("%s: у города в подсказке есть имя и фракция" % label,
+          town is not None and "(%s)" % want_faction in town["text"],
           (town or {}).get("text", ""))
 
     # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
@@ -849,7 +849,7 @@ def test_corpus(label, folder):
     check("%s: уход мыши прячет окно героя" % label,
           player._sprite_popup is None or not player._sprite_popup.isVisible())
 
-    # --- спрайтовые попапы остальных видов (город ещё не переведён) -------
+    # --- спрайтовые попапы остальных видов --------------------------------
     made = {}
     for kind in ("monster", "artifact", "mine", "dwelling", "object"):
         items = [h for h in hot if h["kind"] == kind]
@@ -871,6 +871,16 @@ def test_corpus(label, folder):
     check("%s: картинка попапа кешируется на текущий объект" % label,
           player.sprite_image(one) is player.sprite_image(one))
 
+    # город: своя ширина (в ряд должно влезть восемь жилищ Factory) и ряд жилищ
+    town_items = [h for h in hot if h["kind"] == "town"]
+    town_image = (player.sprite_image(town_items[0]) if town_items else None)
+    check("%s: город рисуется картинкой в ряд жилищ" % label,
+          town_image is not None and not town_image.isNull()
+          and town_image.width() == sprite_popups.TOWN_WIDTH
+          and town_image.height() > sprite_popups.DWELL_H,
+          "%s" % ((town_image.width(), town_image.height())
+                  if town_image is not None else None,))
+
     def hover_sprite(kind):
         """Навести на объект и вернуть (объект, виден ли попап, текст подсказки)."""
         for item in [h for h in hot if h["kind"] == kind]:
@@ -891,7 +901,8 @@ def test_corpus(label, folder):
             return item, shown, text
         return None, False, None
 
-    for kind, word in (("mine", "шахту"), ("dwelling", "жилище")):
+    for kind, word in (("mine", "шахту"), ("dwelling", "жилище"),
+                       ("town", "город")):
         item, shown, text = hover_sprite(kind)
         check("%s: при наведении на %s видно попап картинкой, а не текст"
               % (label, word),

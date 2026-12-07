@@ -239,6 +239,129 @@ def main():
           cleared is not None and filled(cleared),
           "%s" % ((cleared.size if cleared else None),))
 
+    # --- 5в. город: ряд жилищ, прирост и найм -----------------------------
+    day = gm1anim.extract_day(os.path.join(
+        os.path.dirname(HERE), "examples", "saves", "new", "111.GM1"))
+    towns = day["towns"]
+    check("[сейв] у городов есть жилища, найм и прирост",
+          bool(towns) and all(len(t["dwelling_rows"]) in (7, 8) for t in towns)
+          and any(row["built"] for t in towns for row in t["dwelling_rows"])
+          and any(row["available"] for t in towns
+                  for row in t["dwelling_rows"]),
+          "%s" % [(t["name"], len(t["dwelling_rows"])) for t in towns[:3]])
+    check("[сейв] у Factory восемь жилищ, у остальных семь",
+          all(len(t["dwelling_rows"]) == (8 if t["faction"] == "Factory" else 7)
+              for t in towns),
+          str(sorted({(t["faction"], len(t["dwelling_rows"])) for t in towns})))
+    # В первый день в жилище лежит ровно недельный прирост, но найм в сейве
+    # уже мог его уменьшить (в корпусе 79 сейвов так у части городов), поэтому
+    # проверяем границу и то, что нетронутых жилищ — большинство.
+    pools = [(row["available"], row["growth"])
+             for t in towns
+             if 8 not in (t["buildings"] or ()) and 9 not in (t["buildings"] or ())
+             for row in t["dwelling_rows"] if row["built"]]
+    check("[сейв] в первый день в жилище не больше недельного прироста",
+          pools and all(0 <= a <= g for a, g in pools),
+          str(sorted(set(pools))[:6]))
+    check("[сейв] прирост из таблицы вики совпадает с сейвом",
+          sum(1 for a, g in pools if a == g) * 2 >= len(pools),
+          "%d из %d жилищ нетронуты" % (sum(1 for a, g in pools if a == g),
+                                        len(pools)))
+
+    town = towns[0]
+    img = sprite_popups.popup_image("town", town)
+    check("город: попап собирается картинкой",
+          img is not None and img.mode == "RGB"
+          and img.width == sprite_popups.TOWN_WIDTH,
+          "%s" % ((img.size if img is not None else None),))
+    check("город: поверх подложки что-то нарисовано",
+          img is not None and filled(img))
+    check("город: заголовок — имя и фракция",
+          sprite_popups.town_title(town)
+          == "%s (%s)" % (town["name"], town["faction"]))
+
+    # Ряд жилищ: что именно попап передал в отрисовку (структурно, не по цвету)
+    original_dwellings = sprite_popups.Card.dwellings
+    passed = {}
+
+    def dwellings_spy(self, items, label=None):
+        passed["items"] = items
+        passed["label"] = label
+        return original_dwellings(self, items, label)
+
+    sprite_popups.Card.dwellings = dwellings_spy
+    try:
+        sprite_popups.popup_image("town", town)
+    finally:
+        sprite_popups.Card.dwellings = original_dwellings
+    items = passed.get("items") or []
+    check("город: в ряд попало столько жилищ, сколько уровней у фракции",
+          len(items) == len(town["dwelling_rows"]), "%s" % (len(items),))
+    check("город: у каждого жилища есть картинка и портрет существа",
+          all(item.get("icon") is not None and item.get("creature") is not None
+              for item in items))
+    check("город: у непостроенного жилища нет числа найма",
+          all(item["built"] or item.get("available") == 0 for item in items)
+          and any(not item["built"] for item in items),
+          "%s" % [(i["level"], i["built"]) for i in items])
+
+    # Цвета в нижней полосе: зелёный — прирост выше базового или улучшение.
+    def town_with(upgraded=False, booster=False):
+        rows = [dict(row) for row in town["dwelling_rows"]]
+        for row in rows:
+            row["upgraded"] = upgraded and row["built"]
+            row["booster"] = booster and row["built"]
+        return dict(town, dwelling_rows=rows)
+
+    def strip(image):
+        # ряд жилищ вместе с подписью и полем под ним: там и стрелка, и числа
+        top = image.height - sprite_popups.DWELL_H - 2 * sprite_popups.PAD - 16
+        return image.crop((0, max(0, top), image.width, image.height))
+
+    plain = sprite_popups.popup_image("town", town_with())
+    arrow = sprite_popups.popup_image("town", town_with(upgraded=True))
+    boost = sprite_popups.popup_image("town", town_with(booster=True))
+    check("город: без бонусов в ряду жилищ зелёного нет",
+          not has_color(strip(plain), popup_canvas.ADD))
+    check("город: у улучшенного жилища зелёная стрелка",
+          has_color(strip(arrow), popup_canvas.ADD))
+    check("город: прирост выше базового — зелёный",
+          has_color(strip(boost), popup_canvas.ADD))
+    check("город: прирост доходит до картинки, а не только до данных",
+          differs(plain, boost))
+
+    # Жилище без спрайта (лучники Castle, дварфы Rampart, весь Bulwark) —
+    # рисовать всё равно можно: вместо дома значок существа на карте.
+    no_sprite = dict(town, dwelling_rows=[
+        dict(row, sprite=None,
+             creature=2 if row["level"] == 1 else row["creature"])
+        for row in town["dwelling_rows"]])
+    check("город: жилище без спрайта — попап всё равно собирается",
+          sprite_popups.popup_image("town", no_sprite) is not None)
+
+    # Таблица «существо → деф жилища» выписана руками, поэтому сверяем её с
+    # сейвом: у каждого жилища на карте игра сама положила пару
+    # (id существа, имя дефа), и наши значения должны с ней совпадать.
+    seen = {}
+    for row in day["dwellings"]:
+        stem = row.get("sprite")
+        if not stem:
+            continue
+        stem = stem.lower()
+        stem = stem[:-4] if stem.endswith(".def") else stem
+        seen.setdefault(row["creature"], set()).add(stem)
+    bad = [cid for cid, names in seen.items()
+           if gm1anim.DWELLING_DEFS.get(cid) not in names]
+    known = [cid for cid in seen if cid in gm1anim.DWELLING_DEFS]
+    check("жилища на карте: таблица дефов совпадает с сейвом",
+          not bad and len(known) >= 15,
+          "пар %d, известных %d, расходятся %s" % (len(seen), len(known),
+                                                   bad[:4]))
+    missing = [stem for stem in gm1anim.DWELLING_DEFS.values()
+               if stem not in gm1anim.dwelling_sprites()]
+    check("жилища на карте: все дефы таблицы есть в спрайтах",
+          not missing, str(missing[:4]))
+
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)
     try:

@@ -25,7 +25,7 @@
 import math
 import os
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 import gm1anim
 import popup_canvas
@@ -41,6 +41,13 @@ REWARD_ICON = 32                  # иконка ресурса/артефакт
 REWARD_CELL = 44
 SKILL_ICON = 32
 LINE_H = 16
+# Ряд жилищ в окне города: сверху спрайт жилища, под ним существо и два
+# числа (прирост слева, сколько ждёт найма справа)
+DWELL_CELL = 50                   # 8 жилищ Factory × 50 = 400 = ширина ряда
+DWELL_ICON = (44, 36)             # слот спрайта жилища
+DWELL_PORTRAIT = 30               # портрет существа под жилищем
+DWELL_H = DWELL_ICON[1] + DWELL_PORTRAIT + 15 + 8
+TOWN_WIDTH = 448                  # шире прочих: восемь жилищ Factory в ряд
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
 
 TEXT = popup_canvas.TEXT
@@ -87,6 +94,15 @@ def monster_title(monster):
 
 def artifact_title(artifact):
     return "артефакт: %s" % artifact.get("name")
+
+
+def town_title(town):
+    """Заголовок города: имя и фракция (как в текстовой подсказке)."""
+    name = (town.get("name") or "").strip()
+    faction = town.get("faction") or gm1anim.town_faction(town.get("type"))
+    if name and faction:
+        return "%s (%s)" % (name, faction)
+    return name or faction or "город"
 
 
 def object_title(obj):
@@ -189,6 +205,11 @@ class Card:
         self.blocks.append(("skills", {"items": items, "label": label}))
         return self
 
+    def dwellings(self, items, label=None):
+        """Ряд жилищ города: спрайт жилища, существо и два числа под ним."""
+        self.blocks.append(("dwellings", {"items": items, "label": label}))
+        return self
+
     # --- отрисовка -----------------------------------------------------
     def _block_height(self, draw, block):
         kind, data = block
@@ -215,6 +236,8 @@ class Card:
             cols = 2
             rows = int(math.ceil(len(data["items"]) / float(cols)))
             return (16 if data["label"] else 0) + rows * (SKILL_ICON + 6)
+        if kind == "dwellings":
+            return (16 if data["label"] else 0) + DWELL_H
         return 0
 
     def _draw_block(self, canvas, draw, block, y):
@@ -270,6 +293,17 @@ class Card:
                                   item.get("name") or "", size=12, stroke=1)
             rows = int(math.ceil(len(data["items"]) / 2.0))
             return y + rows * (SKILL_ICON + 6)
+        if kind == "dwellings":
+            if data["label"]:
+                popup_canvas.text(draw, (self.x, y), data["label"], size=12,
+                                  fill=DIM, stroke=1)
+                y += 16
+            count = len(data["items"])
+            left = self.x + max(0, (inner - count * DWELL_CELL) // 2)
+            for i, item in enumerate(data["items"]):
+                self._draw_dwelling(canvas, draw, item,
+                                    (left + i * DWELL_CELL, y))
+            return y + DWELL_H
         return y
 
     def _draw_header(self, canvas, draw, data, y):
@@ -351,6 +385,48 @@ class Card:
             popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
                               str(count), size=12, weight="semibold",
                               anchor="ma", stroke=1)
+
+    def _draw_dwelling(self, canvas, draw, item, xy):
+        """Клетка ряда жилищ: жилище сверху, существо и два числа снизу.
+
+        Непостроенное — серое и полупрозрачное (видно, к чему город ещё
+        не дорос); улучшенное — маленькая зелёная стрелка вверх над
+        жилищем. Под жилищем портрет существа, слева «+N» недельного
+        прироста (зелёным, если он больше базового), справа — сколько
+        ждёт найма.
+        """
+        x, y = xy
+        w, h = DWELL_ICON
+        sprite = item.get("icon")
+        if sprite is not None:
+            sprite = popup_canvas.fit(sprite, (w - 4, h - 2))
+            if not item.get("built"):
+                sprite = _dim(sprite)
+            canvas.paste(sprite, (x + (DWELL_CELL - sprite.width) // 2,
+                                  y + h - sprite.height), sprite)
+        if not item.get("built"):
+            return
+        if item.get("upgraded"):
+            _up_arrow(draw, (x + w - 6, y + 1))
+        portrait = item.get("creature")
+        if portrait is not None:
+            py = y + h + 1
+            canvas.paste(portrait, (x + (DWELL_CELL - portrait.width) // 2,
+                                    py), portrait)
+        growth = item.get("growth")
+        available = item.get("available")
+        ny = y + h + DWELL_PORTRAIT + 4
+        # тёмная полоска под два числа: пара не сливается с соседней клеткой
+        draw.rectangle([x + 1, ny - 2, x + DWELL_CELL - 2, ny + 13],
+                       fill=popup_canvas.SLOT_BG)
+        if growth is not None:
+            color = ADD if item.get("booster") else TEXT
+            popup_canvas.text(draw, (x + 2, ny), "+%d" % growth, size=10,
+                              fill=color, weight="semibold", stroke=1)
+        if available is not None:
+            popup_canvas.text(draw, (x + DWELL_CELL - 3, ny),
+                              str(available), size=11, weight="semibold",
+                              anchor="ra", stroke=1)
 
     def _draw_icon_item(self, canvas, draw, item, xy):
         x, y = xy
@@ -486,6 +562,82 @@ def dwelling_image(dwelling):
     return card.image()
 
 
+def _dim(img, alpha=0.7, brightness=0.6):
+    """Обесцветить и притушить: так рисуется то, чего в городе ещё нет.
+
+    Именно затемнить, а не только обесцветить: светлое каменное жилище
+    без этого на тёмной коже выглядит ярче построенного.
+    """
+    grey = ImageOps.grayscale(img).convert("RGBA")
+    grey = ImageEnhance.Brightness(grey).enhance(brightness)
+    grey.putalpha(grey.getchannel("A").point(lambda v: int(v * alpha)))
+    return grey
+
+
+def _up_arrow(draw, xy, size=9):
+    """Маленькая зелёная стрелка вверх — жилище улучшено."""
+    x, y = xy
+    half = size // 2
+    points = [(x + half, y), (x, y + size), (x + size, y + size)]
+    draw.polygon(points, fill=ADD, outline=(12, 8, 6))
+
+
+def _dwelling_items(town):
+    """Ряд жилищ города для карточки: иконки жилища и существа + числа."""
+    items = []
+    for row in town.get("dwelling_rows") or ():
+        cid = row.get("creature")
+        icon = gm1anim.creature_dwelling_sprite(cid, max(DWELL_ICON))
+        if icon is None:
+            # спрайта жилища нет (лучники Castle, дварфы Rampart, Bulwark…):
+            # рисуем существо на карте — по нему тоже видно, кто живёт
+            icon = gm1anim.creature_map_icon(cid, DWELL_PORTRAIT)
+        portrait = gm1anim.creature_portrait(cid, DWELL_PORTRAIT)
+        if portrait is None:
+            portrait = gm1anim.creature_map_icon(cid, DWELL_PORTRAIT)
+        items.append({"icon": icon, "creature": portrait,
+                      "built": bool(row.get("built")),
+                      "upgraded": bool(row.get("upgraded")),
+                      "growth": row.get("growth"),
+                      "available": row.get("available"),
+                      "booster": bool(row.get("booster")),
+                      "level": row.get("level"),
+                      "name": row.get("name")})
+    return items
+
+
+def town_image(town, prev=None):
+    """Город: спрайт, владелец, гарнизон и ряд жилищ с приростом и наймом.
+
+    По решению человека 2026-12-07 город рисуется «компактно» (вариант B): без
+    экрана TownView и без прочих построек — только то, что важно для найма:
+    7 (у Factory 8) жилищ, существо под каждым, недельный прирост слева и
+    сколько ждёт найма справа. Список построек остаётся в текстовом виде.
+    """
+    icon = gm1anim.town_map_sprite(town.get("sprite"), 1.0, town.get("owner"))
+    if icon is not None:
+        bbox = icon.split()[3].getbbox()
+        if bbox:
+            icon = icon.crop(bbox)
+        icon = popup_canvas.fit(icon, (HEADER_ICON - 6, HEADER_ICON - 6))
+    parts = [owner_line(town.get("owner"))]
+    if town.get("buildings_count"):
+        parts.append("построек: %d" % town["buildings_count"])
+    card = Card(TOWN_WIDTH).header(icon, town_title(town), " · ".join(parts),
+                                   flag=popup_canvas.owner_flag(
+                                       town.get("owner"), 20))
+    rows = stack_diff(town.get("garrison"),
+                      None if prev is None else prev.get("garrison"))
+    if rows:
+        card.grid(_diff_stack_items(rows), "гарнизон:")
+    else:
+        card.line("гарнизон: пусто")
+    dwellings = _dwelling_items(town)
+    if dwellings:
+        card.dwellings(dwellings, "жилища:")
+    return card.image()
+
+
 def _resources_items(resources):
     items = []
     for item in resources or ():
@@ -549,7 +701,8 @@ def _skill_icon(sid):
     return popup_canvas.icon_cell(sheet, 1 + 3 * int(sid or 0), SKILL_ICON)
 
 
-_DRAW = {"monster": lambda data, prev: monster_image(data),
+_DRAW = {"town": town_image,
+         "monster": lambda data, prev: monster_image(data),
          "artifact": lambda data, prev: artifact_image(data),
          "mine": mine_image,
          "dwelling": lambda data, prev: dwelling_image(data),

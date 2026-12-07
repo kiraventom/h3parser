@@ -493,11 +493,7 @@ def hero_popup(hero, prev=None):
 
 def town_popup(town, prev=None):
     """Подсказка города: фракция, владелец, гарнизон, постройки."""
-    name = (town["name"] or "").strip()
-    line = [seg("город%s" % ((": " + name) if name else ""))]
-    faction = gm1anim.town_faction(town.get("type"))
-    if faction:
-        line.append(seg(" · фракция: %s" % faction))
+    line = [seg("город: %s" % sprite_popups.town_title(town))]
     line.append(seg(" · владелец: %s" % owner_name(town["owner"])))
     if town.get("buildings_count"):
         line.append(seg(" · зданий: %d" % town["buildings_count"]))

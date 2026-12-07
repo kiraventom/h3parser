@@ -1463,6 +1463,140 @@ def town_faction(typ):
     return TOWN_TYPES.get(typ)
 
 
+# Существо -> .def жилища на карте (`avgpike0`, …). Нужно для окна города:
+# спрайт жилища есть только в сейве (в записи жилища лежит id существа),
+# поэтому пара «существо ↔ деф» выписана здесь руками по четырёхбуквенным
+# сокращениям имён дефов (`avgpike0` — Pikeman, `avggrff0` — Griffin).
+# Сверено с корпусом: `extract_day` даёт готовую пару из сейва, и все
+# встреченные там пары (Gunslinger→avgguns, Couatl→avgcoatl,
+# Dreadnought→avgdread, War Unicorn→avg2uni и остальные) совпадают с этой
+# таблицей — проверка в `test_gm1map.py`. У части существ (лучники Castle,
+# дварфы Rampart, зомби и вампиры Necropolis, Cove, Bulwark) спрайта жилища
+# нет ни в таблице, ни на вики — у них в окне города рисуется значок
+# существа.
+DWELLING_DEFS = {
+    # Castle: копейщики, гиффоны, мечники, крестоносцы, монахи, кавалеристы, ангелы
+    0: "avgpike0", 1: "avgpike0",
+    4: "avggrff0", 5: "avggrff0", 6: "avgswor0", 7: "avgcros0",
+    8: "avgmonk0", 9: "avgmonk0", 10: "avgcavl0", 11: "avgcavl0",
+    12: "avgangl0", 13: "avgangl0",
+    # Rampart: кентавры, эльфы, пегасы, дендроиды, единороги, драконы
+    14: "avgcent0", 15: "avgcent0", 18: "avgelf0", 19: "avgelf0",
+    20: "avgpega0", 21: "avgpega0", 22: "avgtree0", 23: "avgtree0",
+    24: "avgunic0", 25: "avg2uni", 26: "avggdrg0", 27: "avggdrg0",
+    # Tower: гремлины, горгульи, големы, маги, джинны, наги, титаны
+    28: "avggrem0", 29: "avggrem0", 30: "avggarg0", 31: "avggarg0",
+    32: "avggolm0", 33: "avggolm0", 34: "avgmage0", 35: "avgmage0",
+    36: "avggeni0", 37: "avggeni0", 38: "avgnaga0", 39: "avgnaga0",
+    40: "avgtitn0", 41: "avgtitn0",
+    # Inferno: бесы, гоги, адские псы, демоны, ямы, эфриты, дьяволы
+    42: "avgimp0", 43: "avgimp0", 44: "avggogs0", 45: "avggogs0",
+    46: "avghell0", 47: "avghell0", 48: "avgdemn0", 49: "avgdemn0",
+    50: "avgpit0", 51: "avgpit0", 52: "avgefre0", 53: "avgefre0",
+    54: "avgdevl0", 55: "avgdevl0",
+    # Necropolis: скелеты, призраки, личи, чёрные рыцари, драконы
+    56: "avgskel0", 57: "avgskel0", 60: "avgwght0", 61: "avgwght0",
+    64: "avglich0", 65: "avglich0", 66: "avgbkni0", 67: "avgbkni0",
+    68: "avgbone0", 69: "avgbone0",
+    # Dungeon: гарпии, медузы, минотавры, драконы
+    72: "avgharp0", 73: "avgharp0", 76: "avgmdsa0", 77: "avgmdsa0",
+    78: "avgmino0", 79: "avgmino0", 82: "avgrdrg0", 83: "avgrdrg0",
+    # Stronghold: огры, рухи, циклопы
+    90: "avgogre0", 91: "avgogre0", 92: "avgrocs0", 93: "avgrocs0",
+    94: "avgcycl0", 95: "avgcycl0",
+    # Fortress: василиски, горгоны, виверны, гидры
+    104: "avgbasl0", 105: "avgbasl0", 106: "avggorg0", 107: "avggorg0",
+    108: "avgwyvn0", 109: "avgwyvn0", 110: "avghydr0", 111: "avghydr0",
+    # Conflux: элементали и птица
+    114: "avgair0", 115: "avgair0", 116: "avgwatr0", 117: "avgwatr0",
+    118: "avgfire0", 119: "avgfire0", 120: "avgerth0", 121: "avgerth0",
+    124: "avgfbrd", 125: "avgfbrd",
+    # Factory: полурослики, механики, армадиллы, автоматоны, стрелки,
+    # коатли, дредноуты (заводных четвёртым — Sandworm — на вики нет)
+    138: "avghalf", 171: "avghalf", 172: "avgmecha", 173: "avgmecha",
+    174: "avgarma", 175: "avgarma", 176: "avgauto", 177: "avgauto",
+    180: "avgguns", 181: "avgguns", 182: "avgcoatl", 183: "avgcoatl",
+    184: "avgdread", 185: "avgdread",
+}
+
+
+def creature_dwelling_sprite(cid, size=48, owner=None):
+    """Спрайт жилища существа, обрезанный по альфе и вписанный в size.
+
+    В игре жилище рисуется дефом объекта, а в сейве лежит только id существа:
+    пара берётся из таблицы, спрайт — из `dwelling_sprites`. None — если
+    спрайта жилища для этого существа нет (тогда вызывающий рисует значок
+    существа или пустой слот).
+    """
+    sprite = dwelling_map_sprite(DWELLING_DEFS.get(cid), 1.0, owner)
+    if sprite is None:
+        return None
+    bbox = sprite.split()[3].getbbox()
+    if bbox:
+        sprite = sprite.crop(bbox)
+    if max(sprite.size) > size:
+        k = size / float(max(sprite.size))
+        sprite = sprite.resize((max(1, int(sprite.width * k)),
+                                max(1, int(sprite.height * k))),
+                               Image.LANCZOS)
+    return sprite
+
+
+def town_dwelling_rows(town, ext_growth=None):
+    """Жилища города: что построено, что улучшено, сколько ждёт найма и прирост.
+
+    `town` — запись города из `gm1map` (маска зданий и счётчики найма),
+    `ext_growth` — {(фракция, уровень): сколько лишних существ даёт прирост}
+    от захваченных жилищ на карте. Прирост = базовый прирост существа,
+    умноженный на цитадель (×1.5) или замок (×2), плюс эти лишние существа
+    (H3: каждое жилище того же существа с флагом даёт +1 в неделю).
+
+    Возвращает список словарей по уровням 1..7 (у Factory 8):
+    `level`, `creature`, `name`, `built`, `upgraded`, `available`, `growth`,
+    `base_growth`, `booster` (прирост выше того, что даёт замок), `sprite`.
+    """
+    built = set(town.get("buildings") or ())
+    mask = town.get("buildings_mask")
+    if mask is None:
+        mask = sum(1 << b for b in built)
+    faction = town_faction(town.get("type"))
+    levels = sorted({info.get("level") for cid, info in creature_table().items()
+                     if info.get("town") == faction and info.get("level")})
+    # у Factory восьмой уровень — отдельные биты (44/45), у остальных 7
+    citadel, castle = mask >> 8 & 1, mask >> 9 & 1
+    mult = 2.0 if castle else (1.5 if citadel else 1.0)
+    avail = list(town.get("available") or ()) + [None] * 7
+    rows = []
+    for level in levels:
+        if level == 8:
+            low, up = 44, 45
+        else:
+            low, up = 29 + level, 36 + level
+        is_built = low in built or up in built
+        upgraded = up in built
+        cid = None
+        for c, info in sorted(creature_table().items()):
+            if info.get("town") != faction or info.get("level") != level:
+                continue
+            if bool(info.get("upgraded")) == upgraded:
+                cid = c
+                break
+            if cid is None:
+                cid = c
+        info = creature_table().get(cid) or {}
+        base = info.get("growth")
+        extra = (ext_growth or {}).get((faction, level), 0)
+        growth = int(base * mult) + extra if base else None
+        rows.append({"level": level, "creature": cid,
+                     "name": info.get("name"), "built": is_built,
+                     "upgraded": upgraded,
+                     "available": avail[level - 1] if is_built else 0,
+                     "growth": growth, "base_growth": base,
+                     "booster": bool(base) and growth > int(base * mult),
+                     "sprite": DWELLING_DEFS.get(cid)})
+    return rows
+
+
 _STAR_CACHE = {}
 
 
@@ -1725,20 +1859,37 @@ def extract_day(path):
                               "available": (d.get("creature_counts") or [0])[0],
                               "sprite": def_name, "sprite_x": def_x})
 
+    # Захваченные жилища на карте дают +1 к приросту в неделю за каждое
+    # жилище того же существа — по игроку, фракции и уровню.
+    ext_by_owner = {}
+    for d in dwelling_rows:
+        cid = d["creature"]
+        info = creature_table().get(cid) or {}
+        if d["owner"] == 0xFF or not info.get("town") or not info.get("level"):
+            continue
+        key = (d["owner"], info["town"], info["level"])
+        ext_by_owner[key] = ext_by_owner.get(key, 0) + 1
+
     town_rows = []
     for t in res["towns"]["list"]:
         garrison = [{"creature": s["creature"],
                      "name": creature_name(s["creature"]),
                      "count": s["count"]} for s in t.get("garrison") or ()]
+        faction = town_faction(t["type"])
+        ext = {key[1:]: value for key, value in ext_by_owner.items()
+               if key[0] == t["owner"]}
         town_rows.append({"owner": t["owner"], "type": t["type"],
                           "x": t["x"], "y": t["y"], "z": t["z"],
                           "name": t["name"],
+                          "faction": faction,
                           "sprite": town_defs.get((t["z"], t["x"] + TOWN_DEF_DX,
                                                    t["y"])),
                           "buildings": list(t.get("buildings") or ()),
                           "buildings_names": [building_name(b) for b in
                                               t.get("buildings") or ()],
                           "buildings_count": t.get("buildings_count", 0),
+                          "available": list(t.get("available") or ()),
+                          "dwelling_rows": town_dwelling_rows(t, ext),
                           "garrison": garrison,
                           "garrison_ai": army_ai(garrison)})
 

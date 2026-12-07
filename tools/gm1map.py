@@ -108,6 +108,11 @@ TOWN_NAME_MAX = 32      # у HotA имя города до 32 байт (в 1.8.1
 TOWN_BUILT_AT = 97
 TOWN_BUILT_BYTES = 6
 TOWN_BUILDINGS_MAX = 44  # 0..43: гильдии 0-4, ратуши, форты, жилища и их апгрейды
+# Сколько существ ждёт найма в каждом жилище города: 7 × u16 в начале хвоста
+# (см. SAVE_FORMAT.md §9в). На первом дне партии там лежит ровно недельный
+# прирост, дальше накапливается и уменьшается наймом.
+TOWN_AVAIL_AT = 0
+TOWN_AVAIL_SLOTS = 7
 
 PLAYER_SIZE_SOD = 145    # Player по спеке 42.2
 PLAYER_SIZE_HOTA = 149   # Player HotA 44.9 (4 лишних байта; проверено: h3sed 149)
@@ -352,11 +357,15 @@ def town_forward(raw, start):
     gcounts = struct.unpack_from("<7i", raw, start + 38)
     garrison = [{"creature": cid, "count": cnt}
                 for cid, cnt in zip(gtypes, gcounts) if cid != -1 and cnt]
+    avail_at = start + TOWN_NAME_AT + nlen + TOWN_AVAIL_AT
+    available = list(struct.unpack_from("<%dH" % TOWN_AVAIL_SLOTS, raw,
+                                        avail_at))
     return {"offset": start, "size": TOWN_FIXED + nlen, "nlen": nlen,
             "id": raw[start], "owner": owner, "type": typ,
             "x": x, "y": y, "z": z, "built": built,
             "buildings": buildings,
             "buildings_count": len(buildings),
+            "available": available,
             "garrison": garrison,
             "name": name.decode("cp1251", "replace")}
 
