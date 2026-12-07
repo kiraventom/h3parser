@@ -571,6 +571,16 @@ def run_corpus(label, saves_dir):
           "проверено %d спрайтов, без полотна %s, мимо: %s"
           % (checked, missed, bad[:3]))
 
+    # 3h12b. у города закрашиваются оба флага (у «столицы» — три): второй
+    # флаг нарисован клином вправо, древко у него слева, и раньше он терялся
+    town_masks = gm1anim.flag_masks("town_sprites")
+    single = sorted(name for name, index in gm1anim.town_sprites().items()
+                    if len(town_masks.get(index) or ()) < 2)
+    check("[%s] 3h12b. у города закрашены оба флага" % tag,
+          not single and len(town_masks) == len(gm1anim.town_sprites()),
+          "городов с одним полотном: %s, полотен всего %d"
+          % (single[:5], sum(len(v) for v in town_masks.values())))
+
     big_frame = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
     check("[%s] 3h5. без спрайтов шахт — прежний кружок" % tag,
           hashlib.md5(no_mines.tobytes()).hexdigest()
