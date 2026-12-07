@@ -30,13 +30,14 @@
     поэтому при пане ничего не перерисовывается и не мигает;
   * снизу тонкая полоса: «день N / M», **кликабельная** полоса дней (клик —
     перемотка на этот день), состояние, клавиши. Подписи клавиш в полосе —
-    ссылки (`h`, `l`, `g`, `G`, `b`, `o`, `a`, `m`), поэтому всем
+    ссылки (`h`, `l`, `g`, `G`, `b`, `o`, `a`, `m`, `v`), поэтому всем
     интерфейсом можно управлять одной мышью;
-  * наведение на героя, город, шахту или жилище подсвечивает объект и
-    показывает подсказку. Горячие зоны строятся из тех же данных и той же
-    геометрии, что и кадр, поэтому попадание точное и масштаб не важен;
-    обводка идёт по видимой части спрайта (`gm1anim.sprite_box`), а не по
-    клетке таблицы, поэтому рамка облегает картинку, а не пустые поля;
+  * наведение на героя, город, шахту, жилище, отряд или артефакт
+    подсвечивает объект и показывает подсказку. Горячие зоны строит
+    `gm1anim.Anim.places` — тот же список, по которому рисуется кадр, поэтому
+    попадание и подсветка не могут раз’ехаться с картинкой. Подсветка идёт
+    по силуэту спрайта (`gm1anim.sprite_mask`), а не по прямоугольнику с
+    полями клетки таблицы;
     при зуме подсветка и попадание считаются по той же трансформации карты;
   * в подсказках героя, города и шахты видно, что изменилось с прошлого дня:
     добавившиеся существа, артефакты, заклинания, статы и навыки — зелёным,
@@ -63,14 +64,15 @@ from html import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
-import gm1map                                                     # noqa: E402
 import gm1timeline                                                # noqa: E402
 import hero_window                                                # noqa: E402
+
+from PIL import Image, ImageChops, ImageFilter                # noqa: E402
 
 from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             QThread, QTimer, Signal)
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
-                           QPen, QPixmap, QPolygonF, QShortcut)
+                           QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPushButton,
                                QSizePolicy, QStackedWidget, QToolTip,
@@ -88,6 +90,11 @@ HINT_LINK_COLOR = "#8ab4e8"
 # видимой части в каждую сторону). Пана в это время не видно: карта уже
 # нарисована, и сдвиг — это сдвиг готовой картинки, а не перерисовка.
 VIEW_MARGIN = 0.25
+# Подсветка наведённого объекта рисуется по силуэту спрайта: белая кайма
+# шириной GLOW_EDGE_PX экранных px и лёгкая заливка самого силуэта, чтобы
+# значок «вспыхнул», но цифры и цвет владельца остались видны.
+GLOW_EDGE_PX = 2
+GLOW_FILL = 60
 
 # Сколько кадров в секунду перерисовывать и с какой скоростью едут герои.
 # `--fps` теперь именно кадры: день состоит из шагов, а не из одного кадра.
@@ -107,7 +114,7 @@ def hint_link(href, text):
                                                      text)
 
 
-def hints_text(show=("obstacles", "artifacts", "monsters")):
+def hints_text(show=gm1anim.LAYERS_DEFAULT):
     """Подсказка внизу + состояние слоёв (o — препятствия, a — артефакты, m — монстры).
 
     Возвращается html: каждая подпись — ссылка с кодом действия (`toggle`,
@@ -126,7 +133,9 @@ def hints_text(show=("obstacles", "artifacts", "monsters")):
              ("artifacts", "a — артефакты: %s"
               % ("вкл" if "artifacts" in show else "выкл")),
              ("monsters", "m — монстры: %s"
-              % ("вкл" if "monsters" in show else "выкл")))
+              % ("вкл" if "monsters" in show else "выкл")),
+             ("objects", "v — сокровищницы: %s"
+              % ("вкл" if "objects" in show else "выкл")))
     return " · ".join(hint_link(href, text) for href, text in parts)
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
@@ -194,6 +203,15 @@ def pil_to_qimage(img):
     data = img.tobytes("raw", "RGB")
     qimg = QImage(data, img.width, img.height, img.width * 3,
                   QImage.Format.Format_RGB888)
+    return qimg.copy()
+
+
+def pil_to_qimage_rgba(img):
+    """PIL RGBA -> QImage с копированием (для подсветки со своей альфой)."""
+    img = img.convert("RGBA")
+    data = img.tobytes("raw", "RGBA")
+    qimg = QImage(data, img.width, img.height, img.width * 4,
+                  QImage.Format.Format_RGBA8888)
     return qimg.copy()
 
 
@@ -598,6 +616,16 @@ def dwelling_popup(dwelling):
     return popup
 
 
+def monster_popup(monster):
+    """Подсказка отряда: существо, число, уровень."""
+    text = "монстр: %s" % monster.get("name")
+    if monster.get("count"):
+        text += " · %d существ" % monster["count"]
+    if monster.get("level"):
+        text += " · уровень %d" % monster["level"]
+    return Popup().add(seg(text))
+
+
 # ---------------------------------------------------------------------------
 # 3. Окно героя: отдельное окно-картинка рядом с курсором
 # ---------------------------------------------------------------------------
@@ -663,7 +691,7 @@ class PlayerView(QWidget):
         self.speed = float(speed)
         self.hold = float(hold)
         self.show = set(show if show is not None
-                        else ("obstacles", "artifacts", "monsters"))
+                        else gm1anim.LAYERS_DEFAULT)
 
         self.days = []
         self.anim = None
@@ -676,8 +704,10 @@ class PlayerView(QWidget):
         self._qimg_pos = None
         self._hot = []
         self._hot_pos = None
+        self._hot_zoom = None
         self._hover = None
         self._hover_text = None
+        self._glow = {}                  # кеш подсветки: (спрайт, толщина)
         # куда лёг кадр в холсте и с каким коэффициентом (окно может быть
         # меньше кадра — тогда кадр показывается уменьшенным)
         self._frame_rect = QRect(0, 0, 0, 0)
@@ -994,7 +1024,7 @@ class PlayerView(QWidget):
             self._view = []
             self._view_ready = None
             return
-        scale_z = max(1, int(round(self.anim.scale * self.zoom)))
+        scale_z = self.anim.display_scale(self.zoom)
         scene = self.anim.scene_at(self.pos)
         day_no = self.anim.day_number(self.pos)
         out = []
@@ -1087,36 +1117,69 @@ class PlayerView(QWidget):
         return True
 
     def _draw_hover(self, painter):
-        """Подсветка объекта — в координатах кадра через трансформацию карты."""
+        """Подсветка объекта — по силуэту спрайта, в координатах кадра.
+
+        Белая кайма идёт по контуру самого спрайта (`gm1anim.sprite_mask`), а
+        не по прямоугольнику с запасом: раньше рамка обводила bbox с полями
+        клетки таблицы и вставала вокруг пустого места рядом с городом или
+        жилищем.
+        """
         rect = self._map_rect()
         sx, sy = self._map_scale()
         if sx <= 0 or sy <= 0:
             return
+        item = self._hover
+        spr = item.get("spr")
         painter.save()
+        painter.setClipRect(rect)
         painter.translate(rect.x() - self.pan.x(), rect.y() - self.pan.y())
         painter.scale(sx, sy)
         painter.translate(0, -self.anim.header_h)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(255, 255, 255), 2)
-        pen.setCosmetic(True)                 # толщина — в экранных px
-        painter.setPen(pen)
-        painter.setBrush(QColor(255, 255, 255, 20))   # только чтобы значок «вспыхнул», цифра остаётся читаемой
-        # обводка — на 2 экранных px наружу от значка: так видно и цвет
-        # владельца, и саму подсветку, а не белое кольцо поверх красного
-        pad = 2.0 / max(min(sx, sy), 0.01)
-        box = QRectF(self._hover["rect"]).adjusted(-pad, -pad, pad, pad)
-        shape = self._hover.get("shape", "rect")
-        if shape == "circle":
-            painter.drawEllipse(box)
-        elif shape == "diamond":
-            cx, cy = box.center().x(), box.center().y()
-            r = box.width() / 2.0
-            painter.drawPolygon(QPolygonF([
-                QPointF(cx, cy - r), QPointF(cx + r, cy),
-                QPointF(cx, cy + r), QPointF(cx - r, cy)]))
+        if spr is not None:
+            # пиксель спрайта — это пиксель кадра, а на экране он тянется в
+            # `sx`. Кайму толщиной 2 экранных px при сильном зуме пришлось бы
+            # делать в десятки пикселей спрайта — там остаётся одна заливка.
+            step = item.get("step") or 1.0
+            # экранных пикселей на пиксель спрайта: пиксель спрайта — это
+            # `step` пикселей кадра, а пиксель кадра тянется в `sx`
+            per_px = max(min(sx, sy) * step, 0.01)
+            thickness = max(1, int(round(GLOW_EDGE_PX / per_px)))
+            glow = self._glow_image(spr, thickness)
+            x, y = item["pos"]
+            step = item.get("step") or 1.0
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                                  per_px < 1.0)
+            painter.drawImage(QRectF(x, y, spr.width * step,
+                                     spr.height * step), glow)
         else:
-            painter.drawRoundedRect(box, 3, 3)
+            painter.setPen(QPen(QColor(255, 255, 255), 2))
+            painter.drawRoundedRect(QRectF(item["rect"]), 3, 3)
         painter.restore()
+
+    def _glow_image(self, spr, thickness):
+        """Картинка подсветки: белая кайма шириной `thickness` + лёгкая заливка.
+
+        Считается один раз на (спрайт, толщину): кайма — это расширение
+        силуэта минус сам силуэт (`MaxFilter` по альфе), заливка — сам силуэт
+        с малой альфой. Кеш держит и картинку: пока она жива, `id(spr)` не
+        переиспользуется (спрайты приходят из кешей `gm1anim` и живут долго).
+        """
+        key = (id(spr), thickness)
+        entry = self._glow.get(key)
+        if entry is not None and entry[0] is spr:
+            return entry[1]
+        alpha = spr.getchannel("A").point(
+            lambda v: 255 if v >= gm1anim.MASK_ALPHA else 0)
+        grow = alpha.filter(ImageFilter.MaxFilter(2 * thickness + 1))
+        ring = ImageChops.subtract(grow, alpha)
+        fill = alpha.point(lambda v: GLOW_FILL if v else 0)
+        image = Image.new("RGBA", spr.size, (255, 255, 255, 0))
+        image.putalpha(ImageChops.lighter(ring, fill))
+        qimage = pil_to_qimage_rgba(image)
+        self._glow[key] = (spr, qimage)
+        if len(self._glow) > 256:
+            self._glow.clear()
+        return qimage
 
     def _draw_chart_point(self, painter):
         """Кружок вокруг точки графика, значение которой видно в подсказке."""
@@ -1134,18 +1197,23 @@ class PlayerView(QWidget):
 
     # --- горячие зоны ------------------------------------------------------
     def _hotspots(self):
-        """Объекты текущей сцены в координатах кадра: rect, подсказка, тип.
+        """Объекты текущей сцены в координатах кадра: силуэт, подсказка, тип.
 
-        Берутся координаты из той же сцены, что рисует gm1anim, поэтому
-        во время анимации подсветка едет вместе с кружком героя. Подсказки
-        сравнивают объект с прошлым днём: герой — с уходящим днём (`floor`),
-        города и шахты — с приходящим (`ceil`), потому что в сцене они уже
-        из нового дня. Сравнивать есть с чем только со второго дня, а у
-        только что нанятого героя прошлого дня нет вовсе — тогда без цветов.
+        Геометрию (что нарисовано и где) отдаёт `gm1anim.Anim.places` — тот
+        же список, по которому рисуется кадр. Раньше окно повторяло формулы
+        кадра своими, и они раз’езжались: попадание и подсветка вставали по
+        форме запасного значка, а не по самому спрайту. Здесь остаются только
+        силуэты и подсказки.
+
+        Подсказки сравнивают объект с прошлым днём: герой — с уходящим днём
+        (`floor`), города и шахты — с приходящим (`ceil`), потому что в сцене
+        они уже из нового дня. Сравнивать есть с чем только со второго дня, а
+        у только что нанятого героя прошлого дня нет вовсе — тогда без цветов.
         """
         if self.anim is None:
             return []
-        if self._hot_pos == self.pos and self._hot is not None:
+        if (self._hot_pos == self.pos and self._hot_zoom == self.zoom
+                and self._hot is not None):
             return self._hot
         day = self.anim.scene_at(self.pos)
         base = int(math.floor(self.pos + 1e-9))
@@ -1160,180 +1228,93 @@ class PlayerView(QWidget):
                       if prev_day_objects is not None else {})
         prev_objects = ({_key3(o): o for o in prev_day_objects["objects"]}
                         if prev_day_objects is not None else {})
-        s = self.anim.scale
+
+        # Горячие зоны считаются в том масштабе, в каком карта нарисована:
+        # при зуме `_render_view` рисует её заново с `scale * zoom` пикселей
+        # на клетку, и значки там уже спрайты, а не маркеры. Раньше окно
+        # считало их по масштабу кадра, и на приближенной карте подсветка
+        # вставала по форме мелкого значка, а не по спрайту под курсором.
+        s_disp = self.anim.display_scale(self.zoom)
+        k = self.anim.scale / float(s_disp)      # пиксель значка -> пиксель кадра
         w = self.anim.w
         hh = self.anim.header_h
+        day_no = self.anim.day_number(self.pos)
         hot = []
-
-        def cell(v):
-            # ровно то же округление, что в gm1anim._draw_map: подсветка
-            # должна ложиться на значок даже на дробной координате
-            return int(round(v * s)) + s // 2
-
-        def cells_rect(ox, cx, cy, half_cells):
-            # ровно тот же прямоугольник, что рисует gm1anim (без своего pad):
-            # подсветка должна ложиться ровно на объект
-            x0 = ox + (cx - half_cells) * s
-            y0 = hh + (cy - half_cells) * s
-            side = (2 * half_cells + 1) * s
-            return QRect(x0, y0, side, side)
-
-        def dot_rect(ox, cx, cy, radius):
-            cxx = ox + cell(cx)
-            cyy = hh + cell(cy)
-            return QRect(cxx - radius, cyy - radius, 2 * radius, 2 * radius)
-
-        def sprite_rect(ox, cx, cy, spr):
-            """Прямоугольник ВИДИМОЙ части спрайта в кадре.
-
-            Те же формулы, что в `gm1anim._draw_map` (низ — низ клетки, центр
-            — центр клетки), но берётся содержимое спрайта: клетка таблицы у
-            городов, жилищ и сокровищниц одна на все спрайты (192×192,
-            160×137, 196×141), и обводка по клетке выходила вдвое-втрое
-            больше самой картинки.
-            """
-            cxx = ox + cell(cx)
-            cyy = hh + cell(cy) + s // 2
-            dx, dy, bw, bh = gm1anim.sprite_box(spr)
-            return QRect(cxx - spr.width // 2 + dx, cyy - spr.height + dy,
-                         bw, bh)
-
-        sprite_k = s / float(gm1anim.MAP_TILE)
-        # мелкий масштаб: в кадре те же значки, что вычисляет `_draw_map`
-        # (критерий общий — по пикселям на клетку НА ЭКРАНЕ, см. `Anim.small`)
-        marker_small = self.anim.small(s)
-        flag_h = gm1anim.flag_height(s)
-
-        def add(kind, shape, rect, popup, data=None, prev=None):
-            item = {"kind": kind, "shape": shape, "rect": rect,
-                    "popup": popup, "text": popup.text,
-                    "html": popup.html}
-            if data is not None:
-                # `data` — исходная запись дня: по ней рисуется окно героя
-                # картинкой, когда мышь над героем
-                item["hero" if kind == "hero" else "data"] = data
-            if prev is not None:
-                # запись того же героя днём раньше — для зелёного/красного
-                # текста окна (навыки, статы, армия, новые артефакты)
-                item["hero_prev"] = prev
-            hot.append(item)
-
         for li, lvl in enumerate(self.anim.shown):
-            ox = li * w * s
-            if "artifacts" in self.anim.show:
-                for a in day["artifacts"]:
-                    if a["z"] != lvl or a["x"] >= w or a["y"] >= w:
-                        continue
-                    add("artifact", "circle",
-                        dot_rect(ox, a["x"], a["y"],
-                                 gm1anim.marker_radius("artifact", s)),
-                        Popup().add(seg("артефакт: %s" % a["name"])))
-            if "monsters" in self.anim.show:
-                for a in day["monsters"]:
-                    if (a["z"] != lvl or not 0 <= a["x"] < w
-                            or not 0 <= a["y"] < w):
-                        continue
-                    text = "монстр: %s" % a["name"]
-                    if a.get("count"):
-                        text += " · %d существ" % a["count"]
-                    if a.get("level"):
-                        text += " · уровень %d" % a["level"]
-                    add("monster", "circle",
-                        dot_rect(ox, a["x"], a["y"],
-                                 gm1anim.marker_radius("monster", s)),
-                        Popup().add(seg(text)))
-            for m in day["mines"]:
-                if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
-                    continue
-                # у шахты со спрайтом горячая зона — сам спрайт плюс флаг
-                # над ним (он шире кружка и выше клетки), иначе — прежний
-                # кружок с иконкой ресурса
-                terrain = gm1map.TERRAIN_NAMES.get(
-                    day["terrain"][lvl * w * w + m["y"] * w + m["x"]])
-                if marker_small:
-                    # на мелком масштабе шахта — иконка в цвете владельца:
-                    # горячая зона — её клетка (иконка шире клетки в полтора раза)
-                    add("mine", "rect",
-                        dot_rect(ox, m["x"], m["y"],
-                                 max(gm1anim.marker_radius("mine", s),
-                                     int(round(1.6 * s)))),
-                        mine_popup(m, prev_mines.get(_key3(m))))
-                    continue
-                mine_spr = gm1anim.mine_map_sprite(m.get("resource"), terrain,
-                                                   sprite_k)
-                if mine_spr is not None:
-                    rect = sprite_rect(ox, m["x"], m["y"], mine_spr)
-                    # флаг висит над спрайтом — включаем его в горячую зону
-                    # (пока флаги рисуются: см. `gm1anim.FLAGS_ENABLED`)
-                    if gm1anim.FLAGS_ENABLED:
-                        rect = rect.adjusted(-flag_h // 2, -flag_h,
-                                             flag_h // 2, 0)
-                    add("mine", "rect", rect,
-                        mine_popup(m, prev_mines.get(_key3(m))))
-                    continue
-                add("mine", "circle",
-                    dot_rect(ox, m["x"], m["y"],
-                             gm1anim.marker_radius("mine", s)),
-                    mine_popup(m, prev_mines.get(_key3(m))))
-            for o in day.get("objects") or ():
-                if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
-                    continue
-                obj_spr = (None if marker_small
-                           else gm1anim.object_map_sprite(o.get("def"),
-                                                          sprite_k))
-                rect = (sprite_rect(ox, o["x"], o["y"], obj_spr)
-                        if obj_spr is not None
-                        else dot_rect(ox, o["x"], o["y"],
-                                      gm1anim.marker_radius("object", s)))
-                add("object", "rect", rect,
-                    object_popup(o, prev_objects.get(_key3(o))))
-            for d in day["dwellings"]:
-                if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
-                    continue
-                dwell_spr = (None if marker_small
-                             else gm1anim.dwelling_map_sprite(d.get("sprite"),
-                                                              sprite_k))
-                if dwell_spr is not None:
-                    rect = sprite_rect(ox, d.get("sprite_x", d["x"]),
-                                       d["y"], dwell_spr)
+            ox = li * w * s_disp
+            for place in self.anim.places(day, lvl, day_no, s_disp, ox, hh):
+                data = place.get("data") or {}
+                kind = place["kind"]
+                prev = None
+                if kind == "mine":
+                    popup = mine_popup(data, prev_mines.get(_key3(data)))
+                elif kind == "object":
+                    popup = object_popup(data, prev_objects.get(_key3(data)))
+                elif kind == "dwelling":
+                    popup = dwelling_popup(data)
+                elif kind == "town":
+                    popup = town_popup(data, prev_towns.get(_key3(data)))
+                elif kind == "hero":
+                    prev = prev_heroes.get(data.get("hero_id"))
+                    popup = hero_popup(data, prev)
+                elif kind == "artifact":
+                    popup = Popup().add(seg("артефакт: %s" % data.get("name")))
                 else:
-                    rect = dot_rect(ox, d["x"], d["y"],
-                                    gm1anim.marker_radius("dwelling", s))
-                add("dwelling", "rect" if dwell_spr is not None else "diamond",
-                    rect, dwelling_popup(d))
-            for t in day["towns"]:
-                if t["z"] != lvl or t["x"] >= w or t["y"] >= w:
-                    continue
-                # у города с спрайтом горячая зона — сам спрайт (он занимает
-                # 5–6 клеток), иначе — прежний квадрат 3×3
-                town_spr = (None if marker_small
-                            else gm1anim.town_map_sprite(t.get("sprite"),
-                                                         sprite_k))
-                rect = (sprite_rect(ox, t["x"], t["y"], town_spr)
-                        if town_spr is not None
-                        else cells_rect(ox, t["x"], t["y"], 1))
-                add("town", "rect", rect,
-                    town_popup(t, prev_towns.get(_key3(t))))
-            for h in day["heroes"]:
-                if h["z"] != lvl or h["x"] >= w or h["y"] >= w:
-                    continue
-                hero_spr = (None if marker_small
-                            else gm1anim.hero_map_sprite(h.get("hero_class"),
-                                                         sprite_k))
-                prev_hero = prev_heroes.get(h["hero_id"])
-                if hero_spr is not None:
-                    add("hero", "rect", sprite_rect(ox, h["x"], h["y"],
-                                                    hero_spr),
-                        hero_popup(h, prev_hero), data=h, prev=prev_hero)
-                    continue
-                add("hero", "circle",
-                    dot_rect(ox, h["x"], h["y"],
-                             gm1anim.marker_radius("hero", s)),
-                    hero_popup(h, prev_hero), data=h, prev=prev_hero)
-
+                    popup = monster_popup(data)
+                spr = place.get("spr")
+                # Позиция значка в координатах кадра: по x масштаб общий, а по
+                # y из масштабирования вычитается шапка — она в кадре не
+                # масштабируется вместе с картой.
+                item = {"kind": kind, "data": data, "popup": popup,
+                        "text": popup.text, "html": popup.html,
+                        "spr": spr, "step": k,
+                        "pos": (place["pos"][0] * k,
+                                hh + (place["pos"][1] - hh) * k)}
+                item["rect"] = self._place_rect(item)
+                if spr is not None:
+                    # силуэт — по нему и попадание, и подсветка
+                    item["mask"] = gm1anim.sprite_mask(spr)
+                if kind == "hero":
+                    # по этой записи рисуется окно героя картинкой
+                    item["hero"] = data
+                    item["hero_prev"] = prev
+                hot.append(item)
         self._hot = hot
         self._hot_pos = self.pos
+        self._hot_zoom = self.zoom
         return hot
+
+    @staticmethod
+    def _place_rect(item):
+        """Прямоугольник видимой части значка в координатах кадра."""
+        spr = item.get("spr")
+        x, y = item["pos"]
+        if spr is None:
+            return QRect(int(x), int(y), 0, 0)
+        k = item.get("step") or 1.0
+        dx, dy, bw, bh = gm1anim.sprite_box(spr)
+        return QRect(int(round(x + dx * k)), int(round(y + dy * k)),
+                     max(1, int(round(bw * k))), max(1, int(round(bh * k))))
+
+    @staticmethod
+    def _in_shape(item, point):
+        """Попала ли точка кадра в значок — по силуэту, с допуском 2 px.
+
+        Допуск нужен, чтобы тыкать мышью в 6–12-пиксельный значок было
+        можно; проверяются пять точек (центр и четыре соседние). Прямоугольник
+        bbox для этого не годится: у города, жилища и сокровищницы вокруг
+        спрайта остаются прозрачные поля, и зона цепляла воздух рядом.
+        """
+        mask = item.get("mask")
+        if mask is None:
+            return item["rect"].adjusted(-2, -2, 2, 2).contains(point)
+        x, y = item["pos"]
+        step = item.get("step") or 1.0
+        for dx, dy in ((0, 0), (-2, 0), (2, 0), (0, -2), (0, 2)):
+            if gm1anim.mask_hit(mask, (point.x() + dx - x) / step,
+                                (point.y() + dy - y) / step):
+                return True
+        return False
 
     def _map_point(self, pt):
         """Точка холста -> координата кадра на карте (с зумом и паном)."""
@@ -1360,9 +1341,10 @@ class PlayerView(QWidget):
             return None                     # шапка и панель — не объекты карты
         point = self._map_point(pt).toPoint()
         for item in reversed(self._hotspots()):         # герои поверх городов
-            # допуск 2 px: прямоугольники ровно по значку, но тыкать в 6-пиксельный
-            # кружок мышью иначе слишком трудно
-            if item["rect"].adjusted(-2, -2, 2, 2).contains(point):
+            # попадание — по силуэту спрайта с допуском 2 px
+            # (`_in_shape`): прямоугольник bbox вокруг города или жилища
+            # цеплял прозрачные поля рядом с картинкой
+            if self._in_shape(item, point):
                 return item
         return None
 
@@ -1928,6 +1910,7 @@ class MainWindow(QMainWindow):
         self._shortcut("O", lambda: self.player.toggle_layer("obstacles"))
         self._shortcut("A", lambda: self.player.toggle_layer("artifacts"))
         self._shortcut("M", lambda: self.player.toggle_layer("monsters"))
+        self._shortcut("V", lambda: self.player.toggle_layer("objects"))
         # именно "Shift+G", а не "G": Qt хранит обе буквы без Shift и
         # последовательности становятся одинаковыми (шорткат не сработает вовсе)
         self._shortcut("g", self.player.goto_first)
@@ -1964,6 +1947,8 @@ class MainWindow(QMainWindow):
             player.toggle_layer("artifacts")
         elif code == "monsters":
             player.toggle_layer("monsters")
+        elif code == "objects":
+            player.toggle_layer("objects")
 
     def _seek_day(self, day):
         """Клик по полосе дней: встать на день `day` (1-based) и на паузу."""
@@ -2148,7 +2133,8 @@ def build_parser():
                          "показывает день за днём")
     ap.add_argument("--show", default=",".join(gm1anim.LAYERS_DEFAULT),
                     help="слои карты через запятую: obstacles (непроходимые "
-                         "клетки), artifacts, monsters; none — выключить всё "
+                         "клетки), artifacts, monsters (отряды), objects "
+                         "(сокровищницы); none — выключить всё "
                          "(по умолчанию включены все)")
     return ap
 

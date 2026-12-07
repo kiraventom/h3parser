@@ -301,7 +301,8 @@ def run_corpus(label, saves_dir):
           % (sum(blocked), len(blocked), got_on, got_off))
     # препятствия включены по умолчанию и в CLI, и в окне
     check("[%s] 3e3. препятствия по умолчанию включены" % tag,
-          set(gm1anim.LAYERS_DEFAULT) == {"obstacles", "artifacts", "monsters"}
+          set(gm1anim.LAYERS_DEFAULT) == {"obstacles", "artifacts", "monsters",
+                                          "objects"}
           and "obstacles" in gm1anim.Anim(days, scale=4).show,
           "LAYERS_DEFAULT = %s" % ", ".join(gm1anim.LAYERS_DEFAULT))
     # значки слоёв — спрайтами: у артефактов иконка из инвентаря, у монстров
@@ -766,6 +767,120 @@ def run_corpus(label, saves_dir):
         same.append(view.tobytes() == part.tobytes())
     check("[%s] 3j. кусок карты в масштабе кадра = кадр пиксель в пиксель" % tag,
           all(same), "уровней %d: %s" % (len(same), same))
+    # 3h21. значки «просмотра мира» (флаг города, щит героя, звезда
+    # артефакта): на мелком масштабе они вместо квадрата/кружка/золотой звезды
+    marks = gm1anim.vw_marks()
+    flags = [gm1anim.vw_mark("flag", p, 16) for p in range(8)]
+    shields = [gm1anim.vw_mark("shield", p, 16) for p in range(8)]
+    star = gm1anim.vw_mark("star", None, 16)
+    neutral = gm1anim.vw_mark("flag", 0xFF, 16)
+    check("[%s] 3h21. значки городов/героев/артефактов: 9 цветов и звезда"
+          % tag,
+          marks.get("kinds") == ["flag", "shield", "star"]
+          and marks.get("per_kind") == [9, 9, 1]
+          and marks.get("players") == 9
+          and all(i is not None for i in flags + shields)
+          and len({i.tobytes() for i in flags if i}) == 8
+          and len({i.tobytes() for i in shields if i}) == 8
+          and star is not None and neutral is not None
+          and neutral.tobytes() not in {i.tobytes() for i in flags if i}
+          and gm1anim.vw_mark("nonexistent", 0, 16) is None,
+          "клетки %s, цветов %d" % (marks.get("per_kind"), marks.get("players")))
+    saved_mark = gm1anim.vw_mark
+    try:
+        gm1anim.vw_mark = lambda *a, **k: None
+        gm1anim._SPRITES.clear()
+        no_marks = gm1anim.Anim(days, scale=4).frame(len(days) - 1)
+    finally:
+        gm1anim.vw_mark = saved_mark
+        gm1anim._SPRITES.clear()
+    check("[%s] 3h21b. без значков на мелком масштабе — прежние фигуры" % tag,
+          hashlib.md5(no_marks.tobytes()).hexdigest()
+          != hashlib.md5(frames[-1].tobytes()).hexdigest(),
+          "кадр со значками и без них различается")
+
+    # 3h22. на мелком масштабе точка отряда — ровно одна клетка в диаметре
+    # (было 1.2 клетки: при 6–9 px на клетку отряды сливались в пятна)
+    small_radii = {s: gm1anim.marker_radius("monster", s)
+                   for s in (4, 5, 8, 9)}
+    check("[%s] 3h22. точка отряда на мелком масштабе — с клетку" % tag,
+          all(abs(2 * r - s) <= 1 for s, r in small_radii.items())
+          and gm1anim.marker_radius("monster", BIG) >= int(BIG * 0.9),
+          "радиусы: 4→%d, 8→%d, 9→%d, %d→%d"
+          % (gm1anim.marker_radius("monster", 4),
+             gm1anim.marker_radius("monster", 8),
+             gm1anim.marker_radius("monster", 9), BIG,
+             gm1anim.marker_radius("monster", BIG)))
+
+    # 3h23. сокровищницы (важные объекты) — отключаемый слой
+    parse_ok = (gm1anim.parse_layers("objects") == {"objects"}
+                and gm1anim.parse_layers(
+                    ",".join(gm1anim.LAYERS_DEFAULT)) == set(
+                        gm1anim.LAYERS_DEFAULT))
+    obj_day = next((d for d in days if d.get("objects")), None)
+    picture = ""
+    same = True
+    empty = True
+    if obj_day is not None:
+        with_obj = gm1anim.Anim(days, scale=BIG).frame(len(days) - 1)
+        without = gm1anim.Anim(days, scale=BIG, show=("obstacles", "artifacts",
+                                                      "monsters")).frame(
+            len(days) - 1)
+        same = with_obj.tobytes() != without.tobytes()
+        scene = gm1anim.Anim(days, scale=BIG).scene_at(float(len(days) - 1))
+        hidden = gm1anim.Anim(days, scale=BIG,
+                              show=("obstacles", "artifacts", "monsters"))
+        empty = not [p for p in hidden.places(scene, 0, len(days) - 1, BIG, 0, 0)
+                     if p["kind"] == "object"]
+        picture = "объектов в дне %d" % len(obj_day["objects"])
+    check("[%s] 3h23. сокровищницы выключаются отдельным слоем" % tag,
+          parse_ok and "objects" in gm1anim.LAYERS_DEFAULT and same and empty,
+          "слой есть в умолчаниях, кадр меняется; %s" % picture)
+
+    # 3h24. силуэт спрайта для горячих зон: он меньше bbox, а прозрачные
+    # поля клетки в него не попадают
+    mask_ok = []
+    sprites = [gm1anim.town_map_sprite(name, 1.0) for name in town_defs]
+    sprites = [spr for spr in sprites if spr is not None][:3]
+    if not sprites:                        # города без спрайтов — жилища
+        sprites = [gm1anim.dwelling_map_sprite(name, 1.0)
+                   for name in dwell_defs]
+        sprites = [spr for spr in sprites if spr is not None][:3]
+    for spr in sprites:
+        mask = gm1anim.sprite_mask(spr)
+        dx, dy, w, h, rows = mask
+        filled = sum(x1 - x0 for row in rows for x0, x1 in row)
+        corners = [gm1anim.mask_hit(mask, dx, dy),
+                   gm1anim.mask_hit(mask, dx + w - 1, dy),
+                   gm1anim.mask_hit(mask, dx, dy + h - 1),
+                   gm1anim.mask_hit(mask, dx + w - 1, dy + h - 1)]
+        inside = any(gm1anim.mask_hit(mask, (x0 + x1) // 2, dy + i)
+                     for i, row in enumerate(rows) for x0, x1 in row)
+        mask_ok.append(0 < filled < w * h and not any(corners) and inside)
+    check("[%s] 3h24. силуэт спрайта уже bbox, углы за клетку не цепляют"
+          % tag, bool(mask_ok) and all(mask_ok),
+          "спрайтов проверено %d" % len(mask_ok))
+
+    # 3h25. `places` — общая раскладка кадра и горячих зон: у каждого вида
+    # объекта есть картинка и позиция, а выключенный слой в неё не попадает
+    place_anim = gm1anim.Anim(days, scale=BIG)
+    place_scene = place_anim.scene_at(float(len(days) - 1))
+    placed = place_anim.places(place_scene, 0, len(days) - 1, BIG, 0,
+                              place_anim.header_h)
+    kinds_placed = {p["kind"] for p in placed}
+    bad_place = [p for p in placed
+                 if p["spr"] is None or len(p["pos"]) != 2]
+    hidden_mon = [p for p in gm1anim.Anim(
+        days, scale=BIG, show=("obstacles",)).places(place_scene, 0,
+                                                     len(days) - 1, BIG, 0,
+                                                     place_anim.header_h)
+        if p["kind"] in ("artifact", "monster", "object")]
+    check("[%s] 3h25. places(): что нарисовано, то и в горячей зоне" % tag,
+          {"mine", "town", "hero", "dwelling"} <= kinds_placed
+          and not bad_place and not hidden_mon,
+          "видов %d, без картинки %d, скрытых попало %d"
+          % (len(kinds_placed), len(bad_place), len(hidden_mon)))
+
     one = gm1anim.Anim(days, scale=4, level="both", player="0")
     check("[%s] 5. туман убран: карта целиком, --player ни на что не влияет"
           % tag,
