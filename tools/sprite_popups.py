@@ -619,15 +619,13 @@ def _up_arrow(draw, xy, size=9):
 def _dwelling_items(town):
     """Ряд жилищ города для карточки: иконки постройки и существа + числа."""
     faction = town.get("faction") or gm1anim.town_faction(town.get("type"))
-    base, upgraded = town_buildings.DWELLINGS.get(faction, ((), ()))
+    variants = town_buildings.DWELLINGS.get(faction) or {}
     items = []
     for row in town.get("dwelling_rows") or ():
         cid = row.get("creature")
-        order = base if row.get("upgraded") else base
-        index = row.get("level") - 1 if row.get("level") else None
-        stem = None
-        if index is not None and index < len(order):
-            stem = (upgraded if row.get("upgraded") else base)[index]
+        options = variants.get(row.get("level")) or ()
+        variant = min(row.get("variant") or 0, max(0, len(options) - 1))
+        stem = options[variant] if options else None
         icon = town_buildings.icon(stem, max(DWELL_ICON))
         portrait = gm1anim.creature_portrait(cid, DWELL_PORTRAIT)
         if portrait is None:

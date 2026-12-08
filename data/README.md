@@ -200,7 +200,7 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `flags.png` | флаг игрока 13×20 с древком | одна полоса, клетка = номер цвета (0 красный … 7 розовый) |
 | `flags.json` | раскладка флагов | 8 клеток по 13×20 |
 | `flag_masks.json` | маски полотна флага на спрайтах карты | таблица → имя клетки → `[[x, y, w, h, строки из «#» и «.»]]`: где на спрайте полотно, внутренность которого заливается цветом владельца; собирает `tools/gen_flag_masks.py` по готовым таблицам `*_sprites.png` (сырьё вики для этого не нужно) |
-| `building_icons.png` | иконки построек 58×64 для окна города | одна строка, индекс — имя файла с вики (нижний регистр, `bocshal1`, `bofcchal1`, …); собирает `tools/gen_building_icons.py --raw <каталог png>` (страницы `Extracted/Sprites/BuildingIcons` и `BuildingIcons/factory`, 408 файлов) |
+| `building_icons.png` | иконки построек 58×64 для окна города | одна строка, индекс — имя файла с вики (нижний регистр, `bocshal1`, `bofchal1`, …); собирает `tools/gen_building_icons.py --raw <каталог png>` (страницы `Extracted/Sprites/BuildingIcons` и `BuildingIcons/factory`, 408 файлов: девять городов SoD, Cove `Bocv*`, Factory `Bofc*`/`Bof*`) |
 | `building_icons.json` | раскладка иконок построек | `icons`: имя файла → клетка; пары «бит маски зданий → файл» — в `tools/town_buildings.py` |
 | `dwelling_sprites.png` | жилище на карте | одна строка, клетка 160×137, индекс — имя дефа жилища из сейва (`avgpike0`, `avggorg0`, …); спрайт в клетке прижат низом |
 | `dwelling_sprites.json` | раскладка жилищ | `dwellings`: деф → клетка. Пары «существо → деф» (`DWELLING_DEFS` в `gm1anim`) в JSON нет: она выписана руками по сокращениям имён дефов и сверена с сейвами (`test_gm1popups.py`: все пары, которые игра положила в записи жилищ, совпали) |

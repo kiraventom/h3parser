@@ -533,9 +533,19 @@ python3 tools/gm1gui.py /path/to/saves --show none   # без артефакто
 
 Иконки и пары «бит маски → файл» выписаны в `tools/town_buildings.py`
 (источник — `Extracted/Sprites/BuildingIcons` и её подстраница `/factory`,
-собирает `tools/gen_building_icons.py`). Пока без иконок: Cove и Bulwark
-(у последнего по решению человека — пустые квадраты), амбар и кузница у
-Rampart, Башни и Тёмницы, особые здания большинства городов.
+собирает `tools/gen_building_icons.py`). Пары «жилище → существо» для Factory
+и Cove взяты со страниц городов вики, где каждая иконка лежит отдельным
+файлом с именем здания (`Factory_Halfling_Adobe.gif`, `Cove_Gunpowder_
+Warehouse.gif`), и сверены с атласом попиксельно, а не на глаз: у Factory
+Adobe/Manufactory/Ranch/Foundry/Serpentarium/Watchtower/Catacombs/Gantry плюс
+Pen — это орда ( +3 Armadillo), у Cove Nymph Waterfall/Shack/Frigate (+
+Gunpowder Warehouse — второй апгрейд третьего уровня)/Nest/Tower of the
+Seas/Nix Fort/Maelstrom. У Cove третий уровень улучшается дважды, поэтому
+иконка и существо выбираются по биту: 39 — Corsair, 46 — Sea Dog.
+
+Пока без иконок: Bulwark (на вики иконок нет — по решению человека пустые
+квадраты), амбар и кузница у Rampart, Башни и Тёмницы, особые здания
+большинства городов.
 
 Дифф к прошлому дню — тот же, что в окне героя: у отряда «зачёркнутое
 старое → новое» зелёным при приросте и красным при потере, погибший отряд —

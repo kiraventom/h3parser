@@ -1518,6 +1518,7 @@ def town_dwelling_rows(town, ext_growth=None):
     hordes = town_buildings.horde_growth(faction, built)
     grail = 26 in built
     avail = list(town.get("available") or ()) + [None] * 7
+    extra_upgrade = town_buildings.EXTRA_UPGRADE.get(faction) or {}
     rows = []
     for level in levels:
         if level == 8:
@@ -1526,8 +1527,17 @@ def town_dwelling_rows(town, ext_growth=None):
             low, up = 29 + level, 36 + level
         is_built = low in built or up in built
         upgraded = up in built
+        # у Cove третий уровень улучшается дважды: второй апгрейд — свой бит
+        # и своё существо (Sea Dog)
+        variant = 1 if upgraded else 0
         cid = None
+        if level in extra_upgrade and extra_upgrade[level][0] in built:
+            variant = 2
+            cid = extra_upgrade[level][1]
+            is_built = upgraded = True
         for c, info in sorted(creature_table().items()):
+            if cid is not None:
+                break
             if info.get("town") != faction or info.get("level") != level:
                 continue
             if bool(info.get("upgraded")) == upgraded:
@@ -1543,7 +1553,7 @@ def town_dwelling_rows(town, ext_growth=None):
             growth = int(growth * 1.5)
         rows.append({"level": level, "creature": cid,
                      "name": info.get("name"), "built": is_built,
-                     "upgraded": upgraded,
+                     "upgraded": upgraded, "variant": variant,
                      "available": avail[level - 1] if is_built else 0,
                      "growth": growth, "base_growth": base,
                      "booster": bool(base) and growth > int(base * mult),

@@ -96,6 +96,8 @@ ICONS = {
         # Special 6 (бит 22) — Library
         "special_magic": "botgldl",
     },
+    # Factory: Bank (особое), Artifact Merchants (особое), Mana Generator —
+    # магическое особое, как Mana Vortex у Тёмницы; Lightning Rod — Грааль
     "Factory": {
         "hall": ("bofchal1", "bofchal2", "bofchal3", "bofchal4"),
         "fort": ("bofccas1", "bofccas2", "bofccas3"),
@@ -104,7 +106,18 @@ ICONS = {
         "tavern": "bofctav", "ship": "bofcship", "market": "bofcmrk1",
         "silo": "bofcmrk2", "smith": "bofcsmth", "grail": "bofcholy",
         "special1": "bofcbank", "special2": "bofcmrch",
-        "special_magic": "bofcage", "special3": "bofcspc2",
+        "special_magic": "bofcspc2",
+    },
+    # Cove: Grotto и Thieves' Guild — особые, Roost — особое без эффекта на
+    # найм, Lodestar — Грааль (в атласе та же картинка, что `bocvgral`)
+    "Cove": {
+        "hall": ("bocvhal2", "bocvhal3", "bocvhal4"),
+        "fort": ("bocvcas1", "bocvcas2", "bocvcas3"),
+        "guild": ("bocvgmg1", "bocvgmg2", "bocvgmg3", "bocvgmg4"),
+        "tavern": "bocvtave", "ship": "bocvdock", "market": "bocvmark",
+        "smith": "bocvsmth", "grail": "bocvgral",
+        "special1": "bocvgrot", "special2": "bocvthgd",
+        "special3": "bocvas1p",
     },
     "Dungeon": {
         "hall": ("bodhall1", "bodhall2", "bodhall3", "bodhall4"),
@@ -118,52 +131,70 @@ ICONS = {
     },
 }
 
-#: Иконки жилищ по уровням: (базовое существо, улучшенное).
+#: Иконки жилищ по уровням: {город: {уровень: (вариант 0, улучшенный, [второй
+#: апгрейд])}}. Имена файлов взяты с вики страницей зданий своего города
+#: (`Cove_Frigate.gif`, `Factory_Halfling_Adobe.gif` и т.п.) и сверены с
+#: атласом один в один — скриптом по пикселям, поэтому пары не на глаз.
+#: У Cove третий уровень улучшается дважды (Corsair — `Frigate`, Sea Dog —
+#: `Gunpowder Warehouse`, бит 46), у Factory восемь уровней (Gantry).
 DWELLINGS = {
-    "Castle": (("bocspik1", "bocscrs1", "bocsgr1", "bocsswd2", "bocsmon1",
-                "bocscv1", "bocsang1"),
-               ("bocspik2", "bocscrs2", "bocsgr2", "bocsswd2", "bocsmon2",
-                "bocscv2", "bocsang2")),
-    "Rampart": (("borcen1", "bordwf1", "borelf1", "borpeg1", "bortre1",
-                 "boruni1", "bordra1"),
-                ("borcen2", "bordwf2", "borelf2", "borpeg2", "bortre2",
-                 "boruni2", "bordra2")),
-    "Inferno": (("boiimp1", "boigog1", "boihnd1", "boidmn1", "boipit1",
-                 "boiefr1", "boidvl1"),
-                ("boiimp2", "boigog2", "boihnd2", "boidmn2", "boipit2",
-                 "boiefr2", "boidvl2")),
-    "Necropolis": (("bonskel1", "bonzomb1", "bonwigh1", "bonvamp1",
-                    "bonlich1", "bonbkni1", "bonbone1"),
-                   ("bonskel2", "bonzomb2", "bonwigh2", "bonvamp2",
-                    "bonlich2", "bonbkni2", "bonbone2")),
-    "Conflux": (("boedn_0", "boedn_1", "boedn_2", "boedn_3", "boedn_4",
-                 "boedn_5", "boedn_6"),
-                ("boeup_0", "boeup_1", "boeup_2", "boeup_3", "boeup_4",
-                 "boeup_5", "boeup_6")),
-    "Tower": (("botgrem1", "botgar1", "botgolm1", "botmag1", "botgen1",
-               "botnaga1", "bottit1"),
-              ("botgrem2", "botgar2", "botgolm2", "botmag2", "botgen2",
-               "botnaga2", "bottit2")),
-    "Dungeon": (("bodtrog1", "bodharp1", "bodbeh1", "bodmedu1", "bodmino1",
-                 "bodmant1", "boddrag1"),
-                ("bodtrog2", "bodharp2", "bodbeh2", "bodmedu2", "bodmino2",
-                 "bodmant2", "boddrag2")),
-    "Stronghold": (("bosgob1", "boswolf1", "bosorc1", "bosogre1", "bosroc1",
-                    "boscyc1", "bosbeh1"),
-                   ("bosgob2", "boswolf2", "bosorc2", "bosogre2", "bosroc2",
-                    "boscyc2", "bosbeh2")),
-    "Fortress": (("bofgnol1", "boflizr1", "boffly1", "bofbas1", "bofgorg1",
-                  "bofwyvr1", "bofhydr1"),
-                 ("bofgnol2", "boflizr2", "boffly2", "bofbas2", "bofgorg2",
-                  "bofwyvr2", "bofhydr2")),
+    "Castle": {1: ("bocspik1", "bocspik2"), 2: ("bocscrs1", "bocscrs2"),
+               3: ("bocsgr1", "bocsgr2"), 4: ("bocsswd2", "bocsswd2"),
+               5: ("bocsmon1", "bocsmon2"), 6: ("bocscv1", "bocscv2"),
+               7: ("bocsang1", "bocsang2")},
+    "Rampart": {1: ("borcen1", "borcen2"), 2: ("bordwf1", "bordwf2"),
+                3: ("borelf1", "borelf2"), 4: ("borpeg1", "borpeg2"),
+                5: ("bortre1", "bortre2"), 6: ("boruni1", "boruni2"),
+                7: ("bordra1", "bordra2")},
+    "Tower": {1: ("botgrem1", "botgrem2"), 2: ("botgar1", "botgar2"),
+              3: ("botgolm1", "botgolm2"), 4: ("botmag1", "botmag2"),
+              5: ("botgen1", "botgen2"), 6: ("botnaga1", "botnaga2"),
+              7: ("bottit1", "bottit2")},
+    "Inferno": {1: ("boiimp1", "boiimp2"), 2: ("boigog1", "boigog2"),
+                3: ("boihnd1", "boihnd2"), 4: ("boidmn1", "boidmn2"),
+                5: ("boipit1", "boipit2"), 6: ("boiefr1", "boiefr2"),
+                7: ("boidvl1", "boidvl2")},
+    "Necropolis": {1: ("bonskel1", "bonskel2"), 2: ("bonzomb1", "bonzomb2"),
+                   3: ("bonwigh1", "bonwigh2"), 4: ("bonvamp1", "bonvamp2"),
+                   5: ("bonlich1", "bonlich2"), 6: ("bonbkni1", "bonbkni2"),
+                   7: ("bonbone1", "bonbone2")},
+    "Dungeon": {1: ("bodtrog1", "bodtrog2"), 2: ("bodharp1", "bodharp2"),
+                3: ("bodbeh1", "bodbeh2"), 4: ("bodmedu1", "bodmedu2"),
+                5: ("bodmino1", "bodmino2"), 6: ("bodmant1", "bodmant2"),
+                7: ("boddrag1", "boddrag2")},
+    "Stronghold": {1: ("bosgob1", "bosgob2"), 2: ("boswolf1", "boswolf2"),
+                   3: ("bosorc1", "bosorc2"), 4: ("bosogre1", "bosogre2"),
+                   5: ("bosroc1", "bosroc2"), 6: ("boscyc1", "boscyc2"),
+                   7: ("bosbeh1", "bosbeh2")},
+    "Fortress": {1: ("bofgnol1", "bofgnol2"), 2: ("boflizr1", "boflizr2"),
+                 3: ("boffly1", "boffly2"), 4: ("bofbas1", "bofbas2"),
+                 5: ("bofgorg1", "bofgorg2"), 6: ("bofwyvr1", "bofwyvr2"),
+                 7: ("bofhydr1", "bofhydr2")},
+    "Conflux": {1: ("boedn_0", "boeup_0"), 2: ("boedn_1", "boeup_1"),
+                3: ("boedn_2", "boeup_2"), 4: ("boedn_3", "boeup_3"),
+                5: ("boedn_4", "boeup_4"), 6: ("boedn_5", "boeup_5"),
+                7: ("boedn_6", "boeup_6")},
+    # Cove: Nymph Waterfall, Shack, Frigate (+ Gunpowder Warehouse — второй
+    # апгрейд третьего уровня), Nest, Tower of the Seas, Nix Fort, Maelstrom
+    "Cove": {1: ("bocvnmp1", "bocvnmp2"),
+             2: ("bocvsay1", "bocvsay2"),
+             3: ("bocvpir1", "bocvpir2", "bocvpgr3"),
+             4: ("bocvass1", "bocvass2"),
+             5: ("bocvsor1", "bocvsor2"),
+             6: ("bocvnix1", "bocvnix2"),
+             7: ("bocvwhr1", "bocvwhr2")},
     # Factory: Adobe (Halfling), Manufactory (Mechanic), Ranch (Armadillo),
     # Foundry (Automaton), Serpentarium (Sandworm), Watchtower (Gunslinger),
     # Catacombs (Couatl), Gantry (Dreadnought — восьмой уровень HotA)
-    "Factory": (("bofcadb1", "bofcman1", "bofcran1", "bofcfnd1", "bofcsrp1",
-                 "bofcwtc1", "bofccat1", "bofcgnt1"),
-                ("bofcadb2", "bofcman2", "bofcran2", "bofcfnd2", "bofcsrp2",
-                 "bofcwtc2", "bofccat2", "bofcgnt2")),
+    "Factory": {1: ("bofcadb1", "bofcadb2"), 2: ("bofcman1", "bofcman2"),
+                3: ("bofcran1", "bofcran2"), 4: ("bofcfnd1", "bofcfnd2"),
+                5: ("bofcsrp1", "bofcsrp2"), 6: ("bofcwtc1", "bofcwtc2"),
+                7: ("bofccat1", "bofccat2"), 8: ("bofcgnt1", "bofcgnt2")},
 }
+
+#: Второй апгрейд уровня (у Cove третий уровень улучшается дважды):
+#: {город: {уровень: (бит, id существа)}}.
+EXTRA_UPGRADE = {"Cove": {3: (46, 151)}}
 
 #: Иконки «орды»: (город) → {бит: (иконка обычная, иконка улучшенной)}.
 HORDE_ICONS = {

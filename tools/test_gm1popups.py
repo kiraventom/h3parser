@@ -311,6 +311,7 @@ def main():
         rows = [dict(row) for row in town["dwelling_rows"]]
         for row in rows:
             row["upgraded"] = upgraded and row["built"]
+            row["variant"] = 1 if row["upgraded"] else 0
             row["booster"] = booster and row["built"]
         return dict(town, dwelling_rows=rows)
 
@@ -359,13 +360,29 @@ def main():
     for icons in town_buildings.ICONS.values():
         for value in icons.values():
             stems.update(value if isinstance(value, tuple) else [value])
-    for base, up in town_buildings.DWELLINGS.values():
-        stems.update(base)
-        stems.update(up)
+    for levels in town_buildings.DWELLINGS.values():
+        for variants in levels.values():
+            stems.update(variants)
     for pair in town_buildings.HORDE_ICONS.values():
         for value in pair.values():
             stems.update(value)
     missing = sorted(stem for stem in stems if stem not in atlas)
+    # Cove: третий уровень улучшается дважды — Corsair (бит 39) и Sea Dog
+    # (бит 46, свой файл Gunpowder Warehouse)
+    cove = {"name": "Пиратская Бухта", "type": 9, "owner": 0, "faction": "Cove",
+            "buildings": [10, 30, 31, 32, 37, 38, 46], "available": [7] * 7,
+            "garrison": []}
+    cove_rows = {row["level"]: row for row in
+                 gm1anim.town_dwelling_rows(cove)}
+    check("Cove: у третьего уровня два апгрейда",
+          cove_rows[3]["variant"] == 2 and cove_rows[3]["creature"] == 151
+          and cove_rows[3]["name"] == "Sea Dog",
+          "%s" % (cove_rows[3],))
+    items3 = sprite_popups._dwelling_items(dict(cove, dwelling_rows=[cove_rows[3]]))
+    check("Cove: Sea Dog рисуется иконкой Gunpowder Warehouse",
+          items3 and items3[0]["icon"] is not None
+          and town_buildings.DWELLINGS["Cove"][3][2] == "bocvpgr3")
+
     check("город: все иконки построек есть в атласе",
           not missing and len(stems) > 100,
           "ссылок %d, нет %s" % (len(stems), missing[:4]))
