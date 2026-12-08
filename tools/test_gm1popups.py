@@ -470,6 +470,30 @@ def main():
         check("%s: все клетки строк имеют иконку" % faction, not absent,
               "%s" % absent)
 
+    # Fortress: в SoD спрайты Кровавого обелиска и Глифов страха перепутаны
+    # местами (известный баг оригинала), поэтому пары взяты по вики, а не по
+    # `campaignBonus` из VCMI. Сверено со скриншотами из игры 2026-12-08:
+    # «Обелиск Крови» — пирамиды (`bofcasta`), «Знаки Страха» — решётка
+    # (`bofcastd`), «Клетка Воителей» — дерево (`bofcage`); биты при этом по
+    # VCMI: SPECIAL_1 = 17 (клетка), SPECIAL_2 = 21 (обелиск), SPECIAL_3 = 22
+    # (знаки) — проверено по цепочке requires: обелиск требует форт, знаки
+    # требуют обелиск, клетка требует обелиск и ратушу.
+    fortress = town_buildings.ICONS["Fortress"]
+    check("Fortress: особые спрайты — как в игре, а не как в VCMI",
+          fortress["special1"] == "bofcage"
+          and fortress["special2"] == "bofcasta"
+          and fortress["special3"] == "bofcastd",
+          "%s" % {k: fortress[k] for k in ("special1", "special2",
+                                          "special3")})
+    special_icons = [town_buildings.icon(fortress[key])
+                     for key in ("special1", "special2", "special3")]
+    check("Fortress: три особых — три разные картинки",
+          all(icon is not None for icon in special_icons)
+          and differs(special_icons[0].convert("RGB"),
+                      special_icons[1].convert("RGB"))
+          and differs(special_icons[1].convert("RGB"),
+                      special_icons[2].convert("RGB")))
+
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)
     try:
