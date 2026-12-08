@@ -55,6 +55,7 @@ sys.path.insert(0, HERE)
 from PIL import ImageChops                                        # noqa: E402
 import gm1anim                                                       # noqa: E402
 import gm1gui                                                        # noqa: E402
+import hero_modes                                                    # noqa: E402
 import gm1map                                                        # noqa: E402
 import gm1timeline                                                   # noqa: E402
 import popup_canvas                                                  # noqa: E402
@@ -578,6 +579,11 @@ def test_corpus(label, folder):
           mon is not None and mon["text"].startswith("монстр: ")
           and "существ" in mon["text"],
           (mon or {}).get("text", ""))
+    check("%s: у монстра в подсказке мощь (AI value × число)" % label,
+          mon is not None and "мощь" in mon["text"],
+          (mon or {}).get("text", ""))
+    check("%s: в нижней полосе есть подсказка про ПКМ" % label,
+          "ПКМ по герою" in gm1gui.hints_text())
 
     # --- окно героя картинкой вместо текстовой подсказки ------------------
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
@@ -599,6 +605,69 @@ def test_corpus(label, folder):
           bare.size() == image.size()
           and bare.constBits()[:len(bare.bits())] != image.constBits()[:len(image.bits())],
           "окно отличается от пустого фона")
+
+    # --- ПКМ по герою: рюкзак, книга заклинаний и обратно ----------------
+    # Режим — на всю программу: меняется только правой кнопкой по герою и
+    # не сбрасывается ни наведением на другого, ни сменой дня.
+    click_at = None
+    for cand in [h for h in hot if h["kind"] == "hero"]:
+        p = shape_point(cand)
+        screen = QPoint(int(player._frame_rect.x() + p.x() * player._factor),
+                        int(player._frame_rect.y() + p.y() * player._factor))
+        if player._hit(screen) is cand:
+            click_at = screen
+            hero_item = cand
+            break
+    sizes = []
+    check("%s: режим попапа героя по умолчанию — окно героя" % label,
+          player.hero_mode == hero_modes.MODE_HERO)
+    if click_at is not None:
+        QTest.mouseClick(player, Qt.MouseButton.RightButton,
+                         Qt.KeyboardModifier.NoModifier, click_at)
+        wait_for(lambda: player.hero_mode == hero_modes.MODE_BACKPACK,
+                 timeout=2.0)
+        sizes.append((player.hero_mode, player.sprite_image(hero_item)))
+        QTest.mouseClick(player, Qt.MouseButton.RightButton,
+                         Qt.KeyboardModifier.NoModifier, click_at)
+        wait_for(lambda: player.hero_mode == hero_modes.MODE_SPELLBOOK,
+                 timeout=2.0)
+        sizes.append((player.hero_mode, player.sprite_image(hero_item)))
+        QTest.mouseClick(player, Qt.MouseButton.RightButton,
+                         Qt.KeyboardModifier.NoModifier, click_at)
+        wait_for(lambda: player.hero_mode == hero_modes.MODE_HERO, timeout=2.0)
+        again = player.sprite_image(hero_item)
+    else:
+        again = None
+    check("%s: ПКМ по герою перебирает три режима и возвращается" % label,
+          [mode for mode, _img in sizes]
+          == [hero_modes.MODE_BACKPACK, hero_modes.MODE_SPELLBOOK]
+          and player.hero_mode == hero_modes.MODE_HERO,
+          "режимы %s" % [mode for mode, _img in sizes])
+    check("%s: в разных режимах разные картинки попапа" % label,
+          len(sizes) == 2 and all(img is not None for _m, img in sizes)
+          and (sizes[0][1].width(), sizes[0][1].height())
+          != (sizes[1][1].width(), sizes[1][1].height())
+          and (again.width(), again.height()) == gm1gui.hero_window.SIZE,
+          "размеры %s, назад %s"
+          % ([(img.width(), img.height()) for _m, img in sizes],
+             (again.width(), again.height()) if again else None))
+    # режим переживает наведение на другого героя и переход на другой день
+    player.hero_mode = hero_modes.MODE_SPELLBOOK
+    if len(hot) > 1:
+        other = [h for h in hot if h["kind"] != "hero"][0]
+        p = shape_point(other)
+        QTest.mouseMove(player, QPoint(
+            int(player._frame_rect.x() + p.x() * player._factor),
+            int(player._frame_rect.y() + p.y() * player._factor)))
+        wait_for(lambda: player._hover is not None, timeout=2.0)
+    player.step(1)
+    wait_for(lambda: player.pos >= 1.0, timeout=2.0)
+    check("%s: режим попапа героя не сбрасывается" % label,
+          player.hero_mode == hero_modes.MODE_SPELLBOOK,
+          "режим %d" % player.hero_mode)
+    player.hero_mode = hero_modes.MODE_HERO
+    player.step(-player.idx)
+    wait_for(lambda: player.pos <= 0.0, timeout=2.0)
 
     # --- диффы с прошлым днём: зелёное/красное, как в игре -----------------
     # (функционал вернулся после перехода на окно-картинку)
@@ -1012,7 +1081,7 @@ def test_corpus(label, folder):
                    and abs(hero_rect.height() - want.height()) <= 1)
     else:
         # без спрайта героя — прежний кружок с уровнем
-        radius = gm1anim.marker_radius("hero", s_disp)
+        radius = gm1anim.marker_radius("hero", s_disp, anim.small(s_disp))
         want = QRect(int(round((day_hero["x"] * s_disp + s_disp // 2
                                 - radius - 1) * k)),
                      int(round(anim.header_h

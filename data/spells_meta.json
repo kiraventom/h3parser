@@ -1,0 +1,282 @@
+{
+ "0": {
+  "level": 1,
+  "school": "water"
+ },
+ "1": {
+  "level": 2,
+  "school": "water"
+ },
+ "10": {
+  "level": 2,
+  "school": "earth"
+ },
+ "11": {
+  "level": 3,
+  "school": "fire"
+ },
+ "12": {
+  "level": 3,
+  "school": "earth"
+ },
+ "13": {
+  "level": 2,
+  "school": "fire"
+ },
+ "14": {
+  "level": 3,
+  "school": "earth"
+ },
+ "15": {
+  "level": 1,
+  "school": "all"
+ },
+ "16": {
+  "level": 2,
+  "school": "water"
+ },
+ "17": {
+  "level": 2,
+  "school": "air"
+ },
+ "18": {
+  "level": 5,
+  "school": "earth"
+ },
+ "19": {
+  "level": 4,
+  "school": "air"
+ },
+ "2": {
+  "level": 2,
+  "school": "all"
+ },
+ "20": {
+  "level": 3,
+  "school": "water"
+ },
+ "21": {
+  "level": 3,
+  "school": "fire"
+ },
+ "22": {
+  "level": 4,
+  "school": "fire"
+ },
+ "23": {
+  "level": 4,
+  "school": "earth"
+ },
+ "24": {
+  "level": 2,
+  "school": "earth"
+ },
+ "25": {
+  "level": 3,
+  "school": "air"
+ },
+ "26": {
+  "level": 4,
+  "school": "fire"
+ },
+ "27": {
+  "level": 1,
+  "school": "earth"
+ },
+ "28": {
+  "level": 3,
+  "school": "air"
+ },
+ "29": {
+  "level": 4,
+  "school": "fire"
+ },
+ "3": {
+  "level": 1,
+  "school": "earth"
+ },
+ "30": {
+  "level": 2,
+  "school": "air"
+ },
+ "31": {
+  "level": 1,
+  "school": "fire"
+ },
+ "32": {
+  "level": 1,
+  "school": "water"
+ },
+ "33": {
+  "level": 3,
+  "school": "earth"
+ },
+ "34": {
+  "level": 3,
+  "school": "earth"
+ },
+ "35": {
+  "level": 1,
+  "school": "water"
+ },
+ "36": {
+  "level": 5,
+  "school": "air"
+ },
+ "37": {
+  "level": 1,
+  "school": "water"
+ },
+ "38": {
+  "level": 4,
+  "school": "earth"
+ },
+ "39": {
+  "level": 3,
+  "school": "earth"
+ },
+ "4": {
+  "level": 2,
+  "school": "air"
+ },
+ "40": {
+  "level": 5,
+  "school": "fire"
+ },
+ "41": {
+  "level": 1,
+  "school": "water"
+ },
+ "42": {
+  "level": 1,
+  "school": "fire"
+ },
+ "43": {
+  "level": 1,
+  "school": "fire"
+ },
+ "44": {
+  "level": 2,
+  "school": "air"
+ },
+ "45": {
+  "level": 2,
+  "school": "water"
+ },
+ "46": {
+  "level": 1,
+  "school": "earth"
+ },
+ "47": {
+  "level": 2,
+  "school": "air"
+ },
+ "48": {
+  "level": 4,
+  "school": "water"
+ },
+ "49": {
+  "level": 3,
+  "school": "water"
+ },
+ "5": {
+  "level": 1,
+  "school": "air"
+ },
+ "50": {
+  "level": 4,
+  "school": "earth"
+ },
+ "51": {
+  "level": 2,
+  "school": "air"
+ },
+ "52": {
+  "level": 3,
+  "school": "fire"
+ },
+ "53": {
+  "level": 1,
+  "school": "air"
+ },
+ "54": {
+  "level": 1,
+  "school": "earth"
+ },
+ "55": {
+  "level": 4,
+  "school": "fire"
+ },
+ "56": {
+  "level": 4,
+  "school": "fire"
+ },
+ "57": {
+  "level": 5,
+  "school": "air"
+ },
+ "58": {
+  "level": 4,
+  "school": "air"
+ },
+ "59": {
+  "level": 4,
+  "school": "fire"
+ },
+ "6": {
+  "level": 5,
+  "school": "air"
+ },
+ "60": {
+  "level": 3,
+  "school": "air"
+ },
+ "61": {
+  "level": 3,
+  "school": "water"
+ },
+ "62": {
+  "level": 2,
+  "school": "fire"
+ },
+ "63": {
+  "level": 3,
+  "school": "water"
+ },
+ "64": {
+  "level": 2,
+  "school": "water"
+ },
+ "65": {
+  "level": 4,
+  "school": "water"
+ },
+ "66": {
+  "level": 5,
+  "school": "fire"
+ },
+ "67": {
+  "level": 5,
+  "school": "earth"
+ },
+ "68": {
+  "level": 5,
+  "school": "water"
+ },
+ "69": {
+  "level": 5,
+  "school": "air"
+ },
+ "7": {
+  "level": 4,
+  "school": "water"
+ },
+ "8": {
+  "level": 5,
+  "school": "air"
+ },
+ "9": {
+  "level": 4,
+  "school": "earth"
+ }
+}

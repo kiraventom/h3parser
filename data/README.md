@@ -165,6 +165,7 @@ python3 tools/gen_tables.py
 |---|---|---|
 | `artifacts.json` | 163 записи: id → имя, включая `1 = Spell Scroll` и `146 = Cannon` | все 94 id артефактов на земле и все id в слотах героев нашлись |
 | `spells.json` | 69 заклинаний: id → имя (id — позиция байта в книге) | имена сходятся с h3sed на 1884 героях |
+| `spells_meta.json` | 70 заклинаний: id → `level` (1–5) и `school` (`air`/`fire`/`earth`/`water`/`all`) | снято с таблицы `List of spells` вики (колонки School и Lvl); в `spells.json` нет 57 (`Titan's Lightning Bolt` — не книжное), здесь он есть |
 | `skills.json` | 30 навыков: 28 базовых + HotA `Interference`, `Runes` | id/уровни сходятся с h3sed на 1884 героях |
 
 Тонкость: `IDS` — общий словарь на все категории, поэтому «Spell Scroll:
@@ -212,6 +213,10 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `vwmarks.json` | раскладка значков | `kinds: ["flag", "shield", "star"]`, `per_color: 2`, `players: 9`; индекс = `цвет × per_color + (0 — флаг, 1 — щит)`, звезда — последняя клетка (`18`) |
 | `popup_ui/frame.png`, `popup_ui/fill.png` | подложка попапов: рамка диалога и кожа внутри | рамка — `Recq320.png` с вики 320×320 (угол 20×20 с золотым орнаментом, полоса 14 px); кожа — `Diboxbck.png` 256×256, бесшовная (разрыв на стыке 7.0 при среднем шаге текстуры 6.9), тайлится; оба — со страницы `Extracted/UI/Back` |
 | `popup_ui/popup_ui.json` | геометрия 9-slice | `corner: 20`, `border: 14`, `tint: 0.72` (яркость центра относительно исходной текстуры: интерьер рамки — (41,21,16), у кожи — (76,49,27)) |
+| `hero_modes/backpack.png` | подложка рюкзака героя | `Bkpack.png` с вики, 369×369 — ровно 8×8 слотов по 46 px |
+| `hero_modes/spellbook.png` | разворот книги заклинаний | `Spelbk2.png` с вики, 800×600; страницы для текста — (70,46)-(392,450) и (402,46)-(735,450), внизу четыре закладки школ |
+| `hero_modes/spells.png` | иконки заклинаний | `Spells.png` с вики (HotA), одна полоса 4645×59: 70 клеток с шагом 4645/70 = 66.36, поэтому клетка режется по `round(id * pitch)`; иконка — с собственным пергаментным фоном, как в книге игры |
+| `hero_modes/hero_modes.json` | геометрия режимов | `spell_cells: 70`, `spell_pitch`, `backpack_cells: 8`, `entry: [120, 36]`, `pages`. Рамок школ (`SplevA/F/E/W`) нет: по решению человека 2026-12-08 они из книги убраны совсем |
 
 Как это собирается — `tools/gen_sprites.py` (одноразовый скрипт, в рантайме не
 участвует): он берёт каталог с выгрузкой вики и раскладывает её в файлы выше.
@@ -231,14 +236,17 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 #   raw/vwmarks/Vwsymbol.png (Image:Vwsymbol.png — вся полоса VwSymbol.def;
 #       флаг и щит каждого цвета плюс голубая звезда артефакта)
 #   raw/runes/<Basic|Advanced|Expert>_Runes_small.png (страница Runes)
+#   raw/Bkpack.png, raw/Spelbk2.png, raw/Spells.png
+#       (режимы попапа героя: рюкзак и книга заклинаний)
 python3 tools/gen_sprites.py --raw /path/to/raw
 python3 tools/gen_sprites.py --raw /path/to/raw --only units_map,hero_map  # часть шагов
 python3 tools/gen_sprites.py --check      # только «файлы на месте»
 ```
 
-Шаги называются `popup_ui`, `artifacts`, `units_portraits`, `units_map`,
-`hero_portraits`, `spell_scroll`, `hero_ui`, `hero_map`, `town_sprites`,
-`dwellings`, `objects`, `mines`, `flags`, `vwsymbol`, `vwmarks`;
+Шаги называются `popup_ui`, `hero_modes`, `artifacts`, `units_portraits`,
+`units_map`, `hero_portraits`, `spell_scroll`, `hero_ui`, `hero_map`,
+`town_sprites`, `dwellings`, `objects`, `mines`, `flags`, `vwsymbol`,
+`vwmarks`;
 `--only` собирает только указанные — так удобно, когда скачана лишь часть
 выгрузки (полная пересборка требует всех 174 спрайтов существ, 163 иконок
 артефактов и 144 портретов).

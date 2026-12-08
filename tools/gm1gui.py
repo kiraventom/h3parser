@@ -70,6 +70,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 import gm1timeline                                                # noqa: E402
+import hero_modes                                                 # noqa: E402
 import hero_window                                                # noqa: E402
 import sprite_popups                                              # noqa: E402
 
@@ -142,7 +143,10 @@ def hints_text(show=gm1anim.LAYERS_DEFAULT):
               % ("вкл" if "monsters" in show else "выкл")),
              ("objects", "v — сокровищницы: %s"
               % ("вкл" if "objects" in show else "выкл")))
-    return " · ".join(hint_link(href, text) for href, text in parts)
+    # без ссылки: это подсказка про мышь, а не переключатель
+    parts = parts + (("", "ПКМ по герою — рюкзак и книга"),)
+    return " · ".join(hint_link(href, text) if href else text
+                      for href, text in parts)
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
                 "1": "подземелье"}
 
@@ -599,12 +603,14 @@ def dwelling_popup(dwelling):
 
 
 def monster_popup(monster):
-    """Подсказка отряда: существо, число, уровень."""
+    """Подсказка отряда: существо, число, уровень и мощь (AI value × число)."""
     text = sprite_popups.monster_title(monster)
     if monster.get("count"):
         text += " · %d существ" % monster["count"]
     if monster.get("level"):
         text += " · уровень %d" % monster["level"]
+    if monster.get("power"):
+        text += " · мощь %d" % monster["power"]
     return Popup().add(seg(text))
 
 
@@ -667,6 +673,10 @@ class PlayerView(QWidget):
         self._sprite_popup = None          # окно героя картинкой (создаётся лениво)
         self._sprite_key = None            # для чего собрана текущая картинка
         self._sprite_img = None
+        # Режим попапа героя (0 — окно героя, 1 — рюкзак, 2 — книга
+        # заклинаний). Выбирается правой кнопкой по герою и живёт на всю
+        # программу: наведение на другого героя и смена дня его не сбрасывают.
+        self.hero_mode = hero_modes.MODE_HERO
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.forced_scale = scale
@@ -1385,17 +1395,21 @@ class PlayerView(QWidget):
         """Картинка попапа для горячей зоны (кеш на текущий объект).
 
         Собирается Pillow-ом, а не рисуется виджетами: так попап выглядит
-        как экран из игры и его можно проверить без экрана. Герой —
-        `hero_window` (целый экран героя), остальные виды — `sprite_popups`
+        как экран из игры и его можно проверить без экрана. Герой — по
+        режиму `hero_mode`: окно героя (`hero_window`), весь рюкзак или
+        книга заклинаний (`hero_modes`); остальные виды — `sprite_popups`
         на общей подложке (`popup_canvas`). None — если картинку собрать не
         из чего (нет ассетов): тогда показывается прежняя текстовая подсказка.
         """
-        key = id(item)
+        mode = self.hero_mode if item.get("kind") == "hero" else None
+        key = (id(item), mode)
         if self._sprite_key == key:
             return self._sprite_img
         if item.get("kind") == "hero":
-            img = hero_window.hero_window(item.get("hero") or {},
-                                          prev=item.get("prev"))
+            img = hero_modes.popup_image(item.get("hero") or {}, mode)
+            if img is None:
+                img = hero_window.hero_window(item.get("hero") or {},
+                                              prev=item.get("prev"))
         else:
             img = sprite_popups.popup_image(item.get("kind"),
                                             item.get("data") or {},
@@ -1453,7 +1467,24 @@ class PlayerView(QWidget):
         event.accept()
 
     def mousePressEvent(self, event):
-        """Зажать карту можно только приближенной — тогда тянется пан."""
+        """ПКМ по герою — следующий режим попапа; ЛКМ тянет приближённую карту."""
+        if event.button() == Qt.MouseButton.RightButton:
+            pt = event.position().toPoint()
+            item = self._hit(pt)
+            if item is not None and item.get("kind") == "hero":
+                # режим — на всю программу: меняется только здесь и не
+                # сбрасывается ни наведением, ни сменой дня
+                self.hero_mode = (self.hero_mode + 1) % hero_modes.MODE_COUNT
+                self._sprite_key = None
+                self._sprite_img = None
+                self.update()
+                if self._show_sprite(item,
+                                     event.globalPosition().toPoint()):
+                    self._hide_tooltip()
+                else:
+                    self._hide_sprite_popup()
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton and self.zoom > 1.0:
             pt = event.position().toPoint()
             if self._map_rect().contains(QPointF(pt)):
