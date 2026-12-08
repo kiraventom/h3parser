@@ -195,14 +195,18 @@ ICONS = {
     # `bofcast1..3`, кузница — `bofapoth` (в игре это аптека с палаткой).
     # «Captain's Quarters» как отдельная постройка в битах не встречается
     # (HotA-арт без своего бита), «Carnivorous Plant» — это Грааль.
+    # ВНИМАНИЕ: в SoD спрайты Кровавого обелиска и Глифов страха перепутаны
+    # (подтвердил человек, 2026-12-08), VCMI отдаёт их по игре —
+    # SPECIAL_2 → BoFcastD, SPECIAL_3 → BoFcastA. Здесь — как на вики:
+    # пирамида (`bofcasta`) — Кровавый обелиск, `bofcastd` — Глифы страха.
     "Fortress": {
         "hall": ("bofhall1", "bofhall2", "bofhall3", "bofhall4"),
         "fort": ("bofcast1", "bofcast2", "bofcast3"),
         "guild": ("bofmage1", "bofmage2", "bofmage3"),
         "tavern": "boftav", "ship": "bofship", "market": "bofmark1",
         "silo": "bofmark2", "smith": "bofapoth", "grail": "bofgrail",
-        "special1": "bofcage", "special2": "bofcastd",
-        "special3": "bofcasta",
+        "special1": "bofcage", "special2": "bofcasta",
+        "special3": "bofcastd",
     },
 }
 
