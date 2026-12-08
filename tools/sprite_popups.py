@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 import gm1anim
 import popup_canvas
+import town_buildings
 
 WIDTH = 360                       # ширина попапа (рамка + поля)
 PAD = 10                          # поле внутри рамки
@@ -44,9 +45,11 @@ LINE_H = 16
 # Ряд жилищ в окне города: сверху спрайт жилища, под ним существо и два
 # числа (прирост слева, сколько ждёт найма справа)
 DWELL_CELL = 50                   # 8 жилищ Factory × 50 = 400 = ширина ряда
-DWELL_ICON = (44, 36)             # слот спрайта жилища
+DWELL_ICON = (48, 44)             # слот иконки постройки 58×64
 DWELL_PORTRAIT = 30               # портрет существа под жилищем
 DWELL_H = DWELL_ICON[1] + DWELL_PORTRAIT + 15 + 8
+BUILD_CELL = 50                   # клетка строки построек (экономика, …)
+BUILD_H = DWELL_ICON[1] + 6
 TOWN_WIDTH = 448                  # шире прочих: восемь жилищ Factory в ряд
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
 
@@ -205,8 +208,13 @@ class Card:
         self.blocks.append(("skills", {"items": items, "label": label}))
         return self
 
+    def buildings(self, rows):
+        """Строки построек города: клетки 58×64 без чисел."""
+        self.blocks.append(("buildings", {"rows": rows}))
+        return self
+
     def dwellings(self, items, label=None):
-        """Ряд жилищ города: спрайт жилища, существо и два числа под ним."""
+        """Ряд жилищ города: иконка постройки, существо и два числа под ним."""
         self.blocks.append(("dwellings", {"items": items, "label": label}))
         return self
 
@@ -238,6 +246,8 @@ class Card:
             return (16 if data["label"] else 0) + rows * (SKILL_ICON + 6)
         if kind == "dwellings":
             return (16 if data["label"] else 0) + DWELL_H
+        if kind == "buildings":
+            return len(data["rows"]) * BUILD_H
         return 0
 
     def _draw_block(self, canvas, draw, block, y):
@@ -293,6 +303,16 @@ class Card:
                                   item.get("name") or "", size=12, stroke=1)
             rows = int(math.ceil(len(data["items"]) / 2.0))
             return y + rows * (SKILL_ICON + 6)
+        if kind == "buildings":
+            for row in data["rows"]:
+                # строки стоят друг под другом слева: клетки — фиксированные
+                # места построек, поэтому столбцы совпадают от строки к строке
+                left = self.x
+                for i, slot in enumerate(row):
+                    self._draw_build_slot(canvas, draw,
+                                          (left + i * BUILD_CELL, y), slot)
+                y += BUILD_H
+            return y
         if kind == "dwellings":
             if data["label"]:
                 popup_canvas.text(draw, (self.x, y), data["label"], size=12,
@@ -386,6 +406,22 @@ class Card:
                               str(count), size=12, weight="semibold",
                               anchor="ma", stroke=1)
 
+    def _draw_build_slot(self, canvas, draw, xy, slot):
+        """Клетка строки построек: иконка 58×64 или пустой непрозрачный квадрат."""
+        x, y = xy
+        w, h = DWELL_ICON
+        popup_canvas.slot(draw, (x + 1, y), (w, h))
+        sprite = slot.get("icon")
+        if sprite is not None and slot.get("built"):
+            sprite = popup_canvas.fit(sprite, (w, h))
+            canvas.paste(sprite, (x + 1 + (w - sprite.width) // 2,
+                                  y + (h - sprite.height) // 2), sprite)
+        elif slot.get("built"):
+            # постройка есть, а иконки для неё в атласе нет — клетка заметно
+            # светлее пустой, чтобы «построено» не читалось как «не построено»
+            draw.rectangle([x + 2, y + 1, x + w - 1, y + h - 1],
+                           fill=(66, 50, 32))
+
     def _draw_dwelling(self, canvas, draw, item, xy):
         """Клетка ряда жилищ: жилище сверху, существо и два числа снизу.
 
@@ -397,36 +433,34 @@ class Card:
         """
         x, y = xy
         w, h = DWELL_ICON
+        popup_canvas.slot(draw, (x + 1, y), (w, h))
         sprite = item.get("icon")
-        if sprite is not None:
-            sprite = popup_canvas.fit(sprite, (w - 4, h - 2))
-            if not item.get("built"):
-                sprite = _dim(sprite)
-            canvas.paste(sprite, (x + (DWELL_CELL - sprite.width) // 2,
-                                  y + h - sprite.height), sprite)
+        if sprite is not None and item.get("built"):
+            sprite = popup_canvas.fit(sprite, (w, h))
+            canvas.paste(sprite, (x + 1 + (w - sprite.width) // 2,
+                                  y + (h - sprite.height) // 2), sprite)
         if not item.get("built"):
             return
-        if item.get("upgraded"):
-            _up_arrow(draw, (x + w - 6, y + 1))
+        growth = item.get("growth")
+        if growth is not None:
+            # прирост — на самой постройке, под иконкой
+            color = ADD if item.get("booster") else TEXT
+            popup_canvas.text(draw, (x + DWELL_CELL // 2, y + h - 12),
+                              "+%d" % growth, size=11, fill=color,
+                              weight="semibold", anchor="ma", stroke=1)
         portrait = item.get("creature")
         if portrait is not None:
             py = y + h + 1
             canvas.paste(portrait, (x + (DWELL_CELL - portrait.width) // 2,
                                     py), portrait)
-        growth = item.get("growth")
         available = item.get("available")
-        ny = y + h + DWELL_PORTRAIT + 4
-        # тёмная полоска под два числа: пара не сливается с соседней клеткой
-        draw.rectangle([x + 1, ny - 2, x + DWELL_CELL - 2, ny + 13],
-                       fill=popup_canvas.SLOT_BG)
-        if growth is not None:
-            color = ADD if item.get("booster") else TEXT
-            popup_canvas.text(draw, (x + 2, ny), "+%d" % growth, size=10,
-                              fill=color, weight="semibold", stroke=1)
         if available is not None:
-            popup_canvas.text(draw, (x + DWELL_CELL - 3, ny),
-                              str(available), size=11, weight="semibold",
-                              anchor="ra", stroke=1)
+            ny = y + h + DWELL_PORTRAIT + 4
+            draw.rectangle([x + 1, ny - 2, x + DWELL_CELL - 2, ny + 13],
+                           fill=popup_canvas.SLOT_BG)
+            popup_canvas.text(draw, (x + DWELL_CELL // 2, ny), str(available),
+                              size=11, weight="semibold", anchor="ma",
+                              stroke=1)
 
     def _draw_icon_item(self, canvas, draw, item, xy):
         x, y = xy
@@ -583,15 +617,18 @@ def _up_arrow(draw, xy, size=9):
 
 
 def _dwelling_items(town):
-    """Ряд жилищ города для карточки: иконки жилища и существа + числа."""
+    """Ряд жилищ города для карточки: иконки постройки и существа + числа."""
+    faction = town.get("faction") or gm1anim.town_faction(town.get("type"))
+    base, upgraded = town_buildings.DWELLINGS.get(faction, ((), ()))
     items = []
     for row in town.get("dwelling_rows") or ():
         cid = row.get("creature")
-        icon = gm1anim.creature_dwelling_sprite(cid, max(DWELL_ICON))
-        if icon is None:
-            # спрайта жилища нет (лучники Castle, дварфы Rampart, Bulwark…):
-            # рисуем существо на карте — по нему тоже видно, кто живёт
-            icon = gm1anim.creature_map_icon(cid, DWELL_PORTRAIT)
+        order = base if row.get("upgraded") else base
+        index = row.get("level") - 1 if row.get("level") else None
+        stem = None
+        if index is not None and index < len(order):
+            stem = (upgraded if row.get("upgraded") else base)[index]
+        icon = town_buildings.icon(stem, max(DWELL_ICON))
         portrait = gm1anim.creature_portrait(cid, DWELL_PORTRAIT)
         if portrait is None:
             portrait = gm1anim.creature_map_icon(cid, DWELL_PORTRAIT)
@@ -632,9 +669,15 @@ def town_image(town, prev=None):
         card.grid(_diff_stack_items(rows), "гарнизон:")
     else:
         card.line("гарнизон: пусто")
+    # строки, где ни одна постройка не сделана, не рисуем: три пустых
+    # квадрата ничего не сообщают
+    rows = [row for row in town_buildings.rows(town)
+            if any(slot["built"] for slot in row)]
+    if rows:
+        card.buildings(rows)
     dwellings = _dwelling_items(town)
     if dwellings:
-        card.dwellings(dwellings, "жилища:")
+        card.dwellings(dwellings)
     return card.image()
 
 

@@ -29,6 +29,7 @@ import gm1anim                                                    # noqa: E402
 import hero_window                                                # noqa: E402
 import popup_canvas                                               # noqa: E402
 import sprite_popups                                              # noqa: E402
+import town_buildings                                            # noqa: E402
 
 from PIL import Image, ImageChops, ImageDraw                      # noqa: E402
 
@@ -319,48 +320,55 @@ def main():
         return image.crop((0, max(0, top), image.width, image.height))
 
     plain = sprite_popups.popup_image("town", town_with())
-    arrow = sprite_popups.popup_image("town", town_with(upgraded=True))
     boost = sprite_popups.popup_image("town", town_with(booster=True))
-    check("город: без бонусов в ряду жилищ зелёного нет",
+    check("город: без бонусов прирост не зелёный",
           not has_color(strip(plain), popup_canvas.ADD))
-    check("город: у улучшенного жилища зелёная стрелка",
-          has_color(strip(arrow), popup_canvas.ADD))
     check("город: прирост выше базового — зелёный",
           has_color(strip(boost), popup_canvas.ADD))
     check("город: прирост доходит до картинки, а не только до данных",
           differs(plain, boost))
 
-    # Жилище без спрайта (лучники Castle, дварфы Rampart, весь Bulwark) —
-    # рисовать всё равно можно: вместо дома значок существа на карте.
-    no_sprite = dict(town, dwelling_rows=[
-        dict(row, sprite=None,
-             creature=2 if row["level"] == 1 else row["creature"])
-        for row in town["dwelling_rows"]])
-    check("город: жилище без спрайта — попап всё равно собирается",
-          sprite_popups.popup_image("town", no_sprite) is not None)
+    # Улучшенное жилище рисуется иконкой улучшенной постройки (стрелки в
+    # окне города убраны по решению 2026-12-07)
+    upgraded_icon = sprite_popups._dwelling_items(town_with(upgraded=True))[0]
+    base_icon = sprite_popups._dwelling_items(town_with())[0]
+    check("город: улучшенное жилище — иконка улучшенной постройки",
+          upgraded_icon["icon"] is not None and base_icon["icon"] is not None
+          and differs(upgraded_icon["icon"].convert("RGB"),
+                      base_icon["icon"].convert("RGB")))
 
-    # Таблица «существо → деф жилища» выписана руками, поэтому сверяем её с
-    # сейвом: у каждого жилища на карте игра сама положила пару
-    # (id существа, имя дефа), и наши значения должны с ней совпадать.
-    seen = {}
-    for row in day["dwellings"]:
-        stem = row.get("sprite")
-        if not stem:
-            continue
-        stem = stem.lower()
-        stem = stem[:-4] if stem.endswith(".def") else stem
-        seen.setdefault(row["creature"], set()).add(stem)
-    bad = [cid for cid, names in seen.items()
-           if gm1anim.DWELLING_DEFS.get(cid) not in names]
-    known = [cid for cid in seen if cid in gm1anim.DWELLING_DEFS]
-    check("жилища на карте: таблица дефов совпадает с сейвом",
-          not bad and len(known) >= 15,
-          "пар %d, известных %d, расходятся %s" % (len(seen), len(known),
-                                                   bad[:4]))
-    missing = [stem for stem in gm1anim.DWELLING_DEFS.values()
-               if stem not in gm1anim.dwelling_sprites()]
-    check("жилища на карте: все дефы таблицы есть в спрайтах",
-          not missing, str(missing[:4]))
+    # Строки построек: фиксированные клетки, непостроенное — пустой квадрат
+    built_rows = town_buildings.rows(town)
+    check("город: строки построек — экономика, прирост, магия, особые",
+          len(built_rows) == 4
+          and all(len(row) == 4 for row in built_rows[:2])
+          and len(built_rows[2]) == 2 and len(built_rows[3]) == 3,
+          str([len(row) for row in built_rows]))
+    check("город: постройка рисуется только в построенной клетке",
+          all((slot["icon"] is not None) == slot["built"] or slot["icon"] is None
+              for row in built_rows for slot in row))
+    halls = [slot for slot in built_rows[0] if slot["bit"] in (10, 11, 12, 13)]
+    check("город: ступени цепочки (деревня…капитолий) — одной иконкой",
+          len(halls) == 1 and halls[0]["built"] and halls[0]["icon"] is not None,
+          str(halls))
+
+    # Таблицы иконок выписаны руками, поэтому проверяем их по атласу: каждый
+    # файл, на который ссылаются таблицы, должен быть в data/building_icons
+    atlas = gm1anim.building_icons()
+    stems = set()
+    for icons in town_buildings.ICONS.values():
+        for value in icons.values():
+            stems.update(value if isinstance(value, tuple) else [value])
+    for base, up in town_buildings.DWELLINGS.values():
+        stems.update(base)
+        stems.update(up)
+    for pair in town_buildings.HORDE_ICONS.values():
+        for value in pair.values():
+            stems.update(value)
+    missing = sorted(stem for stem in stems if stem not in atlas)
+    check("город: все иконки построек есть в атласе",
+          not missing and len(stems) > 100,
+          "ссылок %d, нет %s" % (len(stems), missing[:4]))
 
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)

@@ -205,6 +205,8 @@ MINE_SPRITES_JSON = os.path.join(DATA_DIR, "mine_sprites.json")
 # жилища и «важные объекты» (сокровищницы, утопия, качалки): клетка — имя
 # дефа из сейва, как у городов
 DWELLING_SPRITES_PATH = os.path.join(DATA_DIR, "dwelling_sprites.png")
+BUILDING_ICONS_PATH = os.path.join(DATA_DIR, "building_icons.png")
+BUILDING_ICONS_JSON = os.path.join(DATA_DIR, "building_icons.json")
 DWELLING_SPRITES_JSON = os.path.join(DATA_DIR, "dwelling_sprites.json")
 OBJECT_SPRITES_PATH = os.path.join(DATA_DIR, "object_sprites.png")
 OBJECT_SPRITES_JSON = os.path.join(DATA_DIR, "object_sprites.json")
@@ -1463,83 +1465,26 @@ def town_faction(typ):
     return TOWN_TYPES.get(typ)
 
 
-# Существо -> .def жилища на карте (`avgpike0`, …). Нужно для окна города:
-# спрайт жилища есть только в сейве (в записи жилища лежит id существа),
-# поэтому пара «существо ↔ деф» выписана здесь руками по четырёхбуквенным
-# сокращениям имён дефов (`avgpike0` — Pikeman, `avggrff0` — Griffin).
-# Сверено с корпусом: `extract_day` даёт готовую пару из сейва, и все
-# встреченные там пары (Gunslinger→avgguns, Couatl→avgcoatl,
-# Dreadnought→avgdread, War Unicorn→avg2uni и остальные) совпадают с этой
-# таблицей — проверка в `test_gm1map.py`. У части существ (лучники Castle,
-# дварфы Rampart, зомби и вампиры Necropolis, Cove, Bulwark) спрайта жилища
-# нет ни в таблице, ни на вики — у них в окне города рисуется значок
-# существа.
-DWELLING_DEFS = {
-    # Castle: копейщики, гиффоны, мечники, крестоносцы, монахи, кавалеристы, ангелы
-    0: "avgpike0", 1: "avgpike0",
-    4: "avggrff0", 5: "avggrff0", 6: "avgswor0", 7: "avgcros0",
-    8: "avgmonk0", 9: "avgmonk0", 10: "avgcavl0", 11: "avgcavl0",
-    12: "avgangl0", 13: "avgangl0",
-    # Rampart: кентавры, эльфы, пегасы, дендроиды, единороги, драконы
-    14: "avgcent0", 15: "avgcent0", 18: "avgelf0", 19: "avgelf0",
-    20: "avgpega0", 21: "avgpega0", 22: "avgtree0", 23: "avgtree0",
-    24: "avgunic0", 25: "avg2uni", 26: "avggdrg0", 27: "avggdrg0",
-    # Tower: гремлины, горгульи, големы, маги, джинны, наги, титаны
-    28: "avggrem0", 29: "avggrem0", 30: "avggarg0", 31: "avggarg0",
-    32: "avggolm0", 33: "avggolm0", 34: "avgmage0", 35: "avgmage0",
-    36: "avggeni0", 37: "avggeni0", 38: "avgnaga0", 39: "avgnaga0",
-    40: "avgtitn0", 41: "avgtitn0",
-    # Inferno: бесы, гоги, адские псы, демоны, ямы, эфриты, дьяволы
-    42: "avgimp0", 43: "avgimp0", 44: "avggogs0", 45: "avggogs0",
-    46: "avghell0", 47: "avghell0", 48: "avgdemn0", 49: "avgdemn0",
-    50: "avgpit0", 51: "avgpit0", 52: "avgefre0", 53: "avgefre0",
-    54: "avgdevl0", 55: "avgdevl0",
-    # Necropolis: скелеты, призраки, личи, чёрные рыцари, драконы
-    56: "avgskel0", 57: "avgskel0", 60: "avgwght0", 61: "avgwght0",
-    64: "avglich0", 65: "avglich0", 66: "avgbkni0", 67: "avgbkni0",
-    68: "avgbone0", 69: "avgbone0",
-    # Dungeon: гарпии, медузы, минотавры, драконы
-    72: "avgharp0", 73: "avgharp0", 76: "avgmdsa0", 77: "avgmdsa0",
-    78: "avgmino0", 79: "avgmino0", 82: "avgrdrg0", 83: "avgrdrg0",
-    # Stronghold: огры, рухи, циклопы
-    90: "avgogre0", 91: "avgogre0", 92: "avgrocs0", 93: "avgrocs0",
-    94: "avgcycl0", 95: "avgcycl0",
-    # Fortress: василиски, горгоны, виверны, гидры
-    104: "avgbasl0", 105: "avgbasl0", 106: "avggorg0", 107: "avggorg0",
-    108: "avgwyvn0", 109: "avgwyvn0", 110: "avghydr0", 111: "avghydr0",
-    # Conflux: элементали и птица
-    114: "avgair0", 115: "avgair0", 116: "avgwatr0", 117: "avgwatr0",
-    118: "avgfire0", 119: "avgfire0", 120: "avgerth0", 121: "avgerth0",
-    124: "avgfbrd", 125: "avgfbrd",
-    # Factory: полурослики, механики, армадиллы, автоматоны, стрелки,
-    # коатли, дредноуты (заводных четвёртым — Sandworm — на вики нет)
-    138: "avghalf", 171: "avghalf", 172: "avgmecha", 173: "avgmecha",
-    174: "avgarma", 175: "avgarma", 176: "avgauto", 177: "avgauto",
-    180: "avgguns", 181: "avgguns", 182: "avgcoatl", 183: "avgcoatl",
-    184: "avgdread", 185: "avgdread",
-}
+def building_icons():
+    """Таблица «имя иконки постройки → клетка» (`building_icons.json`)."""
+    return _def_table(BUILDING_ICONS_JSON, "icons")
 
 
-def creature_dwelling_sprite(cid, size=48, owner=None):
-    """Спрайт жилища существа, обрезанный по альфе и вписанный в size.
-
-    В игре жилище рисуется дефом объекта, а в сейве лежит только id существа:
-    пара берётся из таблицы, спрайт — из `dwelling_sprites`. None — если
-    спрайта жилища для этого существа нет (тогда вызывающий рисует значок
-    существа или пустой слот).
-    """
-    sprite = dwelling_map_sprite(DWELLING_DEFS.get(cid), 1.0, owner)
-    if sprite is None:
+def building_icon_cell(index):
+    """Иконка постройки 58×64 по номеру клетки в `building_icons.png`."""
+    if index is None or index < 0:
         return None
-    bbox = sprite.split()[3].getbbox()
-    if bbox:
-        sprite = sprite.crop(bbox)
-    if max(sprite.size) > size:
-        k = size / float(max(sprite.size))
-        sprite = sprite.resize((max(1, int(sprite.width * k)),
-                                max(1, int(sprite.height * k))),
-                               Image.LANCZOS)
-    return sprite
+    cell = _def_cell(BUILDING_ICONS_JSON, (58, 64))
+    try:
+        with open(BUILDING_ICONS_PATH, "rb") as fh:
+            sheet = Image.open(fh)
+            sheet.load()
+    except OSError:
+        return None
+    box = (index * cell[0], 0, (index + 1) * cell[0], cell[1])
+    if box[2] > sheet.width:
+        return None
+    return sheet.convert("RGBA").crop(box)
 
 
 def town_dwelling_rows(town, ext_growth=None):
@@ -1565,6 +1510,13 @@ def town_dwelling_rows(town, ext_growth=None):
     # у Factory восьмой уровень — отдельные биты (44/45), у остальных 7
     citadel, castle = mask >> 8 & 1, mask >> 9 & 1
     mult = 2.0 if castle else (1.5 if citadel else 1.0)
+    # «орды» дают жилищу своего уровня фиксированное число существ в неделю,
+    # Грааль (бит 26) — ещё +50 % ко всему, что уже набежало (правило H3:
+    # цитадель и замок множат только базовый прирост, Грааль применяется
+    # последним)
+    import town_buildings
+    hordes = town_buildings.horde_growth(faction, built)
+    grail = 26 in built
     avail = list(town.get("available") or ()) + [None] * 7
     rows = []
     for level in levels:
@@ -1586,14 +1538,16 @@ def town_dwelling_rows(town, ext_growth=None):
         info = creature_table().get(cid) or {}
         base = info.get("growth")
         extra = (ext_growth or {}).get((faction, level), 0)
-        growth = int(base * mult) + extra if base else None
+        growth = int(base * mult) + extra + hordes.get(level, 0) if base else None
+        if growth is not None and grail:
+            growth = int(growth * 1.5)
         rows.append({"level": level, "creature": cid,
                      "name": info.get("name"), "built": is_built,
                      "upgraded": upgraded,
                      "available": avail[level - 1] if is_built else 0,
                      "growth": growth, "base_growth": base,
                      "booster": bool(base) and growth > int(base * mult),
-                     "sprite": DWELLING_DEFS.get(cid)})
+                     "sprite": None})
     return rows
 
 
