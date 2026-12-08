@@ -515,6 +515,10 @@ def main():
           names.get("hall") == "капитолий" and names.get("fort") == "цитадель"
           and names.get("guild") == "гильдия магов 2",
           "%s" % {k: names.get(k) for k in ("hall", "fort", "guild")})
+    check("город: склад ресурсов — «хранилище ресурсов», а не «амбар»",
+          names.get("silo") == "хранилище ресурсов"
+          and gm1anim.building_name(15) == "хранилище ресурсов",
+          "%s / %s" % (names.get("silo"), gm1anim.building_name(15)))
     check("город: у особого здания имя фракции, а не «особое здание»",
           names.get("special1") == "Маяк" and names.get("grail") == "Колосс"
           and not any((n or "").startswith("особ")
@@ -611,13 +615,15 @@ def main():
     check("книга заклинаний: иконка заклинания ищется по id",
           hero_modes.spell_icon(15, 32) is not None
           and hero_modes.spell_icon(69, 32) is not None)
-    fire = hero_modes.school_frame("fire", (80, 22))
-    water = hero_modes.school_frame("water", (80, 22))
-    check("книга заклинаний: у школ разные рамки",
-          fire is not None and water is not None
-          and differs(fire.convert("RGB"), water.convert("RGB")))
-    check("книга заклинаний: у «всех школ» рамки нет",
-          hero_modes.school_frame("all", (80, 22)) is None)
+    # Рамок школ в книге нет совсем (решение 2026-12-08): ни функции, ни
+    # файлов `school_*.png`; в JSON осталась только компактная запись.
+    leftovers = sorted(n for n in os.listdir(hero_modes.DIR)
+                       if n.startswith("school_"))
+    entry = hero_modes._json(hero_modes.META_PATH).get("entry")
+    check("книга заклинаний: рамок школ нет совсем",
+          not hasattr(hero_modes, "school_frame") and not leftovers
+          and entry == list(hero_modes.ENTRY),
+          "файлов рамок %s, запись %s" % (leftovers or "нет", entry))
 
     pack = hero_modes.backpack_image(hero)
     check("рюкзак: картинка на подложке Bkpack с сеткой 8×8",

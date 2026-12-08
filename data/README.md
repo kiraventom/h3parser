@@ -216,8 +216,7 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `hero_modes/backpack.png` | подложка рюкзака героя | `Bkpack.png` с вики, 369×369 — ровно 8×8 слотов по 46 px |
 | `hero_modes/spellbook.png` | разворот книги заклинаний | `Spelbk2.png` с вики, 800×600; страницы для текста — (70,46)-(392,450) и (402,46)-(735,450), внизу четыре закладки школ |
 | `hero_modes/spells.png` | иконки заклинаний | `Spells.png` с вики (HotA), одна полоса 4645×59: 70 клеток с шагом 4645/70 = 66.36, поэтому клетка режется по `round(id * pitch)`; иконка — с собственным пергаментным фоном, как в книге игры |
-| `hero_modes/school_*.png` | рамки записи заклинания по школам | `SplevA/F/E/W.png` с вики (`air`/`fire`/`earth`/`water`), 186–217×53–60; в игре такой рамкой обведена строка «иконка + название», в попапе тянется под размер записи |
-| `hero_modes/hero_modes.json` | геометрия режимов | `spell_cells: 70`, `spell_pitch`, `backpack_cells: 8`, `entry: [214, 59]`, `pages` |
+| `hero_modes/hero_modes.json` | геометрия режимов | `spell_cells: 70`, `spell_pitch`, `backpack_cells: 8`, `entry: [120, 36]`, `pages`. Рамок школ (`SplevA/F/E/W`) нет: по решению человека 2026-12-08 они из книги убраны совсем |
 
 Как это собирается — `tools/gen_sprites.py` (одноразовый скрипт, в рантайме не
 участвует): он берёт каталог с выгрузкой вики и раскладывает её в файлы выше.
@@ -237,7 +236,7 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 #   raw/vwmarks/Vwsymbol.png (Image:Vwsymbol.png — вся полоса VwSymbol.def;
 #       флаг и щит каждого цвета плюс голубая звезда артефакта)
 #   raw/runes/<Basic|Advanced|Expert>_Runes_small.png (страница Runes)
-#   raw/Bkpack.png, raw/Spelbk2.png, raw/Spells.png, raw/SplevA/F/E/W.png
+#   raw/Bkpack.png, raw/Spelbk2.png, raw/Spells.png
 #       (режимы попапа героя: рюкзак и книга заклинаний)
 python3 tools/gen_sprites.py --raw /path/to/raw
 python3 tools/gen_sprites.py --raw /path/to/raw --only units_map,hero_map  # часть шагов

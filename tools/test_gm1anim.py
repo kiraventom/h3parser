@@ -860,6 +860,23 @@ def run_corpus(label, saves_dir):
              gm1anim.marker_radius("monster", 9), BIG,
              gm1anim.marker_radius("monster", BIG)))
 
+    # 3h22b. значок монстра на границе мелкого масштаба: радиус считается
+    # по тому же признаку, что и сам значок (с учётом `view_factor`), иначе
+    # при 10 px/клетку кружок выходил диаметром в две клетки.
+    edge = gm1anim.Anim(days, scale=gm1anim.VW_ICON_MAX_S, view_factor=0.86)
+    edge_scene = edge.scene_at(float(len(days) - 1))
+    s_edge = edge.display_scale(1.0)
+    edge_places = edge.places(edge_scene, 0, len(days) - 1, s_edge, 0,
+                              edge.header_h)
+    edge_mons = [p for p in edge_places if p["kind"] == "monster"]
+    want_r = gm1anim.marker_radius("monster", s_edge, edge.small(s_edge))
+    check("[%s] 3h22b. точка отряда на границе мелкого масштаба — с клетку"
+          % tag,
+          (not edge_mons
+           or all(p["spr"].width == 2 * want_r + 3 for p in edge_mons)),
+          "точек %d, радиус %d, клетка %.1f px"
+          % (len(edge_mons), want_r, s_edge))
+
     # 3h23. сокровищницы (важные объекты) — отключаемый слой
     parse_ok = (gm1anim.parse_layers("objects") == {"objects"}
                 and gm1anim.parse_layers(

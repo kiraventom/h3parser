@@ -1081,7 +1081,7 @@ def test_corpus(label, folder):
                    and abs(hero_rect.height() - want.height()) <= 1)
     else:
         # без спрайта героя — прежний кружок с уровнем
-        radius = gm1anim.marker_radius("hero", s_disp)
+        radius = gm1anim.marker_radius("hero", s_disp, anim.small(s_disp))
         want = QRect(int(round((day_hero["x"] * s_disp + s_disp // 2
                                 - radius - 1) * k)),
                      int(round(anim.header_h

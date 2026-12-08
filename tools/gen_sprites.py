@@ -1384,10 +1384,6 @@ HERO_MODES = {
     "backpack.png": "Bkpack.png",
     "spellbook.png": "Spelbk2.png",
     "spells.png": "Spells.png",
-    "school_air.png": "SplevA.png",
-    "school_fire.png": "SplevF.png",
-    "school_earth.png": "SplevE.png",
-    "school_water.png": "SplevW.png",
 }
 
 
@@ -1402,10 +1398,10 @@ def build_hero_modes(raw):
         четыре закладки школ внизу;
       * `Spells.png` (4645×59) — полоса иконок заклинаний, 70 клеток с шагом
         4645/70 = 66.36 px (нецелый: в json пишется `spell_cells`/`pitch`,
-        а не режется по целому);
-      * `SplevA/F/E/W.png` — рамки записи заклинания по школам (в игре ими
-        обведена строка «иконка + название»); высотой 53–60 px, поэтому
-        `hero_modes` тянет их под размер записи.
+        а не режется по целому).
+
+Рамки школ (`SplevA/F/E/W`) не берутся: по решению человека 2026-12-08
+они из книги убраны совсем.
 
     Прямоугольники страниц книги (`pages`) сняты с самой картинки: кожа
     страницы без корешка и золотой рамки.
@@ -1426,11 +1422,10 @@ def build_hero_modes(raw):
             "spell_cells": 70,
             "spell_pitch": round(spells.width / 70.0, 3),
             "spell_height": spells.height,
-            "entry": [214, 59],
+            "entry": [120, 36],
             "pages": [[70, 46, 392, 450], [402, 46, 735, 450]],
             "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
-            "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png, "
-                      "SplevA/F/E/W.png",
+            "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png",
         }, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
     return "режимы героя: рюкзак %d×%d, книга 800×600, иконок 70" % (
@@ -1492,10 +1487,6 @@ def main(argv=None):
                 os.path.join(DATA, "hero_modes", "backpack.png"),
                 os.path.join(DATA, "hero_modes", "spellbook.png"),
                 os.path.join(DATA, "hero_modes", "spells.png"),
-                os.path.join(DATA, "hero_modes", "school_air.png"),
-                os.path.join(DATA, "hero_modes", "school_fire.png"),
-                os.path.join(DATA, "hero_modes", "school_earth.png"),
-                os.path.join(DATA, "hero_modes", "school_water.png"),
                 os.path.join(DATA, "hero_modes", "hero_modes.json"),
                 os.path.join(DATA, "spells_meta.json"),
                 os.path.join(DATA, "art_icons"),

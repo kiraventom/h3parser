@@ -157,7 +157,7 @@ def small_scale(s):
     return s < VW_ICON_MAX_S
 
 
-def marker_radius(kind, s):
+def marker_radius(kind, s, small=None):
     """Радиус значка на карте (в пикселях кадра) — общая для рисования и хита.
 
     Окно-плеер считает по ней горячие зоны, а `_draw_map` — сами значки:
@@ -165,8 +165,15 @@ def marker_radius(kind, s):
     На мелком масштабе монстры — точки размером с клетку (радиус — половина
     клетки, т.е. диаметр ровно один тайл), герои — маленький кружок, а не
     кружок с запасом под цифру уровня.
+
+    `small` — признак мелкого масштаба. По умолчанию — `small_scale(s)`,
+    но `places` передаёт свой (`Anim.small`, он учитывает ещё и
+    `view_factor`): раньше значки выбирались по экранному масштабу, а радиус
+    считался по масштабу кадра, и на границе 10 px/клетку кружки монстров
+    выходили диаметром в две клетки.
     """
-    small = small_scale(s)
+    if small is None:
+        small = small_scale(s)
     if kind == "hero":
         return max(3, int(s * (0.9 if small else 1.6)))
     if kind == "monster":
@@ -321,7 +328,8 @@ BUILDING_NAMES = {
     3: "гильдия магов 4", 4: "гильдия магов 5", 5: "таверна",
     6: "верфь", 7: "форт", 8: "цитадель", 9: "замок",
     10: "деревня", 11: "ратуша", 12: "городская ратуша",
-    13: "капитолий", 14: "рынок", 15: "амбар", 16: "кузница",
+    13: "капитолий", 14: "рынок", 15: "хранилище ресурсов",
+    16: "кузница",
     17: "особое здание 1", 18: "орда 1", 19: "орда 1 (улучш.)",
     20: "корабль", 21: "особое здание 2", 22: "особое здание 3",
     23: "особое здание 4", 24: "орда 2", 25: "орда 2 (улучш.)",
@@ -2406,7 +2414,7 @@ class Anim:
         def artifact_sprite(a, ghost):
             """Картинка артефакта и её угол: иконка инвентаря или звезда."""
             cx, cy = px(a["x"], a["y"])
-            r = marker_radius("artifact", s)
+            r = marker_radius("artifact", s, small)
             # иконка 1:1 к пикселям карты (как в игре), NEAREST: она
             # пиксельная и на зуме остаётся чёткой
             icon = (artifact_map_sprite(a.get("artifact"),
@@ -2463,7 +2471,7 @@ class Anim:
                 continue
             if not small:
                 continue
-            r = marker_radius("object", s)
+            r = marker_radius("object", s, small)
             mark = self._sprite(("object", r), 2 * r + 3, self._paint_object(r))
             add("object", o, mark, (cx - r - 1, cy - r - 1))
 
@@ -2471,7 +2479,7 @@ class Anim:
             if m["z"] != lvl or m["x"] >= w or m["y"] >= w:
                 continue
             cx, cy = px(m["x"], m["y"])
-            r = marker_radius("mine", s)
+            r = marker_radius("mine", s, small)
             # террейн клетки нужен шахтам: в игре они нарисованы по-разному
             # на снегу, в лаве, в пустоши, а в сейве от шахты только ресурс
             terrain = gm1map.TERRAIN_NAMES.get(
@@ -2495,7 +2503,7 @@ class Anim:
             if d["z"] != lvl or d["x"] >= w or d["y"] >= w:
                 continue
             cx, cy = px(d["x"], d["y"])
-            r = marker_radius("dwelling", s)
+            r = marker_radius("dwelling", s, small)
             # Спрайт жилища — по дефу из сейва (`avgpike0.def` и т. п.), низом
             # на клетке.
             # На мелком масштабе спрайт занимает 5×4 клетки и закрывает карту —
@@ -2570,7 +2578,7 @@ class Anim:
                 continue
             # мелкий масштаб — маленький кружок, крупный — кружок с запасом
             # под цифру уровня
-            r = marker_radius("hero", s)
+            r = marker_radius("hero", s, small)
             spr = self._sprite(("hero", h["owner"], h["level"], r), 2 * r + 3,
                                self._paint_hero(r, h["owner"], h["level"], s))
             add("hero", h, spr, (cx - r - 1, cy - r - 1))
@@ -2585,7 +2593,7 @@ class Anim:
         существа нет в выгрузке вики).
         """
         cx, cy = px(a["x"], a["y"])
-        r = marker_radius("monster", s)
+        r = marker_radius("monster", s, small)
         # 1:1 к пикселям карты, как в игре: спрайт 46×60 рисуется в 46×60
         # пикселей карты (при клетке 32)
         icon = (creature_map_sprite(a.get("creature"), s / float(MAP_TILE))

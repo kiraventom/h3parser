@@ -15,9 +15,11 @@
   * `spellbook.png` — `Spelbk2.png` (800×600, разворот книги с четырьмя
     закладками школ внизу);
   * `spells.png` — `Spells.png` (HotA, полоса 4645×59): 70 иконок заклинаний
-    по id, шаг 4645/70 = 66.36, поэтому клетка режется по `round(i * шаг)`;
-  * `school_air/fire/earth/water.png` — `SplevA/F/E/W` с вики: рамка записи
-    заклинания в цвете школы (в игре ею обведена строка «иконка + название»).
+    по id, шаг 4645/70 = 66.36, поэтому клетка режется по `round(i * шаг)`.
+
+Рамок школ (`SplevA/F/E/W` с вики) в книге нет: по решению человека
+2026-12-08 они убраны совсем — записи стоят прямо на коже страницы, школу
+видно по уровню владения (слово «Баз./Продв./Эксп.» красится в его цвет).
 
 Уровень владения школой берётся из вторичных навыков героя (Fire Magic = 14,
 Air = 15, Water = 16, Earth = 17), а `уровень` и `школа` самого заклинания —
@@ -60,7 +62,9 @@ LEVEL_COLORS = {"Basic": popup_canvas.DIM, "Advanced": popup_canvas.TEXT,
 
 #: Разворот книги: прямоугольники страниц (без корешка и золотой рамки).
 BOOK_PAGES = ((70, 46, 392, 450), (402, 46, 735, 450))
-ENTRY = (214, 59)                 # запись заклинания — размер рамки школы
+#: Размер записи заклинания. Рамок школ в книге нет (2026-12-08), поэтому
+#: запись компактная: иконка слева, название и уровень — справа.
+ENTRY = (120, 36)
 #: Масштабы записи от «как в игре» до мелкого: подбирается под число
 #: заклинаний, чтобы все влезли на два разворота.
 SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55,
@@ -120,14 +124,6 @@ def spell_icon(sid, size):
     if cell.getbbox() is None:
         return None
     return popup_canvas.fit(cell, (size, size))
-
-
-def school_frame(school, size):
-    """Рамка записи заклинания в цвете школы (None — школы нет/нет файла)."""
-    if not school or school == "all":
-        return None
-    img = _image("school_%s.png" % school)
-    return popup_canvas.fit(img, size)
 
 
 def hero_school_levels(hero):
@@ -214,36 +210,35 @@ def _layout(count):
 
 
 def _draw_entry(canvas, draw, row, xy, size):
-    """Одна запись книги: рамка школы, иконка, название и уровень владения."""
+    """Одна запись книги: иконка, название и уровень владения школой.
+
+    Рамки нет: иконка стоит прямо на коже страницы, справа — название, под
+    ним тем же цветом школы — уровень владения ("Баз./Продв./Эксп.").
+    """
     x, y = xy
     w, h = size
-    frame = school_frame(row.get("school"), (w, h))
-    if frame is not None:
-        canvas.paste(frame, (x, y), frame)
-    # иконка — в левом поле рамки, с отступом от орнамента
-    icon_size = max(18, h - 10)
+    icon_size = max(18, h - 4)
     icon = spell_icon(row.get("id"), icon_size)
     if icon is not None:
-        canvas.paste(icon, (x + 4, y + (h - icon.height) // 2), icon)
-    text_x = x + icon_size + 8
-    text_w = w - text_x + x - 4
-    font = max(8, min(11, int(round(h * 0.26))))
+        canvas.paste(icon, (x + 2, y + (h - icon.height) // 2), icon)
+    text_x = x + icon_size + 6
+    text_w = w - (text_x - x) - 2
+    font = max(8, min(11, int(round(h * 0.30))))
     # в низкой записи (сильно ужатый масштаб) название — одной строкой,
     # иначе уровень школы налезал на вторую
-    limit = 2 if h >= 32 else 1
+    limit = 2 if h >= 30 else 1
     all_lines = _wrap(draw, row.get("name") or "", font, text_w)
     name_lines = all_lines[:limit]
     if len(all_lines) > limit:
         name_lines[-1] = _ellipsis(draw, name_lines[-1], font, text_w)
-    top = y + 3
+    top = y + 1
     for i, part in enumerate(name_lines):
         popup_canvas.text(draw, (text_x, top + i * (font + 1)), part,
                           size=font, fill=popup_canvas.TEXT, stroke=1)
     word = row.get("word") or ""
     if word:
-        popup_canvas.text(draw, (x + w - 4, y + h - 10), word, size=8,
-                          fill=row.get("color") or popup_canvas.DIM,
-                          anchor="ra", stroke=1)
+        popup_canvas.text(draw, (text_x, y + h - 10), word, size=8,
+                          fill=row.get("color") or popup_canvas.DIM, stroke=1)
 
 
 def spellbook_image(hero):

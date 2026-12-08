@@ -5,8 +5,8 @@
  "spell_pitch": 66.357,
  "spell_height": 59,
  "entry": [
-  214,
-  59
+  120,
+  36
  ],
  "pages": [
   [
@@ -23,5 +23,5 @@
   ]
  ],
  "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
- "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png, SplevA/F/E/W.png"
+ "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png"
 }
