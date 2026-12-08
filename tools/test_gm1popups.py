@@ -26,6 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
+import hero_modes                                                 # noqa: E402
 import hero_window                                                # noqa: E402
 import popup_canvas                                               # noqa: E402
 import sprite_popups                                              # noqa: E402
@@ -493,6 +494,143 @@ def main():
                       special_icons[1].convert("RGB"))
           and differs(special_icons[1].convert("RGB"),
                       special_icons[2].convert("RGB")))
+
+    # --- 5г. тикеты 2026-12-08: подписи построек, прозрачная награда, мощь
+    # Постройки города: подпись есть у построенной клетки, своей у каждой
+    # ступени цепочки, и у особого здания — своё имя фракции, а не «особое». 
+    castle = {"type": 0, "faction": "Castle", "garrison": [],
+              "buildings": [0, 1, 7, 8, 10, 13, 14, 15, 16, 17, 18, 26],
+              "buildings_count": 12, "dwelling_rows": [], "owner": 0}
+    rows = town_buildings.rows(castle)
+    built = [slot for row in rows for slot in row if slot["built"]]
+    empty = [slot for row in rows for slot in row if not slot["built"]]
+    names = {slot["key"]: slot["name"] for slot in built}
+    check("город: у каждой построенной клетки есть подпись",
+          bool(built) and all(slot.get("name") for slot in built),
+          "%s" % [slot["key"] for slot in built if not slot.get("name")])
+    check("город: у непостроенной клетки подписи нет",
+          all(not slot.get("name") for slot in empty),
+          "%d клеток" % len(empty))
+    check("город: подпись — по ступени цепочки, а не по ключу",
+          names.get("hall") == "капитолий" and names.get("fort") == "цитадель"
+          and names.get("guild") == "гильдия магов 2",
+          "%s" % {k: names.get(k) for k in ("hall", "fort", "guild")})
+    check("город: у особого здания имя фракции, а не «особое здание»",
+          names.get("special1") == "Маяк" and names.get("grail") == "Колосс"
+          and not any((n or "").startswith("особ")
+                      for n in names.values()),
+          "%s" % names.get("special1"))
+
+    drawn = []
+    original_text = popup_canvas.text
+
+    def text_spy(draw, xy, value, **kw):
+        drawn.append(value)
+        return original_text(draw, xy, value, **kw)
+
+    popup_canvas.text = text_spy
+    try:
+        sprite_popups.town_image(castle)
+    finally:
+        popup_canvas.text = original_text
+    check("город: подписи построек действительно нарисованы",
+          "капитолий" in drawn and "рынок" in drawn and "Маяк" in drawn
+          and not any(str(x).startswith("особ") for x in drawn),
+          "%s" % [x for x in drawn if x in ("капитолий", "рынок", "Маяк")])
+
+    # Награда разграбленной сокровищницы — 50 % прозрачности: иконка
+    # смешивается с подложкой ровно пополам.
+    icon = gm1anim.resource_icon("gold", sprite_popups.REWARD_ICON)
+    plain = sprite_popups.Card().icons([{"icon": icon,
+                                         "count": 0}]).image()
+    faded = sprite_popups.Card().icons([{"icon": icon, "count": 0,
+                                         "alpha": sprite_popups.RAIDED_ALPHA}]
+                                       ).image()
+    bare = popup_canvas.background(plain.width, plain.height).copy()
+    pp, fp, bp = plain.load(), faded.load(), bare.load()
+    best = (0, 0, 0)
+    for y in range(10, 10 + sprite_popups.REWARD_ICON):
+        for x in range(24, 24 + sprite_popups.REWARD_ICON):
+            delta = sum(abs(pp[x, y][i] - bp[x, y][i]) for i in range(3))
+            if delta > best[0]:
+                best = (delta, x, y)
+    _, bx, by = best
+    mid = [abs(fp[bx, by][i] - (pp[bx, by][i] + bp[bx, by][i]) / 2.0)
+           for i in range(3)]
+    check("сокровищница: награда разграбленной — прозрачность 50 %",
+          best[0] > 30 and max(mid) <= 4,
+          "пиксель %s: было %s, стало %s, подложка %s"
+          % ((bx, by), pp[bx, by][:3], fp[bx, by][:3], bp[bx, by][:3]))
+
+    # Мощь отряда — в подписи шапки (у монстра на карте).
+    subs = {}
+    original_header = sprite_popups.Card.header
+
+    def header_spy(self, icon, title, subtitle=None, flag=None):
+        subs["subtitle"] = subtitle
+        return original_header(self, icon, title, subtitle, flag)
+
+    sprite_popups.Card.header = header_spy
+    try:
+        sprite_popups.popup_image("monster", dict(MONSTER, power=251082))
+    finally:
+        sprite_popups.Card.header = original_header
+    check("отряд: мощь в подписи шапки",
+          "мощь 251082" in (subs.get("subtitle") or ""),
+          "%s" % subs.get("subtitle"))
+
+    # --- 5д. режимы попапа героя: рюкзак и книга заклинаний ----------------
+    hero = {"hero_id": 0, "name": "Тест", "hero_class": 0,
+            "prim": [2, 2, 2, 2],
+            "skills": [{"id": 15, "name": "Air Magic", "level": "Expert"},
+                       {"id": 16, "name": "Water Magic", "level": "Expert"}],
+            "spells": ["Magic Arrow", "Ice Bolt", "Fireball", "Bless"],
+            "backpack": [{"artifact": 36, "sub": -1, "name": "Helm"}],
+            "artifacts": [], "army_stacks": []}
+    book = hero_modes.spellbook_image(hero)
+    check("книга заклинаний: разворот 800×600 и что-то нарисовано",
+          book is not None and book.size == (800, 600),
+          "%s" % ((book.size if book is not None else None),))
+    rows = hero_modes.spell_rows(hero)
+    levels = [row["spell_level"] for row in rows]
+    check("книга заклинаний: порядок по уровню, как в игре",
+          len(rows) == 4 and levels == sorted(levels),
+          "%s" % [(row["name"], row["spell_level"]) for row in rows])
+    by_name = {row["name"]: row for row in rows}
+    check("книга заклинаний: уровень — владение школой героя",
+          by_name["Ice Bolt"]["word"] == "Эксп."
+          and by_name["Fireball"]["word"] == ""
+          and by_name["Magic Arrow"]["word"] == "все",
+          "%s" % {k: by_name[k]["word"] for k in ("Ice Bolt", "Fireball",
+                                                   "Magic Arrow")})
+    _scale, _cw, _ch, cols, rows_ = hero_modes._layout(30)
+    capacity = 2 * cols * rows_
+    check("книга заклинаний: на две страницы влезает 30 заклинаний",
+          capacity >= 30, "вмещается %d (сетка %d×%d)" % (capacity, cols,
+                                                         rows_))
+    check("книга заклинаний: иконка заклинания ищется по id",
+          hero_modes.spell_icon(15, 32) is not None
+          and hero_modes.spell_icon(69, 32) is not None)
+    fire = hero_modes.school_frame("fire", (80, 22))
+    water = hero_modes.school_frame("water", (80, 22))
+    check("книга заклинаний: у школ разные рамки",
+          fire is not None and water is not None
+          and differs(fire.convert("RGB"), water.convert("RGB")))
+    check("книга заклинаний: у «всех школ» рамки нет",
+          hero_modes.school_frame("all", (80, 22)) is None)
+
+    pack = hero_modes.backpack_image(hero)
+    check("рюкзак: картинка на подложке Bkpack с сеткой 8×8",
+          pack is not None and pack.width > 369 and pack.height > 369,
+          "%s" % ((pack.size if pack is not None else None),))
+    no_items = hero_modes.backpack_image(dict(hero, backpack=[]))
+    check("рюкзак: предметы нарисованы в слотах",
+          pack is not None and no_items is not None
+          and differs(pack.convert("RGB"), no_items.convert("RGB")))
+    check("рюкзак: режимы попапа героя — три и рюкзак/книга не окно",
+          hero_modes.MODE_COUNT == 3
+          and hero_modes.MODE_TITLES[1] == "рюкзак"
+          and hero_modes.popup_image(hero, hero_modes.MODE_HERO) is None)
 
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)

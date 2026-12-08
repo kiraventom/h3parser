@@ -46,6 +46,7 @@ ROW_H = 64                        # высота картинки в клетк�
 ROW_BLOCK = ROW_H + 16            # клетка вместе с числом под портретом
 REWARD_ICON = 32                  # иконка ресурса/артефакта в награде
 REWARD_CELL = 44
+RAIDED_ALPHA = 0.5                # награда разграбленной сокровищницы
 SKILL_ICON = 32
 LINE_H = 16
 # Ряд жилищ в окне города: сверху спрайт жилища, под ним существо и два
@@ -54,8 +55,15 @@ DWELL_CELL = 50                   # 8 жилищ Factory × 50 = 400 = шири�
 DWELL_ICON = (48, 44)             # слот иконки постройки 58×64
 DWELL_PORTRAIT = 30               # портрет существа под жилищем
 DWELL_H = DWELL_ICON[1] + DWELL_PORTRAIT + 15 + 8
-BUILD_CELL = 50                   # клетка строки построек (экономика, …)
-BUILD_H = DWELL_ICON[1] + 6
+BUILD_CELL = 64                   # клетка строки построек (экономика, …)
+# Клетка построек шире клетки жилищ (64 против 50): под иконкой должна влезть
+# подпись, а «Сокровищница»/«Мистический пруд» в 50 px не помещаются даже
+# 8-м шрифтом (мельче `gm1anim._font` не умеет). Ряд из четырёх клеток всё
+# равно уже ряда из восьми жилищ (256 против 400).
+BUILD_LABEL_SIZE = 8
+BUILD_LABEL_LINE = 9
+BUILD_LABEL_H = 2 * BUILD_LABEL_LINE + 2
+BUILD_H = DWELL_ICON[1] + 6 + BUILD_LABEL_H
 TOWN_WIDTH = 448                  # шире прочих: восемь жилищ Factory в ряд
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
 
@@ -413,20 +421,33 @@ class Card:
                               anchor="ma", stroke=1)
 
     def _draw_build_slot(self, canvas, draw, xy, slot):
-        """Клетка строки построек: иконка 58×64 или пустой непрозрачный квадрат."""
+        """Клетка строки построек: иконка 58×64, подпись и пустой квадрат.
+
+        Подпись есть только у построенного: у пустой клетки это место
+        оставлено коже, чтобы не читалось «здание без названия».
+        """
         x, y = xy
         w, h = DWELL_ICON
         popup_canvas.slot(draw, (x + 1, y), (w, h))
+        built = bool(slot.get("built"))
         sprite = slot.get("icon")
-        if sprite is not None and slot.get("built"):
+        if sprite is not None and built:
             sprite = popup_canvas.fit(sprite, (w, h))
             canvas.paste(sprite, (x + 1 + (w - sprite.width) // 2,
                                   y + (h - sprite.height) // 2), sprite)
-        elif slot.get("built"):
+        elif built:
             # постройка есть, а иконки для неё в атласе нет — клетка заметно
             # светлее пустой, чтобы «построено» не читалось как «не построено»
             draw.rectangle([x + 2, y + 1, x + w - 1, y + h - 1],
                            fill=(66, 50, 32))
+        name = slot.get("name")
+        if built and name:
+            lines, size = _fit_label(draw, name, BUILD_CELL - 4)
+            for i, part in enumerate(lines[:2]):
+                popup_canvas.text(draw, (x + BUILD_CELL // 2,
+                                         y + h + 2 + i * BUILD_LABEL_LINE),
+                                  part, size=size, fill=TEXT,
+                                  anchor="ma", stroke=1)
 
     def _draw_dwelling(self, canvas, draw, item, xy):
         """Клетка ряда жилищ: жилище сверху, существо и два числа снизу.
@@ -472,6 +493,12 @@ class Card:
         x, y = xy
         icon = popup_canvas.fit(item.get("icon"),
                                 (REWARD_ICON, REWARD_ICON))
+        # разграбленная награда рисуется наполовину прозрачной: её уже нет
+        alpha = item.get("alpha")
+        if icon is not None and alpha is not None and alpha < 1.0:
+            icon = icon.copy()
+            icon.putalpha(icon.getchannel("A").point(
+                lambda v: int(v * alpha)))
         if icon is not None:
             canvas.paste(icon, (x + (REWARD_ICON - icon.width) // 2,
                                 y + (REWARD_ICON - icon.height) // 2), icon)
@@ -497,6 +524,24 @@ class Card:
         for block in self.blocks:
             y = self._draw_block(canvas, draw, block, y)
         return canvas
+
+
+def _fit_label(draw, value, width):
+    """Подпись постройки в две строки: ужать шрифт под самое длинное слово.
+
+    Клетка всего 50 px, а слова бывают длиннее: «Мистический» в 8 px не
+    влезает и вылезал на соседнюю клетку. Шрифт уменьшается до 6 px —
+    меньше в игре уже не читается.
+    """
+    size = BUILD_LABEL_SIZE
+    while size > 6:
+        font = gm1anim._font(size)
+        longest = max((draw.textlength(w, font=font)
+                       for w in str(value).split()), default=0)
+        if longest <= width:
+            break
+        size -= 1
+    return _wrap(draw, value, size, width), size
 
 
 def _wrap(draw, value, size, width, weight="regular"):
@@ -562,6 +607,8 @@ def monster_image(monster):
         parts.append("%d существ" % monster["count"])
     if monster.get("level"):
         parts.append("уровень %d" % monster["level"])
+    if monster.get("power"):
+        parts.append("мощь %d" % monster["power"])
     card = Card().header(icon, monster_title(monster), " · ".join(parts))
     return card.image()
 
@@ -688,11 +735,12 @@ def town_image(town, prev=None):
     return card.image()
 
 
-def _resources_items(resources):
+def _resources_items(resources, alpha=None):
     items = []
     for item in resources or ():
         icon = gm1anim.resource_icon(item.get("resource"), REWARD_ICON)
-        items.append({"icon": icon, "count": item.get("count") or 0})
+        items.append({"icon": icon, "count": item.get("count") or 0,
+                      "alpha": alpha})
     return items
 
 
@@ -720,20 +768,26 @@ def object_image(obj, prev=None):
         card.grid(_stack_items(guards), "охрана:")
         if bank.get("guards_ai"):
             card.line("сила %d" % bank["guards_ai"])
-    reward = _resources_items(bank.get("resources"))
+    # Разграбленная сокровищница награду уже не отдаст, но в сейве она ещё
+    # лежит: рисуем её наградой с прозрачностью 50 %, чтобы не читалось как
+    # «ещё можно взять».
+    alpha = RAIDED_ALPHA if bank.get("cleared") else None
+    reward = _resources_items(bank.get("resources"), alpha)
     creature = bank.get("creature_reward")
     if creature and creature.get("count"):
         cid = creature.get("creature")
         portrait = gm1anim.creature_portrait(cid, REWARD_ICON)
         if portrait is None:
             portrait = gm1anim.creature_map_icon(cid, REWARD_ICON)
-        reward.append({"icon": portrait, "count": creature["count"]})
+        reward.append({"icon": portrait, "count": creature["count"],
+                       "alpha": alpha})
     if reward:
         card.icons(reward, "награда:")
     artifacts = bank.get("artifacts") or []
     if artifacts:
         card.icons([{"icon": gm1anim.artifact_icon(a.get("id"), REWARD_ICON),
-                     "count": 0} for a in artifacts], "артефакты:")
+                     "count": 0, "alpha": alpha} for a in artifacts],
+                   "артефакты:")
     skills = obj.get("skills") or []
     if skills:
         card.skills([{"icon": _skill_icon(s.get("id")),

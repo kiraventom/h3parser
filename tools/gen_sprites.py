@@ -1380,7 +1380,65 @@ def build_popup_ui(raw):
         frame.width, frame.height, fill.width, fill.height)
 
 
+HERO_MODES = {
+    "backpack.png": "Bkpack.png",
+    "spellbook.png": "Spelbk2.png",
+    "spells.png": "Spells.png",
+    "school_air.png": "SplevA.png",
+    "school_fire.png": "SplevF.png",
+    "school_earth.png": "SplevE.png",
+    "school_water.png": "SplevW.png",
+}
+
+
+def build_hero_modes(raw):
+    """Второй и третий режимы попапа героя: рюкзак и книга заклинаний.
+
+    Всё — с вики (страницы `Extracted/Unknown` и `Extracted/UI`), имена
+    файлов в сырье — как на вики, в `data/hero_modes/` — по смыслу:
+
+      * `Bkpack.png` (369×369) — подложка рюкзака: ровно 8×8 слотов по 46 px;
+      * `Spelbk2.png` (800×600) — разворот книги заклинаний: две страницы и
+        четыре закладки школ внизу;
+      * `Spells.png` (4645×59) — полоса иконок заклинаний, 70 клеток с шагом
+        4645/70 = 66.36 px (нецелый: в json пишется `spell_cells`/`pitch`,
+        а не режется по целому);
+      * `SplevA/F/E/W.png` — рамки записи заклинания по школам (в игре ими
+        обведена строка «иконка + название»); высотой 53–60 px, поэтому
+        `hero_modes` тянет их под размер записи.
+
+    Прямоугольники страниц книги (`pages`) сняты с самой картинки: кожа
+    страницы без корешка и золотой рамки.
+    """
+    dst = os.path.join(DATA, "hero_modes")
+    for name, source in HERO_MODES.items():
+        path = os.path.join(raw, source)
+        if not os.path.exists(path):
+            raise SystemExit("нет файла режима героя: %s" % path)
+        save(Image.open(path).convert("RGBA"), os.path.join(dst, name))
+    spells = Image.open(os.path.join(raw, "Spells.png"))
+    pack = Image.open(os.path.join(raw, "Bkpack.png"))
+    with open(os.path.join(dst, "hero_modes.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({
+            "backpack_cells": 8,
+            "backpack_cell": round(pack.width / 8.0, 2),
+            "spell_cells": 70,
+            "spell_pitch": round(spells.width / 70.0, 3),
+            "spell_height": spells.height,
+            "entry": [214, 59],
+            "pages": [[70, 46, 392, 450], [402, 46, 735, 450]],
+            "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+            "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png, "
+                      "SplevA/F/E/W.png",
+        }, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+    return "режимы героя: рюкзак %d×%d, книга 800×600, иконок 70" % (
+        pack.width, pack.height)
+
+
 STEPS = (("popup_ui", build_popup_ui),
+         ("hero_modes", build_hero_modes),
          ("artifacts", build_art_icons),
          ("units_portraits", build_units_portraits),
          ("units_map", build_units_map),
@@ -1396,6 +1454,7 @@ STEPS = (("popup_ui", build_popup_ui),
          ("vwsymbol", build_vwsymbol),
          ("vwmarks", build_vwmarks))
 STEP_TITLES = {"popup_ui": "подложка попапа",
+               "hero_modes": "режимы героя (рюкзак/книга)",
                "artifacts": "артефакты", "units_portraits": "портреты существ",
                "units_map": "существа на карте",
                "hero_portraits": "портреты героев",
@@ -1430,6 +1489,15 @@ def main(argv=None):
         need = [os.path.join(DATA, "popup_ui", "frame.png"),
                 os.path.join(DATA, "popup_ui", "fill.png"),
                 os.path.join(DATA, "popup_ui", "popup_ui.json"),
+                os.path.join(DATA, "hero_modes", "backpack.png"),
+                os.path.join(DATA, "hero_modes", "spellbook.png"),
+                os.path.join(DATA, "hero_modes", "spells.png"),
+                os.path.join(DATA, "hero_modes", "school_air.png"),
+                os.path.join(DATA, "hero_modes", "school_fire.png"),
+                os.path.join(DATA, "hero_modes", "school_earth.png"),
+                os.path.join(DATA, "hero_modes", "school_water.png"),
+                os.path.join(DATA, "hero_modes", "hero_modes.json"),
+                os.path.join(DATA, "spells_meta.json"),
                 os.path.join(DATA, "art_icons"),
                 os.path.join(DATA, "units_portraits.png"),
                 os.path.join(DATA, "units_map.png"),

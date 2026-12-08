@@ -1948,9 +1948,15 @@ def extract_day(path):
             # настоящей (gm1map.object_tile, SAVE_FORMAT.md §6.1) — рисовать
             # и подсвечивать надо ту клетку, где отряд стоит в игре
             mx, my = gm1map.object_tile(typ, o["x"], o["y"])
+            # Мощь отряда — AI value существа × количество: та же цифра, что
+            # игра показывает у бродячих монстров (по ней решается, нападать
+            # ли). У случайных монстров количество неизвестно (0) — None.
+            power = (int(round(army_ai([{"name": name, "count": count}])))
+                     if count else None)
             monster_rows.append({"x": mx, "y": my, "z": o["z"],
                                  "creature": cid, "name": name,
-                                 "level": level, "count": count})
+                                 "level": level, "count": count,
+                                 "power": power})
 
     day = {
         "file": path,

@@ -1,0 +1,27 @@
+{
+ "backpack_cells": 8,
+ "backpack_cell": 46.12,
+ "spell_cells": 70,
+ "spell_pitch": 66.357,
+ "spell_height": 59,
+ "entry": [
+  214,
+  59
+ ],
+ "pages": [
+  [
+   70,
+   46,
+   392,
+   450
+  ],
+  [
+   402,
+   46,
+   735,
+   450
+  ]
+ ],
+ "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+ "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png, SplevA/F/E/W.png"
+}

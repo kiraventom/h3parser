@@ -289,6 +289,73 @@ HORDE_ICONS = {
     "Factory": {18: ("bofcrn1h", "bofcrn2h")},
 }
 
+#: Подписи построек для попапа города. Общие слова — из ключа строки и
+#: номера ступени цепочки (`CHAIN_WORDS`); всё, у чего имя своё у каждой
+#: фракции (особые здания, орды, Грааль), лежит в `NAMES`.
+#:
+#: Ключи — те же, что в `ICONS`/`HORDE_ICONS`, то есть биты H3/VCMI:
+#: special1 = 17, special2 = 21, special3 = 22, special4 = 23, grail = 26,
+#: horde1 = 18, horde2 = 24. Что стоит за битом, взято из
+#: `config/factions/<город>.json` VCMI (у каждого `specialN` там написано,
+#: что здание даёт: `castleGate`, `library`, `treasury`, бонус к статам…), а
+#: имя — со страницы города вики (раздел Unique Buildings).
+#:
+#: Внимание: у Инферно `special2` — это Серные Тучи (+2 к силе магии),
+#: `special3` — Врата Замка (телепорт между городами), `special4` — Орден
+#: Огня; в комментарии к `ICONS` до 2026-12-08 было наоборот.
+CHAIN_WORDS = {
+    "hall": ("деревня", "ратуша", "городская ратуша", "капитолий"),
+    "fort": ("форт", "цитадель", "замок"),
+    "guild": ("гильдия магов 1", "гильдия магов 2", "гильдия магов 3",
+              "гильдия магов 4", "гильдия магов 5"),
+}
+
+#: Обычные постройки: ключ строки -> подпись.
+PLAIN_WORDS = {"market": "рынок", "silo": "амбар", "smith": "кузница"}
+
+NAMES = {
+    "Castle": {"special1": "Маяк", "special2": "Конюшни",
+               "special3": "Братство меча", "horde1": "Грифоний бастион",
+               "grail": "Колосс"},
+    "Rampart": {"special1": "Мистический пруд",
+                "special2": "Фонтан Фортуны", "special3": "Сокровищница",
+                "horde1": "Гильдия шахтёров",
+                "horde2": "Саженцы дендроидов",
+                "grail": "Дух-хранитель"},
+    "Tower": {"special1": "Торговцы артефактами",
+              "special2": "Смотровая башня", "special3": "Библиотека",
+              "special4": "Стена знаний",
+              "horde1": "Крылья скульптора", "grail": "Небесный корабль"},
+    "Inferno": {"special2": "Серные тучи", "special3": "Врата замка",
+                "special4": "Орден огня", "horde1": "Родильный пруд",
+                "horde2": "Клетки", "grail": "Божество огня"},
+    "Necropolis": {"special1": "Покров тьмы",
+                   "special2": "Усилитель некромантии",
+                   "special3": "Трансформатор скелетов",
+                   "horde1": "Разрытые могилы", "grail": "Тюрьма душ"},
+    "Dungeon": {"special1": "Торговцы артефактами", "special2": "Вихрь маны",
+                "special3": "Портал призыва",
+                "special4": "Академия боевых магов",
+                "horde1": "Грибные кольца", "grail": "Страж земли"},
+    "Stronghold": {"special1": "Тоннель побега",
+                   "special2": "Гильдия наёмников", "special3": "Двор баллист",
+                   "special4": "Зал Вальгаллы", "horde1": "Столовая",
+                   "grail": "Монумент полководцев"},
+    "Fortress": {"special1": "Клетка владык", "special2": "Кровавый обелиск",
+                 "special3": "Глифы страха",
+                 "horde1": "Капитанская каюта",
+                 "grail": "Плотоядное растение"},
+    "Conflux": {"special1": "Торговцы артефактами",
+                "special2": "Университет магии", "horde1": "Сад жизни",
+                "horde2": "Хранилище праха", "grail": "Северное сияние"},
+    "Factory": {"special1": "Банк", "special2": "Торговцы артефактами",
+                "special3": "Генератор маны", "horde1": "Загон",
+                "grail": "Громоотвод"},
+    "Cove": {"special1": "Грот", "special2": "Гильдия воров",
+             "special3": "Паб", "horde1": "Насест",
+             "grail": "Путеводная звезда"},
+}
+
 #: Жилища, которые усиливает орда: {город: {бит: (уровень, сколько в неделю)}}.
 #: Источник — строки «Horde Building» на страницах городов вики, 2026-12-07.
 HORDE_GROWTH = {
@@ -345,12 +412,29 @@ def _pick(total, bits, built):
     return chosen
 
 
+def slot_name(faction, key, level=None):
+    """Подпись постройки: своё имя у фракции или общее слово по ключу.
+
+    `level` — ступень цепочки (1 — деревня/форт/гильдия магов 1, …); у
+    остальных ключей он не нужен. None — имени нет (такого ключа мы не знаем).
+    """
+    if key in NAMES.get(faction, {}):
+        return NAMES[faction][key]
+    if key in CHAIN_WORDS:
+        words = CHAIN_WORDS[key]
+        if level:
+            return words[min(max(int(level), 1), len(words)) - 1]
+        return words[0]
+    return PLAIN_WORDS.get(key)
+
+
 def rows(town):
     """Строки построек города для окна (без жилищ).
 
     Возвращает список строк, строка — список клеток:
-    `{"icon": PIL|None, "built": bool, "level": int|None, "bit": int|None}`.
-    Пустая клетка — место под постройку, которую в этом городе ещё не сделали.
+    `{"icon": PIL|None, "built": bool, "level": int|None, "bit": int|None,
+    "name": str|None}`. Пустая клетка — место под постройку, которую в этом
+    городе ещё не сделали; подпись есть только у построенных.
     """
     faction = gm1anim.town_faction(town.get("type"))
     built = set(town.get("buildings") or ())
@@ -367,8 +451,11 @@ def rows(town):
                 stem = None
                 if index is not None and options:
                     stem = options[min(index, len(options) - 1)]
+                level = (index + 1) if index is not None else None
                 row.append({"icon": icon(stem), "built": index is not None,
-                            "level": (index + 1) if index is not None else None,
+                            "level": level, "key": key,
+                            "name": (slot_name(faction, key, level)
+                                     if level else None),
                             "bit": chain[index] if index is not None else None})
                 continue
             if key.startswith("horde"):
@@ -380,7 +467,9 @@ def rows(town):
                 stem = pair[1] if upgraded else pair[0]
                 row.append({"icon": icon(stem) if (has or upgraded) else None,
                             "built": has or upgraded,
-                            "level": None,
+                            "level": None, "key": key,
+                            "name": (slot_name(faction, key)
+                                     if (has or upgraded) else None),
                             "bit": (number + 1) if upgraded else (
                                 number if has else None)})
                 continue
@@ -388,7 +477,9 @@ def rows(town):
             is_built = bool(bits and set(bits) & built)
             row.append({"icon": icon(stem) if is_built else None,
                         "built": is_built,
-                        "level": None,
+                        "level": None, "key": key,
+                        "name": (slot_name(faction, key)
+                                 if is_built else None),
                         "bit": next((b for b in (bits or ()) if b in built),
                                     None)})
         out.append(row)
