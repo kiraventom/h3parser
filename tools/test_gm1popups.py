@@ -29,6 +29,7 @@ import gm1anim                                                    # noqa: E402
 import hero_window                                                # noqa: E402
 import popup_canvas                                               # noqa: E402
 import sprite_popups                                              # noqa: E402
+import town_buildings                                            # noqa: E402
 
 from PIL import Image, ImageChops, ImageDraw                      # noqa: E402
 
@@ -238,6 +239,153 @@ def main():
     check("сокровищница: «разграблена» и уровень из прошлого дня",
           cleared is not None and filled(cleared),
           "%s" % ((cleared.size if cleared else None),))
+
+    # --- 5в. город: ряд жилищ, прирост и найм -----------------------------
+    day = gm1anim.extract_day(os.path.join(
+        os.path.dirname(HERE), "examples", "saves", "new", "111.GM1"))
+    towns = day["towns"]
+    check("[сейв] у городов есть жилища, найм и прирост",
+          bool(towns) and all(len(t["dwelling_rows"]) in (7, 8) for t in towns)
+          and any(row["built"] for t in towns for row in t["dwelling_rows"])
+          and any(row["available"] for t in towns
+                  for row in t["dwelling_rows"]),
+          "%s" % [(t["name"], len(t["dwelling_rows"])) for t in towns[:3]])
+    check("[сейв] у Factory восемь жилищ, у остальных семь",
+          all(len(t["dwelling_rows"]) == (8 if t["faction"] == "Factory" else 7)
+              for t in towns),
+          str(sorted({(t["faction"], len(t["dwelling_rows"])) for t in towns})))
+    # В первый день в жилище лежит ровно недельный прирост, но найм в сейве
+    # уже мог его уменьшить (в корпусе 79 сейвов так у части городов), поэтому
+    # проверяем границу и то, что нетронутых жилищ — большинство.
+    pools = [(row["available"], row["growth"])
+             for t in towns
+             if 8 not in (t["buildings"] or ()) and 9 not in (t["buildings"] or ())
+             for row in t["dwelling_rows"] if row["built"]]
+    check("[сейв] в первый день в жилище не больше недельного прироста",
+          pools and all(0 <= a <= g for a, g in pools),
+          str(sorted(set(pools))[:6]))
+    check("[сейв] прирост из таблицы вики совпадает с сейвом",
+          sum(1 for a, g in pools if a == g) * 2 >= len(pools),
+          "%d из %d жилищ нетронуты" % (sum(1 for a, g in pools if a == g),
+                                        len(pools)))
+
+    town = towns[0]
+    img = sprite_popups.popup_image("town", town)
+    check("город: попап собирается картинкой",
+          img is not None and img.mode == "RGB"
+          and img.width == sprite_popups.TOWN_WIDTH,
+          "%s" % ((img.size if img is not None else None),))
+    check("город: поверх подложки что-то нарисовано",
+          img is not None and filled(img))
+    check("город: заголовок — имя и фракция",
+          sprite_popups.town_title(town)
+          == "%s (%s)" % (town["name"], town["faction"]))
+
+    # Ряд жилищ: что именно попап передал в отрисовку (структурно, не по цвету)
+    original_dwellings = sprite_popups.Card.dwellings
+    passed = {}
+
+    def dwellings_spy(self, items, label=None):
+        passed["items"] = items
+        passed["label"] = label
+        return original_dwellings(self, items, label)
+
+    sprite_popups.Card.dwellings = dwellings_spy
+    try:
+        sprite_popups.popup_image("town", town)
+    finally:
+        sprite_popups.Card.dwellings = original_dwellings
+    items = passed.get("items") or []
+    check("город: в ряд попало столько жилищ, сколько уровней у фракции",
+          len(items) == len(town["dwelling_rows"]), "%s" % (len(items),))
+    check("город: у каждого жилища есть картинка и портрет существа",
+          all(item.get("icon") is not None and item.get("creature") is not None
+              for item in items))
+    check("город: у непостроенного жилища нет числа найма",
+          all(item["built"] or item.get("available") == 0 for item in items)
+          and any(not item["built"] for item in items),
+          "%s" % [(i["level"], i["built"]) for i in items])
+
+    # Цвета в нижней полосе: зелёный — прирост выше базового или улучшение.
+    def town_with(upgraded=False, booster=False):
+        rows = [dict(row) for row in town["dwelling_rows"]]
+        for row in rows:
+            row["upgraded"] = upgraded and row["built"]
+            row["variant"] = 1 if row["upgraded"] else 0
+            row["booster"] = booster and row["built"]
+        return dict(town, dwelling_rows=rows)
+
+    def strip(image):
+        # ряд жилищ вместе с подписью и полем под ним: там и стрелка, и числа
+        top = image.height - sprite_popups.DWELL_H - 2 * sprite_popups.PAD - 16
+        return image.crop((0, max(0, top), image.width, image.height))
+
+    plain = sprite_popups.popup_image("town", town_with())
+    boost = sprite_popups.popup_image("town", town_with(booster=True))
+    check("город: без бонусов прирост не зелёный",
+          not has_color(strip(plain), popup_canvas.ADD))
+    check("город: прирост выше базового — зелёный",
+          has_color(strip(boost), popup_canvas.ADD))
+    check("город: прирост доходит до картинки, а не только до данных",
+          differs(plain, boost))
+
+    # Улучшенное жилище рисуется иконкой улучшенной постройки (стрелки в
+    # окне города убраны по решению 2026-12-07)
+    upgraded_icon = sprite_popups._dwelling_items(town_with(upgraded=True))[0]
+    base_icon = sprite_popups._dwelling_items(town_with())[0]
+    check("город: улучшенное жилище — иконка улучшенной постройки",
+          upgraded_icon["icon"] is not None and base_icon["icon"] is not None
+          and differs(upgraded_icon["icon"].convert("RGB"),
+                      base_icon["icon"].convert("RGB")))
+
+    # Строки построек: фиксированные клетки, непостроенное — пустой квадрат
+    built_rows = town_buildings.rows(town)
+    check("город: строки построек — экономика, прирост, магия, особые",
+          len(built_rows) == 4
+          and all(len(row) == 4 for row in built_rows[:2])
+          and len(built_rows[2]) == 2 and len(built_rows[3]) == 3,
+          str([len(row) for row in built_rows]))
+    check("город: постройка рисуется только в построенной клетке",
+          all((slot["icon"] is not None) == slot["built"] or slot["icon"] is None
+              for row in built_rows for slot in row))
+    halls = [slot for slot in built_rows[0] if slot["bit"] in (10, 11, 12, 13)]
+    check("город: ступени цепочки (деревня…капитолий) — одной иконкой",
+          len(halls) == 1 and halls[0]["built"] and halls[0]["icon"] is not None,
+          str(halls))
+
+    # Таблицы иконок выписаны руками, поэтому проверяем их по атласу: каждый
+    # файл, на который ссылаются таблицы, должен быть в data/building_icons
+    atlas = gm1anim.building_icons()
+    stems = set()
+    for icons in town_buildings.ICONS.values():
+        for value in icons.values():
+            stems.update(value if isinstance(value, tuple) else [value])
+    for levels in town_buildings.DWELLINGS.values():
+        for variants in levels.values():
+            stems.update(variants)
+    for pair in town_buildings.HORDE_ICONS.values():
+        for value in pair.values():
+            stems.update(value)
+    missing = sorted(stem for stem in stems if stem not in atlas)
+    # Cove: третий уровень улучшается дважды — Corsair (бит 39) и Sea Dog
+    # (бит 46, свой файл Gunpowder Warehouse)
+    cove = {"name": "Пиратская Бухта", "type": 9, "owner": 0, "faction": "Cove",
+            "buildings": [10, 30, 31, 32, 37, 38, 46], "available": [7] * 7,
+            "garrison": []}
+    cove_rows = {row["level"]: row for row in
+                 gm1anim.town_dwelling_rows(cove)}
+    check("Cove: у третьего уровня два апгрейда",
+          cove_rows[3]["variant"] == 2 and cove_rows[3]["creature"] == 151
+          and cove_rows[3]["name"] == "Sea Dog",
+          "%s" % (cove_rows[3],))
+    items3 = sprite_popups._dwelling_items(dict(cove, dwelling_rows=[cove_rows[3]]))
+    check("Cove: Sea Dog рисуется иконкой Gunpowder Warehouse",
+          items3 and items3[0]["icon"] is not None
+          and town_buildings.DWELLINGS["Cove"][3][2] == "bocvpgr3")
+
+    check("город: все иконки построек есть в атласе",
+          not missing and len(stems) > 100,
+          "ссылок %d, нет %s" % (len(stems), missing[:4]))
 
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)

@@ -642,6 +642,16 @@ def run_corpus(tag):
                 bad.append("%s: у города %s список построек %d != %d"
                            % (name, t["name"], len(t["buildings"]),
                               t["buildings_count"]))
+            # найм: 7 счётчиков в начале хвоста записи (SAVE_FORMAT.md §9в)
+            avail = t.get("available") or []
+            if len(avail) != gm1map.TOWN_AVAIL_SLOTS:
+                bad.append("%s: у города %s счётчиков найма %d"
+                           % (name, t["name"], len(avail)))
+            elif any(not 0 <= v <= 5000 for v in avail):
+                bad.append("%s: у города %s найм %s" % (name, t["name"], avail))
+            elif sum(1 for v in avail if v) > t["buildings_count"]:
+                bad.append("%s: у города %s найм непуст без жилищ: %s"
+                           % (name, t["name"], avail))
             if any(s["creature"] < 0 or s["count"] <= 0
                    for s in t["garrison"]):
                 bad.append("%s: у города %s гарнизон %s"

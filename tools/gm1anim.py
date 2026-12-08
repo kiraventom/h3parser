@@ -205,6 +205,8 @@ MINE_SPRITES_JSON = os.path.join(DATA_DIR, "mine_sprites.json")
 # жилища и «важные объекты» (сокровищницы, утопия, качалки): клетка — имя
 # дефа из сейва, как у городов
 DWELLING_SPRITES_PATH = os.path.join(DATA_DIR, "dwelling_sprites.png")
+BUILDING_ICONS_PATH = os.path.join(DATA_DIR, "building_icons.png")
+BUILDING_ICONS_JSON = os.path.join(DATA_DIR, "building_icons.json")
 DWELLING_SPRITES_JSON = os.path.join(DATA_DIR, "dwelling_sprites.json")
 OBJECT_SPRITES_PATH = os.path.join(DATA_DIR, "object_sprites.png")
 OBJECT_SPRITES_JSON = os.path.join(DATA_DIR, "object_sprites.json")
@@ -1463,6 +1465,102 @@ def town_faction(typ):
     return TOWN_TYPES.get(typ)
 
 
+def building_icons():
+    """Таблица «имя иконки постройки → клетка» (`building_icons.json`)."""
+    return _def_table(BUILDING_ICONS_JSON, "icons")
+
+
+def building_icon_cell(index):
+    """Иконка постройки 58×64 по номеру клетки в `building_icons.png`."""
+    if index is None or index < 0:
+        return None
+    cell = _def_cell(BUILDING_ICONS_JSON, (58, 64))
+    try:
+        with open(BUILDING_ICONS_PATH, "rb") as fh:
+            sheet = Image.open(fh)
+            sheet.load()
+    except OSError:
+        return None
+    box = (index * cell[0], 0, (index + 1) * cell[0], cell[1])
+    if box[2] > sheet.width:
+        return None
+    return sheet.convert("RGBA").crop(box)
+
+
+def town_dwelling_rows(town, ext_growth=None):
+    """Жилища города: что построено, что улучшено, сколько ждёт найма и прирост.
+
+    `town` — запись города из `gm1map` (маска зданий и счётчики найма),
+    `ext_growth` — {(фракция, уровень): сколько лишних существ даёт прирост}
+    от захваченных жилищ на карте. Прирост = базовый прирост существа,
+    умноженный на цитадель (×1.5) или замок (×2), плюс эти лишние существа
+    (H3: каждое жилище того же существа с флагом даёт +1 в неделю).
+
+    Возвращает список словарей по уровням 1..7 (у Factory 8):
+    `level`, `creature`, `name`, `built`, `upgraded`, `available`, `growth`,
+    `base_growth`, `booster` (прирост выше того, что даёт замок), `sprite`.
+    """
+    built = set(town.get("buildings") or ())
+    mask = town.get("buildings_mask")
+    if mask is None:
+        mask = sum(1 << b for b in built)
+    faction = town_faction(town.get("type"))
+    levels = sorted({info.get("level") for cid, info in creature_table().items()
+                     if info.get("town") == faction and info.get("level")})
+    # у Factory восьмой уровень — отдельные биты (44/45), у остальных 7
+    citadel, castle = mask >> 8 & 1, mask >> 9 & 1
+    mult = 2.0 if castle else (1.5 if citadel else 1.0)
+    # «орды» дают жилищу своего уровня фиксированное число существ в неделю,
+    # Грааль (бит 26) — ещё +50 % ко всему, что уже набежало (правило H3:
+    # цитадель и замок множат только базовый прирост, Грааль применяется
+    # последним)
+    import town_buildings
+    hordes = town_buildings.horde_growth(faction, built)
+    grail = 26 in built
+    avail = list(town.get("available") or ()) + [None] * 7
+    extra_upgrade = town_buildings.EXTRA_UPGRADE.get(faction) or {}
+    rows = []
+    for level in levels:
+        if level == 8:
+            low, up = 44, 45
+        else:
+            low, up = 29 + level, 36 + level
+        is_built = low in built or up in built
+        upgraded = up in built
+        # у Cove третий уровень улучшается дважды: второй апгрейд — свой бит
+        # и своё существо (Sea Dog)
+        variant = 1 if upgraded else 0
+        cid = None
+        if level in extra_upgrade and extra_upgrade[level][0] in built:
+            variant = 2
+            cid = extra_upgrade[level][1]
+            is_built = upgraded = True
+        for c, info in sorted(creature_table().items()):
+            if cid is not None:
+                break
+            if info.get("town") != faction or info.get("level") != level:
+                continue
+            if bool(info.get("upgraded")) == upgraded:
+                cid = c
+                break
+            if cid is None:
+                cid = c
+        info = creature_table().get(cid) or {}
+        base = info.get("growth")
+        extra = (ext_growth or {}).get((faction, level), 0)
+        growth = int(base * mult) + extra + hordes.get(level, 0) if base else None
+        if growth is not None and grail:
+            growth = int(growth * 1.5)
+        rows.append({"level": level, "creature": cid,
+                     "name": info.get("name"), "built": is_built,
+                     "upgraded": upgraded, "variant": variant,
+                     "available": avail[level - 1] if is_built else 0,
+                     "growth": growth, "base_growth": base,
+                     "booster": bool(base) and growth > int(base * mult),
+                     "sprite": None})
+    return rows
+
+
 _STAR_CACHE = {}
 
 
@@ -1725,20 +1823,37 @@ def extract_day(path):
                               "available": (d.get("creature_counts") or [0])[0],
                               "sprite": def_name, "sprite_x": def_x})
 
+    # Захваченные жилища на карте дают +1 к приросту в неделю за каждое
+    # жилище того же существа — по игроку, фракции и уровню.
+    ext_by_owner = {}
+    for d in dwelling_rows:
+        cid = d["creature"]
+        info = creature_table().get(cid) or {}
+        if d["owner"] == 0xFF or not info.get("town") or not info.get("level"):
+            continue
+        key = (d["owner"], info["town"], info["level"])
+        ext_by_owner[key] = ext_by_owner.get(key, 0) + 1
+
     town_rows = []
     for t in res["towns"]["list"]:
         garrison = [{"creature": s["creature"],
                      "name": creature_name(s["creature"]),
                      "count": s["count"]} for s in t.get("garrison") or ()]
+        faction = town_faction(t["type"])
+        ext = {key[1:]: value for key, value in ext_by_owner.items()
+               if key[0] == t["owner"]}
         town_rows.append({"owner": t["owner"], "type": t["type"],
                           "x": t["x"], "y": t["y"], "z": t["z"],
                           "name": t["name"],
+                          "faction": faction,
                           "sprite": town_defs.get((t["z"], t["x"] + TOWN_DEF_DX,
                                                    t["y"])),
                           "buildings": list(t.get("buildings") or ()),
                           "buildings_names": [building_name(b) for b in
                                               t.get("buildings") or ()],
                           "buildings_count": t.get("buildings_count", 0),
+                          "available": list(t.get("available") or ()),
+                          "dwelling_rows": town_dwelling_rows(t, ext),
                           "garrison": garrison,
                           "garrison_ai": army_ai(garrison)})
 
