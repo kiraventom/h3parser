@@ -632,7 +632,10 @@ def _dwelling_items(town):
         options = variants.get(row.get("level")) or ()
         variant = min(row.get("variant") or 0, max(0, len(options) - 1))
         stem = options[variant] if options else None
-        icon = town_buildings.icon(stem, max(DWELL_ICON))
+        # у непостроенного жилища иконка всё равно не рисуется — не дёргаем
+        # атлас лишний раз (см. `gm1anim.building_icon_cell`)
+        icon = (town_buildings.icon(stem, max(DWELL_ICON))
+                if row.get("built") else None)
         portrait = gm1anim.creature_portrait(cid, DWELL_PORTRAIT)
         if portrait is None:
             portrait = gm1anim.creature_map_icon(cid, DWELL_PORTRAIT)
