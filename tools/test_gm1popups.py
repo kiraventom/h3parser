@@ -142,6 +142,41 @@ def main():
         check("%s: поверх подложки что-то нарисовано" % title,
               img is not None and filled(img))
 
+    # --- 2b. флаг владельца — только у того, что можно захватить -----------
+    # Смотрим, что попап передал в шапку: флаг — отдельная картинка справа,
+    # и видно его только по цвету, а цвет легко спутать с антиалиасингом
+    # подписей, поэтому проверка структурная.
+    original_header = sprite_popups.Card.header
+    flags = {}
+    current = [None]
+
+    def header_spy(self, icon, title, subtitle=None, flag=None):
+        flags[current[0]] = flag
+        return original_header(self, icon, title, subtitle, flag)
+
+    sprite_popups.Card.header = header_spy
+    try:
+        for title, kind, data in cases:
+            current[0] = title
+            sprite_popups.popup_image(kind, data)
+        # контроль: у ничейной шахты значок не исчезает, а становится серым
+        current[0] = "ничейная шахта"
+        sprite_popups.popup_image("mine", dict(MINE, owner=255))
+    finally:
+        sprite_popups.Card.header = original_header
+    mine_flag = flags.get("шахта")
+    check("шахта: значок владельца в цвете игрока",
+          mine_flag is not None and has_color(mine_flag,
+                                              gm1anim.flag_color(0)))
+    check("шахта: у ничейной значок серый, а не пропал",
+          flags.get("ничейная шахта") is not None
+          and has_color(flags["ничейная шахта"],
+                        gm1anim._neutral_flag_color()))
+    for title in ("жилище", "сокровищница", "утопия", "качалка"):
+        check("%s: флага владельца в шапке нет (не захватывается)" % title,
+              title in flags and flags[title] is None,
+              "%r" % (flags.get(title),))
+
     # --- 3. длинный заголовок не уезжает за рамку -------------------------
     card = sprite_popups.Card()
     scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
