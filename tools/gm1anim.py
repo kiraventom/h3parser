@@ -1471,20 +1471,44 @@ def building_icons():
 
 
 def building_icon_cell(index):
-    """Иконка постройки 58×64 по номеру клетки в `building_icons.png`."""
+    """Иконка постройки 58×64 по номеру клетки в `building_icons.png`.
+
+    Атлас открывается один раз на процесс (`_atlas`) и клетка кешируется:
+    раньше файл читался и **целиком декодировался** на каждый вызов, а в
+    попапе города два десятка иконок — попап собирался ~0.35 с (тикет
+    2026-12-08, «попап города отображается с задержкой»).
+    """
     if index is None or index < 0:
         return None
+    key = ("building", index)
+    if key in _SPRITES:
+        return _SPRITES[key]
     cell = _def_cell(BUILDING_ICONS_JSON, (58, 64))
-    try:
-        with open(BUILDING_ICONS_PATH, "rb") as fh:
-            sheet = Image.open(fh)
-            sheet.load()
-    except OSError:
-        return None
-    box = (index * cell[0], 0, (index + 1) * cell[0], cell[1])
-    if box[2] > sheet.width:
-        return None
-    return sheet.convert("RGBA").crop(box)
+    sheet = _atlas(BUILDING_ICONS_PATH)
+    sprite = None
+    if sheet is not None and (index + 1) * cell[0] <= sheet.width:
+        sprite = sheet.crop((index * cell[0], 0, (index + 1) * cell[0],
+                             cell[1]))
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def creature_of_level(faction, level, upgraded):
+    """Существо города по фракции и уровню: улучшенное, если просили.
+
+    Раньше выбор жил прямо в цикле `town_dwelling_rows` и выглядел так:
+    `if cid is None: cid = c`, а на следующем витке — `if cid is not None:
+    break`. То есть на первой же записи своего уровня, не совпавшей по
+    признаку «улучшенное», запоминалось **базовое** существо и цикл сразу
+    выходил — поэтому в попапе города все существа показывались
+    неулучшенными, даже когда жилища апгрейднуты (тикет 2026-12-08).
+    """
+    same = [(c, info) for c, info in sorted(creature_table().items())
+            if info.get("town") == faction and info.get("level") == level]
+    for c, info in same:
+        if bool(info.get("upgraded")) == upgraded:
+            return c
+    return same[0][0] if same else None
 
 
 def town_dwelling_rows(town, ext_growth=None):
@@ -1535,16 +1559,8 @@ def town_dwelling_rows(town, ext_growth=None):
             variant = 2
             cid = extra_upgrade[level][1]
             is_built = upgraded = True
-        for c, info in sorted(creature_table().items()):
-            if cid is not None:
-                break
-            if info.get("town") != faction or info.get("level") != level:
-                continue
-            if bool(info.get("upgraded")) == upgraded:
-                cid = c
-                break
-            if cid is None:
-                cid = c
+        if cid is None:
+            cid = creature_of_level(faction, level, upgraded)
         info = creature_table().get(cid) or {}
         base = info.get("growth")
         extra = (ext_growth or {}).get((faction, level), 0)

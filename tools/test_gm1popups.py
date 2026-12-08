@@ -333,9 +333,14 @@ def main():
     items = passed.get("items") or []
     check("город: в ряд попало столько жилищ, сколько уровней у фракции",
           len(items) == len(town["dwelling_rows"]), "%s" % (len(items),))
-    check("город: у каждого жилища есть картинка и портрет существа",
-          all(item.get("icon") is not None and item.get("creature") is not None
-              for item in items))
+    check("город: у построенного жилища есть иконка, у всех — портрет",
+          all(item.get("creature") is not None for item in items)
+          and all(item.get("icon") is not None for item in items
+                  if item["built"])
+          # у непостроенного иконка не нужна: клетка рисуется пустой,
+          # атлас ради неё не дёргается (25 мс на иконку, см. тикет 2026-12-08)
+          and all(item.get("icon") is None for item in items
+                  if not item["built"]))
     check("город: у непостроенного жилища нет числа найма",
           all(item["built"] or item.get("available") == 0 for item in items)
           and any(not item["built"] for item in items),
@@ -421,6 +426,73 @@ def main():
     check("город: все иконки построек есть в атласе",
           not missing and len(stems) > 100,
           "ссылок %d, нет %s" % (len(stems), missing[:4]))
+
+    # Иконка постройки кешируется: раньше `building_icon_cell` на каждый
+    # вызов заново читал и целиком декодировал атлас (21 иконка × ~25 мс =
+    # 0.35 с на попап города — тикет 2026-12-08 про задержку).
+    check("город: иконка постройки кешируется (атлас не читается на вызов)",
+          gm1anim.building_icon_cell(5) is gm1anim.building_icon_cell(5)
+          and gm1anim.building_icon_cell(5) is not None)
+
+    # Улучшенные жилища — улучшенные существа (баг 2026-12-08: цикл выбора
+    # запоминал первое существо уровня, поэтому в попапе всегда был базовый
+    # Gnoll вместо Gnoll Marauder).
+    late = gm1anim.extract_day(os.path.join(
+        os.path.dirname(HERE), "examples", "saves", "old", "323.GM1"))
+    table = gm1anim.creature_table()
+    dwelling_pairs = [(row, table.get(row["creature"]) or {})
+                      for t in late["towns"] for row in t["dwelling_rows"]
+                      if row["built"] and row["creature"] is not None]
+    check("[сейв] у улучшенного жилища существо улучшенное",
+          bool(dwelling_pairs)
+          and all(bool(info.get("upgraded")) == row["upgraded"]
+                  for row, info in dwelling_pairs)
+          and any(row["upgraded"] for row, _ in dwelling_pairs),
+          "%s" % sorted({row["name"] for row, _ in dwelling_pairs
+                         if row["upgraded"]})[:5])
+    check("[сейв] у базового жилища существо базовое и своего уровня",
+          all(info.get("level") == row["level"]
+              for row, info in dwelling_pairs))
+
+    # Fortress и Stronghold до 2026-12-08 отсутствовали в ICONS целиком —
+    # все их постройки рисовались пустыми квадратами (скриншот «Стиллбог»).
+    # Орды живут в HORDE_ICONS, а четвёртого особого здания у Fortress в
+    # битах не бывает (как у Inferno, Necropolis и Conflux).
+    allowed_missing = {"Fortress": {"special4"}, "Stronghold": set()}
+    rows_keys = [key for _, slots in town_buildings.ROWS for key, _ in slots
+                 if key not in town_buildings.CHAINS
+                 and not key.startswith("horde")]
+    for faction in ("Fortress", "Stronghold"):
+        have = town_buildings.ICONS.get(faction) or {}
+        absent = [key for key in rows_keys
+                  if not have.get(key)
+                  and key not in allowed_missing[faction]]
+        check("%s: все клетки строк имеют иконку" % faction, not absent,
+              "%s" % absent)
+
+    # Fortress: в SoD спрайты Кровавого обелиска и Глифов страха перепутаны
+    # местами (известный баг оригинала), поэтому пары взяты по вики, а не по
+    # `campaignBonus` из VCMI. Сверено со скриншотами из игры 2026-12-08:
+    # «Обелиск Крови» — пирамиды (`bofcasta`), «Знаки Страха» — решётка
+    # (`bofcastd`), «Клетка Воителей» — дерево (`bofcage`); биты при этом по
+    # VCMI: SPECIAL_1 = 17 (клетка), SPECIAL_2 = 21 (обелиск), SPECIAL_3 = 22
+    # (знаки) — проверено по цепочке requires: обелиск требует форт, знаки
+    # требуют обелиск, клетка требует обелиск и ратушу.
+    fortress = town_buildings.ICONS["Fortress"]
+    check("Fortress: особые спрайты — как в игре, а не как в VCMI",
+          fortress["special1"] == "bofcage"
+          and fortress["special2"] == "bofcasta"
+          and fortress["special3"] == "bofcastd",
+          "%s" % {k: fortress[k] for k in ("special1", "special2",
+                                          "special3")})
+    special_icons = [town_buildings.icon(fortress[key])
+                     for key in ("special1", "special2", "special3")]
+    check("Fortress: три особых — три разные картинки",
+          all(icon is not None for icon in special_icons)
+          and differs(special_icons[0].convert("RGB"),
+                      special_icons[1].convert("RGB"))
+          and differs(special_icons[1].convert("RGB"),
+                      special_icons[2].convert("RGB")))
 
     # --- 6. подложки нет — попапа нет, окно героя цело --------------------
     saved = dict(popup_canvas._IMAGES), dict(popup_canvas._BACKGROUNDS)

@@ -10,15 +10,21 @@
 
   1. экономика — деревня…капитолий, рынок, амбар, особое здание;
   2. прирост — форт…замок, орды, кузница;
-  3. магия — гильдия магов, особое магическое (Library в Башне, Mana Vortex
-     в Тёмнице);
+  3. магия — гильдия магов, особое здание на бите 22 (Library в Башне,
+     Mana Vortex… точнее — Portal of Summoning в Тёмнице, Glyphs of Fear
+     в Fortress);
   4. уникальные — остальные особые здания и Грааль;
   5. жилища — 7 (у Factory 8) уровней.
 
+Таверна (бит 5) и верфь (бит 6) в строки не входят — решено 2026-12-08,
+клеток для них в карточке нет, хотя иконки в атласе есть у всех городов,
+где эти постройки бывают.
+
 Имена файлов иконок — со страницы вики `Extracted/Sprites/BuildingIcons`
 (и её подстраницы `/factory`); они же индексы `data/building_icons.png`,
-собирает `tools/gen_building_icons.py`. Пары «бит → файл» выписаны руками:
-в сейве имён нет, а изображение игры выбирает по своему набору.
+собирает `tools/gen_building_icons.py`. Пары «бит → файл» выписаны по
+`campaignBonus` из `config/factions/*.json` VCMI и сверены с отдельными
+файлами зданий на страницах городов вики (см. `ICONS`).
 
 Какие биты к чему в игре: `game.json`, `mapobjects.json` H3 и `SAVE_FORMAT.md`
 §9b — гильдии 0–4, таверна 5, верфь 6, форт/цитадель/замок 7–9,
@@ -26,11 +32,9 @@
 особые 17 и 21–23, орды 18–19 и 24–25, Грааль 26, жилища 30–36 и 37–43
 (у Factory 44–45).
 
-Что осталось незаполненным: HotA-города (Cove, Factory, Bulwark) — их иконки
-на вики в подстранице `/factory` лежат под именами, которые не читаются
-однозначно (`cadb`, `cat`, `fnd`, `gnt`, `man`, `ran`, `srp`, `wtc`), поэтому
-у них рисуются пустые клетки. Амбар (Silo) и кузница у Rampart, Башни и
-Тёмницы тоже пока без иконок.
+Чего нет до сих пор: у Bulwark (HotA) иконок построек нет ни на вики, ни в
+наших выгрузках — там рисуются пустые квадраты (решение человека
+2026-12-08); у Cove не подтверждён амбар и нет иконок орд.
 """
 import gm1anim
 
@@ -41,17 +45,37 @@ CHAINS = {
     "guild": (0, 1, 2, 3, 4),
 }
 
-#: Строки города (без жилищ): (ключ, биты, обязательные биты)
+#: Строки города (без жилищ): (ключ, биты, обязательные биты).
+#:
+#: Биты «особых» зданий — как в H3/VCMI `BuildingID`: SPECIAL_1 = 17,
+#: SPECIAL_2 = 21, SPECIAL_3 = 22, SPECIAL_4 = 23, GRAIL = 26. Раскладка по
+#: строкам — по смыслу, а не по номерам битов: `special3` (бит 22) у Башни —
+#: Library, у Тёмницы — Portal of Summoning, у Fortress — Glyphs of Fear,
+#: поэтому он стоит в «магии», а `special4` (бит 23) — в «уникальных».
+#: До 2026-12-08 ключ `special3` означал бит 23, то есть на самом деле
+#: SPECIAL_4, и у половины городов иконки не находились.
 ROWS = (
     ("economy", (("hall", None), ("market", (14,)), ("silo", (15,)),
                  ("special1", (17,)))),
     ("growth", (("fort", None), ("horde1", (18, 19)), ("horde2", (24, 25)),
                 ("smith", (16,)))),
-    ("magic", (("guild", None), ("special_magic", (22,)))),
-    ("unique", (("special2", (21,)), ("special3", (23,)), ("grail", (26,)))),
+    ("magic", (("guild", None), ("special3", (22,)))),
+    ("unique", (("special2", (21,)), ("special4", (23,)), ("grail", (26,)))),
 )
 
 #: Иконки по (город, ключ): строка — иконка; кортеж — варианты по уровню.
+#:
+#: Пары «бит → файл» сняты не на глаз: это `campaignBonus` из
+#: `config/factions/<город>.json` VCMI (в игре именно эта картинка висит на
+#: кнопке постройки), а имена файлов — ключи `data/building_icons.json`.
+#: Сверка с вики: страницы городов держат каждое здание отдельным файлом
+#: (`Fortress_Gnoll_Hut.gif`, `Castle_Lighthouse.gif`), и 58×64-картинки
+#: совпадают с клетками атласа попиксельно — так проверены Castle (Lighthouse,
+#: Stables, Brotherhood), Stronghold (Escape Tunnel, Hall of Valhalla,
+#: Warlords' Monument), Necropolis, Dungeon, Inferno, Tower.
+#:
+#: Ключи `tavern` (бит 5) и `ship` (бит 6) в ROWS не входят — в попапе для них
+#: нет клеток (решение человека 2026-12-08), но пары оставлены: атлас их знает.
 ICONS = {
     "Castle": {
         "hall": ("bocshal1", "bocshal2", "bocshal3", "bocshal4"),
@@ -59,12 +83,19 @@ ICONS = {
         "guild": ("bocsmag1", "bocsmag2", "bocsmag3", "bocsmag4"),
         "tavern": "bocstav1", "ship": "bocsdock", "market": "bocsmrk1",
         "silo": "bocsmrk2", "smith": "bocsblak", "grail": "bocsholy",
+        # Маяк, Конюшни, Братство Меча
+        "special1": "bocslite", "special2": "bocscv2s",
+        "special3": "bocstav2",
     },
     "Rampart": {
         "hall": ("borhal1", "borhal2", "borhal3", "borhal4"),
         "fort": ("borcas1", "borcas2", "borcas3"),
         "guild": ("bormag1", "bormag2", "bormag3", "bormag4", "bormag5"),
-        "tavern": "bortav", "market": "bormrk1", "grail": "borholy",
+        "tavern": "bortav", "market": "bormrk1", "silo": "bormrk2",
+        "smith": "boraid", "grail": "borholy",
+        # Мистический пруд / Фонтан Фортуны / Сокровищница
+        "special1": "borgar1", "special2": "borgar2",
+        "special3": "bordwf1t",
     },
     "Inferno": {
         "hall": ("boihal1", "boihal2", "boihal3", "boihal4"),
@@ -72,32 +103,45 @@ ICONS = {
         "guild": ("boimag1", "boimag2", "boimag3", "boimag4", "boimag5"),
         "tavern": "boitav", "market": "boimrk1", "silo": "boimrk2",
         "smith": "boiblak", "grail": "boiholy",
+        # особого здания на бите 17 у Инферно нет; Врата Замка — бит 21,
+        # Серные Тучи — 22, Орден Огня — 23
+        "special2": "boicasb", "special3": "boicasg",
+        "special4": "boimago",
     },
     "Necropolis": {
         "hall": ("bonhall1", "bonhall2", "bonhall3", "bonhall4"),
         "fort": ("boncast1", "boncast2", "boncast3"),
-        "guild": ("bonmage1", "bonmage2", "bonmage3", "bonmage4"),
+        "guild": ("bonmage1", "bonmage2", "bonmage3", "bonmage4",
+                  "bonmage5"),
         "tavern": "bontav", "ship": "bonship", "market": "bonmark1",
-        "smith": "bonsmith", "grail": "bonholyg",
+        "silo": "bonmark2", "smith": "bonsmith", "grail": "bonholyg",
+        # Покров Тьмы, Усилитель Некромантии, Трансформатор Скелетов
+        "special1": "bonshrod", "special2": "bonnecro",
+        "special3": "bonskelt",
     },
     "Conflux": {
         "hall": ("boehall1", "boehall2", "boehall3", "boehall4"),
         "fort": ("boecast1", "boecast2", "boecast3"),
         "guild": ("boegld1", "boegld2", "boegld3", "boegld4", "boegld5"),
         "tavern": "boetav", "ship": "boeship", "market": "boemark",
-        "smith": "boeblack", "grail": "boegrail",
+        "silo": "boemarks", "smith": "boeblack", "grail": "boegrail",
+        # Торговцы артефактами, Университет Магии
+        "special1": "boemarka", "special2": "boeuniv",
     },
     "Tower": {
         "hall": ("bothall1", "bothall2", "bothall3", "bothall4"),
         "fort": ("botcast1", "botcast2", "botcast3"),
         "guild": ("botmag1", "botmag2", "botgld1", "botgld2", "botgld3"),
-        "tavern": "bottav", "market": "botmark", "smith": "botblack",
-        "grail": "botgrail",
-        # Special 6 (бит 22) — Library
-        "special_magic": "botgldl",
+        "tavern": "bottav", "market": "botmark", "silo": "botmarks",
+        "smith": "botblack", "grail": "botgrail",
+        # Торговцы артефактами, Крепостная стена, Library, Wall of Knowledge
+        "special1": "botmarka", "special2": "botcastw",
+        "special3": "botgldl", "special4": "botgldw",
     },
     # Factory: Bank (особое), Artifact Merchants (особое), Mana Generator —
-    # магическое особое, как Mana Vortex у Тёмницы; Lightning Rod — Грааль
+    # магическое особое, как Mana Vortex у Тёмницы; Lightning Rod — Грааль.
+    # Биты HotA-городов (Cove, Factory) в VCMI так не расписаны, здесь пары
+    # взяты с вики-страниц этих городов.
     "Factory": {
         "hall": ("bofchal1", "bofchal2", "bofchal3", "bofchal4"),
         "fort": ("bofccas1", "bofccas2", "bofccas3"),
@@ -106,10 +150,12 @@ ICONS = {
         "tavern": "bofctav", "ship": "bofcship", "market": "bofcmrk1",
         "silo": "bofcmrk2", "smith": "bofcsmth", "grail": "bofcholy",
         "special1": "bofcbank", "special2": "bofcmrch",
-        "special_magic": "bofcspc2",
+        "special3": "bofcspc2",
     },
     # Cove: Grotto и Thieves' Guild — особые, Roost — особое без эффекта на
-    # найм, Lodestar — Грааль (в атласе та же картинка, что `bocvgral`)
+    # найм, Lodestar — Грааль (в атласе та же картинка, что `bocvgral`).
+    # Ресурсного амбара в атласе нет под однозначным именем — `bocvsmrk`
+    # единственный кандидат («silo/market»), но подтвердить нечем.
     "Cove": {
         "hall": ("bocvhal2", "bocvhal3", "bocvhal4"),
         "fort": ("bocvcas1", "bocvcas2", "bocvcas3"),
@@ -124,10 +170,43 @@ ICONS = {
         "fort": ("bodcas1", "bodcas2", "bodcas3"),
         "guild": ("bodmage1", "bodmage2", "bodmage3", "bodmage4",
                   "bodmage5"),
-        "tavern": "bodtav", "ship": "bodport", "market": "bodmark1",
+        "tavern": "bodtav", "market": "bodmark1", "silo": "bodmark2",
         "smith": "bodsmith", "grail": "bodholy",
-        # особое здание Тёмницы — Mana Vortex (в записи бит 21, ниже)
-        "special2": "bodvort",
+        # Торговцы артефактами, Мана-вихрь, Портал призыва, Академия
+        "special1": "bodmarka", "special2": "bodvort",
+        "special3": "bodport", "special4": "bodacad",
+    },
+    # Stronghold: до 2026-12-08 не было в таблице вообще — все постройки
+    # рисовались пустыми квадратами. Тоннель Побега (бит 17), Гильдия
+    # наёмников (21), Двор баллист (22), Зал Вальгаллы (23), Монумент
+    # Полководцев (26).
+    "Stronghold": {
+        "hall": ("boshall1", "boshall2", "boshall3", "boshall4"),
+        "fort": ("boscas1", "boscas2", "boscas3"),
+        "guild": ("bosmage1", "bosmage2", "bosmage3"),
+        "tavern": "bostav1", "market": "bosmrk1", "silo": "bosmrk2",
+        "smith": "bosblak1", "grail": "bosholy",
+        "special1": "bosescap", "special2": "bosmrk1c",
+        "special3": "bosblak2", "special4": "bosvahal",
+    },
+    # Fortress: тоже не было в таблице (скриншот 2026-12-08 — «Стиллбог»).
+    # Клетка Владык (17), Кровавый обелиск (21), Глифы страха (22),
+    # Плотоядное растение — это Грааль (26). Форпост/цитадель/замок —
+    # `bofcast1..3`, кузница — `bofapoth` (в игре это аптека с палаткой).
+    # «Captain's Quarters» как отдельная постройка в битах не встречается
+    # (HotA-арт без своего бита), «Carnivorous Plant» — это Грааль.
+    # ВНИМАНИЕ: в SoD спрайты Кровавого обелиска и Глифов страха перепутаны
+    # (подтвердил человек, 2026-12-08), VCMI отдаёт их по игре —
+    # SPECIAL_2 → BoFcastD, SPECIAL_3 → BoFcastA. Здесь — как на вики:
+    # пирамида (`bofcasta`) — Кровавый обелиск, `bofcastd` — Глифы страха.
+    "Fortress": {
+        "hall": ("bofhall1", "bofhall2", "bofhall3", "bofhall4"),
+        "fort": ("bofcast1", "bofcast2", "bofcast3"),
+        "guild": ("bofmage1", "bofmage2", "bofmage3"),
+        "tavern": "boftav", "ship": "bofship", "market": "bofmark1",
+        "silo": "bofmark2", "smith": "bofapoth", "grail": "bofgrail",
+        "special1": "bofcage", "special2": "bofcasta",
+        "special3": "bofcastd",
     },
 }
 
