@@ -592,9 +592,37 @@ def main():
             "backpack": [{"artifact": 36, "sub": -1, "name": "Helm"}],
             "artifacts": [], "army_stacks": []}
     book = hero_modes.spellbook_image(hero)
-    check("книга заклинаний: разворот 800×600 и что-то нарисовано",
-          book is not None and book.size == (800, 600),
+    check("книга заклинаний: обрезка до страниц и увеличение в 1.5",
+          book is not None and book.size == hero_modes.book_size()
+          and book.size == (round((hero_modes.BOOK_BOX[2]
+                                   - hero_modes.BOOK_BOX[0])
+                                  * hero_modes.BOOK_SCALE),
+                            round((hero_modes.BOOK_BOX[3]
+                                   - hero_modes.BOOK_BOX[1])
+                                  * hero_modes.BOOK_SCALE)),
           "%s" % ((book.size if book is not None else None),))
+    # вокруг страниц на исходнике мраморная рамка окна и каменный стол —
+    # они обрезаны: верх/низ картинки теперь светлая кожа страницы
+    rgb = book.convert("RGB")
+    px = rgb.load()
+
+    def edge_mean(coords):
+        vals = [sum(px[x, y]) / 3.0 for x, y in coords]
+        return sum(vals) / len(vals)
+
+    top = edge_mean([(x, 1) for x in range(0, rgb.width, 7)])
+    bottom = edge_mean([(x, rgb.height - 2) for x in range(0, rgb.width, 7)])
+    check("книга заклинаний: мраморной рамки и каменного стола нет",
+          top > 90 and bottom > 90,
+          "яркость краёв: верх %.0f, низ %.0f" % (top, bottom))
+    # текст в книге — чёрный без обводки: чисто чёрные пиксели есть,
+    # а цвета уровня (зелёный ADD и т.п.) из книги ушли
+    colors = rgb.getcolors(1 << 24) or []
+    check("книга заклинаний: текст чёрный, без обводки",
+          any(color == (0, 0, 0) for _n, color in colors)
+          and not hasattr(hero_modes, "LEVEL_COLORS")
+          and all("color" not in row for row in hero_modes.spell_rows(hero)),
+          "цветов %d" % len(colors))
     rows = hero_modes.spell_rows(hero)
     levels = [row["spell_level"] for row in rows]
     check("книга заклинаний: порядок по уровню, как в игре",
@@ -603,10 +631,29 @@ def main():
     by_name = {row["name"]: row for row in rows}
     check("книга заклинаний: уровень — владение школой героя",
           by_name["Ice Bolt"]["word"] == "Эксп."
-          and by_name["Fireball"]["word"] == ""
-          and by_name["Magic Arrow"]["word"] == "все",
-          "%s" % {k: by_name[k]["word"] for k in ("Ice Bolt", "Fireball",
-                                                   "Magic Arrow")})
+          and by_name["Fireball"]["word"] == "",
+          "%s" % {k: by_name[k]["word"] for k in ("Ice Bolt", "Fireball")})
+    # у заклинаний всех школ — не «все», а максимальный уровень среди школ
+    # героя (решение 2026-12-08): здесь Air и Water оба Expert
+    check("книга заклинаний: у всех школ — максимальный уровень героя",
+          by_name["Magic Arrow"]["word"] == "Эксп.",
+          "%s" % by_name["Magic Arrow"]["word"])
+    mixed = dict(hero, skills=[{"id": 15, "name": "Air Magic",
+                               "level": "Basic"},
+                              {"id": 16, "name": "Water Magic",
+                               "level": "Advanced"}])
+    mixed_rows = {row["name"]: row for row in hero_modes.spell_rows(mixed)}
+    check("книга заклинаний: берётся лучшая из школ, а не первая",
+          mixed_rows["Magic Arrow"]["word"] == "Продв."
+          and mixed_rows["Ice Bolt"]["word"] == "Продв.",
+          "%s" % {k: mixed_rows[k]["word"] for k in ("Magic Arrow",
+                                                     "Ice Bolt")})
+    no_magic = dict(hero, skills=[])
+    no_magic_rows = {row["name"]: row for row in hero_modes.spell_rows(no_magic)}
+    check("книга заклинаний: без школ магии уровней нет",
+          no_magic_rows["Magic Arrow"]["word"] == ""
+          and no_magic_rows["Ice Bolt"]["word"] == "",
+          "%s" % no_magic_rows["Magic Arrow"]["word"])
     _scale, _cw, _ch, cols, rows_ = hero_modes._layout(30)
     capacity = 2 * cols * rows_
     check("книга заклинаний: на две страницы влезает 30 заклинаний",

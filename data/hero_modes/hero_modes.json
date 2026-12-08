@@ -6,7 +6,18 @@
  "spell_height": 59,
  "entry": [
   120,
-  36
+  32
+ ],
+ "book_box": [
+  68,
+  44,
+  737,
+  452
+ ],
+ "book_scale": 1.5,
+ "page_pad": [
+  12,
+  8
  ],
  "pages": [
   [

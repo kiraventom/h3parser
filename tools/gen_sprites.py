@@ -1403,9 +1403,13 @@ def build_hero_modes(raw):
 Рамки школ (`SplevA/F/E/W`) не берутся: по решению человека 2026-12-08
 они из книги убраны совсем.
 
-    Прямоугольники страниц книги (`pages`) сняты с самой картинки: кожа
-    страницы без корешка и золотой рамки.
+    Попап книги собирается из страниц: `book_box` — границы книги в спрайте
+    (обложка, мраморная рамка окна и каменный стол обрезаются), `book_scale`
+    — увеличение всего попапа (1.5), `page_pad` — поля внутри страницы под
+    записи, `pages`/`entry` — геометрия сетки в координатах спрайта.
     """
+    book_box = (68, 44, 737, 452)
+    book_scale = 1.5
     dst = os.path.join(DATA, "hero_modes")
     for name, source in HERO_MODES.items():
         path = os.path.join(raw, source)
@@ -1422,14 +1426,19 @@ def build_hero_modes(raw):
             "spell_cells": 70,
             "spell_pitch": round(spells.width / 70.0, 3),
             "spell_height": spells.height,
-            "entry": [120, 36],
+            "entry": [120, 32],
+            "book_box": list(book_box),
+            "book_scale": book_scale,
+            "page_pad": [12, 8],
             "pages": [[70, 46, 392, 450], [402, 46, 735, 450]],
             "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
             "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png",
         }, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
-    return "режимы героя: рюкзак %d×%d, книга 800×600, иконок 70" % (
-        pack.width, pack.height)
+    return "режимы героя: рюкзак %d×%d, книга %d×%d (страницы ×%s)" % (
+        pack.width, pack.height,
+        round((book_box[2] - book_box[0]) * book_scale),
+        round((book_box[3] - book_box[1]) * book_scale), book_scale)
 
 
 STEPS = (("popup_ui", build_popup_ui),
