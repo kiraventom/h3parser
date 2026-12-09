@@ -662,6 +662,66 @@ def main():
     check("книга заклинаний: иконка заклинания ищется по id",
           hero_modes.spell_icon(15, 32) is not None
           and hero_modes.spell_icon(69, 32) is not None)
+    # Иконка режется по «шву» между медальонами, а не по round(id * pitch):
+    # иначе слева оставался обрезанный завиток (замечание 2026-12-08).
+    seams = hero_modes._spell_seams()
+    alpha = hero_modes._image("spells.png").getchannel("A")
+    tall = [sum(1 for y in range(alpha.height) if alpha.getpixel((x, y)))
+            for x in range(alpha.width)]
+    # Края всех клеток — там, где завитки соседей сходятся: столбец тонкий
+    # относительно самого широкого столбца своей же клетки
+    edges = []
+    for i in range(hero_modes.ICON_CELLS):
+        x0, x1 = seams[i], seams[i + 1]
+        inner = max(tall[x0:x1]) or 1
+        edges.append(max(tall[x0], tall[x1 - 1]) / float(inner))
+    widths = [hero_modes._spell_cell(i).width
+              for i in range(hero_modes.ICON_CELLS)
+              if hero_modes._spell_cell(i) is not None]
+    check("книга заклинаний: иконка обрезана по шву, а не по завитку",
+          max(edges) <= 0.45 and min(widths) >= 60 and max(widths) <= 78
+          and len(set(seams)) == len(seams),
+          "край/макс %.2f, ширины %d..%d" % (max(edges), min(widths),
+                                            max(widths)))
+    # Текст стоит по центру медальона: сравниваем центры чернил, а не рамок
+    # шрифта (жалоба «текст сдвинут вниз относительно спрайта»).
+    _s, cw, ch, _cols, _rows = hero_modes._layout(33)
+    probe = Image.new("RGB", (cw, ch), (200, 180, 150))
+    probe_draw = ImageDraw.Draw(probe)
+    hero_modes._draw_entry(probe, probe_draw, by_name["Magic Arrow"], (0, 0),
+                           (cw, ch))
+    ppx = probe.load()
+    icon_w = max(12, int(round((ch - hero_modes._px(1))
+                               * hero_modes.ICON_ASPECT)))
+    text_rows = [y for y in range(ch)
+                 if any(sum(ppx[x, y]) < 250 for x in range(icon_w + 4, cw))]
+    icon_rows = [y for y in range(ch)
+                 if any(sum(ppx[x, y]) < 420 for x in range(0, icon_w))]
+    text_mid = (text_rows[0] + text_rows[-1]) / 2.0
+    icon_mid = (icon_rows[0] + icon_rows[-1]) / 2.0
+    check("книга заклинаний: текст по центру медальона, а не ниже него",
+          abs(text_mid - icon_mid) <= 2.0,
+          "центр текста %.1f, иконки %.1f" % (text_mid, icon_mid))
+    # Зазор между строками: пустое место под уровнем до следующей записи
+    gap_after = ch - text_rows[-1] - 1
+    check("книга заклинаний: зазор между строками не больше 7 px",
+          gap_after <= 7, "пусто под уровнем: %d px при записи %d px"
+          % (gap_after, ch))
+    # Страницы заполняются поровну (иначе при 33 заклинаниях вторая пустая)
+    per_page = cols * _rows
+    slices = hero_modes._page_slices(33, per_page, cols)
+    counts = [stop - start for start, stop in slices]
+    rows_used = [(n + cols - 1) // cols for n in counts]
+    check("книга заклинаний: две страницы заполняются поровну",
+          len(slices) == 2 and all(n <= per_page for n in counts)
+          and max(rows_used) - min(rows_used) <= 1,
+          "%s при ёмкости %d (строк %s)" % (slices, per_page, rows_used))
+    # Короткий список остаётся на одной странице, а не половинится впустую
+    small = hero_modes._page_slices(cols * 2, per_page, cols)
+    big = hero_modes._page_slices(per_page, per_page, cols)
+    check("книга заклинаний: одну страницу делим, только когда она забита",
+          small == [(0, cols * 2)] and len(big) == 2,
+          "%d заклинаний -> %s, %d -> %s" % (cols * 2, small, per_page, big))
     # Рамок школ в книге нет совсем (решение 2026-12-08): ни функции, ни
     # файлов `school_*.png`; в JSON осталась только компактная запись.
     leftovers = sorted(n for n in os.listdir(hero_modes.DIR)

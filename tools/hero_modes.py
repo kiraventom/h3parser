@@ -85,15 +85,32 @@ BOOK_SCALE = 1.5
 BOOK_PAGES = ((70, 46, 392, 450), (402, 46, 735, 450))
 #: Цвет текста в книге: чёрный, без обводки (просьба 2026-12-08).
 INK = (0, 0, 0)
-#: Поля внутри страницы под записи — в координатах спрайта.
-PAGE_PAD = (12, 8)
+#: Поля внутри страницы под записи — в координатах спрайта. По краю страницы
+#: идёт золотой орнамент, и иконки не должны на него налезать (замечание
+#: 2026-12-08: «слева заклинания выходят за границу страницы»).
+PAGE_PAD = (20, 12)
 #: Размер записи заклинания в координатах спрайта. Рамок школ в книге нет
 #: (2026-12-08), поэтому запись компактная: иконка слева, название и уровень
 #: владения — справа, плотным блоком.
-ENTRY = (120, 32)
-#: Промежутки сетки записей — в координатах спрайта, как и `ENTRY`.
+ENTRY = (120, 23)
+#: Промежутки сетки записей — в координатах спрайта, как и `ENTRY`. Зазор по
+#: вертикали нулевой: высота записи уже равна высоте иконки плюс пара
+#: пикселей (2026-12-08: «зазоры между строками в три раза меньше»).
 GAP_X = 4
-GAP_Y = 2
+GAP_Y = 0
+#: Пустого места под текстом остаётся ≈8 px на запись 34 px (при прежнем
+#: шаге 51 такого места было ≈25 px — ужали втрое).
+#: Иконка заклинания в `spells.png`: медальоны стоят вплотную, их орнамент
+#: («крылья») заходит в соседнюю клетку. Поэтому клетка режется не по
+#: `round(id * pitch)`, а по «швам» — столбцам с минимумом непрозрачных
+#: пикселей между центрами (`_spell_seams`): так у иконки целые завитки
+#: слева и справа, а не обрезанный наискось орнамент (замечание 2026-12-08:
+#: «немного криво обрезаны спрайты заклинаний»).
+ICON_CELLS = 70
+ICON_SEAM_WINDOW = 8
+#: Ширина клетки медальона к её высоте (≈66×52): по ней считается колонка
+#: иконки, чтобы текст во всех записях начинался с одного места.
+ICON_ASPECT = 1.38
 #: Масштабы записи от «как в игре» до мелкого: подбирается под число
 #: заклинаний, чтобы все влезли на два разворота.
 SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55,
@@ -188,21 +205,78 @@ def spell_level(sid):
     return item.get("level"), item.get("school")
 
 
-def spell_icon(sid, size):
-    """Иконка заклинания из полосы `Spells.png` (клетка по id)."""
+def _spell_seams():
+    """Границы клеток иконок в `spells.png`: 71 столбец-«шов» между ними.
+
+    Клетки стоят вплотную с шагом `width/70`, но их орнамент перекрывается,
+    поэтому шов — не `round(i * pitch)`, а самый «тонкий» столбец рядом с
+    ним (минимум непрозрачных пикселей): там завитки соседей сходятся
+    в точку. Кеш на процесс.
+    """
+    if "seams" in _TABLES:
+        return _TABLES["seams"]
     sheet = _image("spells.png")
-    if sheet is None or sid is None or sid < 0:
+    if sheet is None:
+        _TABLES["seams"] = None
         return None
-    count = 70
-    pitch = sheet.width / float(count)
-    x0 = int(round(sid * pitch))
-    x1 = int(round((sid + 1) * pitch))
-    if x0 >= sheet.width:
+    alpha = sheet.getchannel("A")
+    width, height = alpha.size
+    data = alpha.tobytes()          # по байту на пиксель: быстро и без PIL
+    heights = [0] * width
+    for y in range(height):
+        row = data[y * width:(y + 1) * width]
+        for x, value in enumerate(row):
+            if value:
+                heights[x] += 1
+    pitch = sheet.width / float(ICON_CELLS)
+    seams = []
+    for i in range(ICON_CELLS + 1):
+        centre = int(round(i * pitch))
+        lo = max(0, centre - ICON_SEAM_WINDOW)
+        hi = min(sheet.width - 1, centre + ICON_SEAM_WINDOW)
+        seams.append(min(range(lo, hi + 1), key=lambda x: heights[x]))
+    seams[0], seams[-1] = 0, sheet.width
+    _TABLES["seams"] = seams
+    return seams
+
+
+def _spell_cell(sid):
+    """Клетка иконки заклинания: медальон с целыми завитками по бокам.
+
+    Режем по «швам» (`_spell_seams`), поэтому орнамент не обрезан ни слева,
+    ни справа. По вертикали оставляем только занятые строки. Кеш на процесс.
+    """
+    sheet = _image("spells.png")
+    seams = _spell_seams()
+    if sheet is None or seams is None or sid is None:
         return None
-    cell = sheet.crop((x0, 0, min(x1, sheet.width), sheet.height))
-    if cell.getbbox() is None:
+    if sid < 0 or sid >= ICON_CELLS:
         return None
-    return popup_canvas.fit(cell, (size, size))
+    key = "cell:%d" % sid
+    if key in _TABLES:
+        return _TABLES[key]
+    x0, x1 = seams[sid], seams[sid + 1]
+    box = sheet.getchannel("A").crop((x0, 0, x1, sheet.height)).getbbox()
+    if box is None:
+        _TABLES[key] = None
+        return None
+    cell = sheet.crop((x0, box[1], x1, box[3]))
+    _TABLES[key] = cell
+    return cell
+
+
+def spell_icon(sid, size, height=None):
+    """Иконка заклинания из полосы `Spells.png` (None — такой нет).
+
+    `size` — ширина колонки под иконку, `height` — высота (по умолчанию
+    равна ширине): медальон вписывается в этот прямоугольник с сохранением
+    пропорций.
+    """
+    cell = _spell_cell(sid)
+    if cell is None:
+        return None
+    box = (size, size if height is None else height)
+    return popup_canvas.fit(cell, box)
 
 
 def hero_school_levels(hero):
@@ -307,49 +381,100 @@ def _layout(count):
     # запись тянется на всю ширину страницы, а не остаётся узкой колонкой:
     # так длинные названия влезают в одну строку, а поля слева/справа равные
     cw = (page_w - gap_x * (cols - 1)) // cols
+    # снизу оставляем воздух: иначе последняя строка липнет к краю страницы
+    while rows > 1 and rows * ch + (rows - 1) * gap_y > page_h - _px(4):
+        rows -= 1
     return scale, cw, ch, cols, rows
 
 
 def _draw_entry(canvas, draw, row, xy, size):
     """Одна запись книги: иконка, название и уровень владения школой.
 
-    Рамки нет: иконка стоит прямо на коже страницы, справа — название и
-    сразу под ним уровень владения («Баз./Продв./Эксп.»). Оба текста
-    чёрные, без обводки, в один цвет (2026-12-08): уровень больше не
-    красится по школе, а название не обводится тёмным. Блок «название +
-    уровень» центрируется по высоте записи — зазора между ними нет.
+    Рамки нет: иконка (медальон заклинания) стоит прямо на коже страницы,
+    справа — название и сразу под ним уровень владения («Баз./Продв./
+    Эксп.»). Оба текста чёрные, без обводки, в один цвет (2026-12-08).
+
+    Центр блока «название + уровень» совпадает с центром медальона, причём
+    центрируется не рамка шрифта, а его чернила (`textbbox`) — иначе текст
+    «съезжал» вниз относительно спрайта заклинания.
     """
     x, y = xy
     w, h = size
-    icon_size = max(18, h - _px(4))
-    icon = spell_icon(row.get("id"), icon_size)
+    icon_h = max(16, h - _px(1))
+    icon_w = max(12, int(round(icon_h * ICON_ASPECT)))
+    icon = spell_icon(row.get("id"), icon_w, icon_h)
     if icon is not None:
-        canvas.paste(icon, (x + 2, y + (h - icon.height) // 2), icon)
-    text_x = x + icon_size + _px(5)
+        canvas.paste(icon, (x, y + (h - icon.height) // 2), icon)
+    text_x = x + icon_w + _px(4)
     text_w = w - (text_x - x) - 2
-    font = max(_px(8), min(_px(11), int(round(h * 0.30))))
-    word_font = max(9, int(round(font * 0.72)))
-    all_lines = _wrap(draw, row.get("name") or "", font, text_w)
+    name = row.get("name") or ""
     word = row.get("word") or ""
-    line_h = font + _px(1)
-    word_h = word_font + _px(1) if word else 0
-    gap = _px(2) if word else 0
-    # название — одной или двумя строками, сколько влезает по высоте записи:
-    # в ужатом масштабе вторая строка налезла бы на уровень школы
-    for limit in (2, 1):
-        name_lines = all_lines[:limit]
-        block = len(name_lines) * line_h + gap + word_h
-        if block <= h or limit == 1:
+
+    def layout(font, limit):
+        """Строки названия, шрифт уровня и шаг строки названия."""
+        word_font = max(9, int(round(font * 0.75)))
+        lines = _wrap(draw, name, font, text_w)[:limit] or [""]
+        return lines, word_font, font + _px(1)
+
+    def ink_span(lines, font, word_font, line_h):
+        """Верх и низ блока по чернилам — относительно `top` для отрисовки.
+
+        Считаются ровно те строки, что потом рисуются: `i * line_h` для
+        названия и `len(lines) * line_h` для уровня. Раньше вместо шага
+        строки здесь стоял зазор `_px(1)`: высота блока выходила больше
+        настоящей, и текст стоял выше центра медальона.
+        """
+        boxes = [draw.textbbox((0, 0), part, font=gm1anim._font(font))
+                 for part in lines]
+        top = boxes[0][1]
+        bottom = (len(lines) - 1) * line_h + max(b[3] for b in boxes)
+        if word:
+            word_bottom = draw.textbbox((0, 0), word,
+                                        font=gm1anim._font(word_font))[3]
+            bottom = max(bottom, len(lines) * line_h + word_bottom)
+        return top, bottom
+
+    # название — одной или двумя строками и шрифтом от базового к мелкому,
+    # пока блок влезает по высоте записи (в ужатом масштабе — одна строка)
+    base = max(_px(8), min(_px(11), _px(10.7)))
+    font = base
+    lines, word_font, line_h = layout(base, 2)
+    span = ink_span(lines, font, word_font, line_h)
+    for size_opt in range(base, 9, -1):
+        need = _wrap(draw, name, size_opt, text_w)
+        lines, word_font, line_h = layout(size_opt,
+                                         2 if len(need) > 1 else 1)
+        font = size_opt
+        span = ink_span(lines, font, word_font, line_h)
+        if span[1] - span[0] <= h:
             break
-    if len(all_lines) > limit:
-        name_lines[-1] = _ellipsis(draw, name_lines[-1], font, text_w)
-    top = y + max(0, (h - block) // 2)
-    for i, part in enumerate(name_lines):
+    need = _wrap(draw, name, font, text_w)
+    if len(need) > len(lines):
+        lines[-1] = _ellipsis(draw, lines[-1], font, text_w)
+        span = ink_span(lines, font, word_font, line_h)
+    # центрируем по чернилам: подъём до верха первой строки вычитаем
+    top = y + max(0, (h - (span[1] - span[0])) // 2) - span[0]
+    for i, part in enumerate(lines):
         popup_canvas.text(draw, (text_x, top + i * line_h), part,
                           size=font, fill=INK, stroke=0)
     if word:
-        popup_canvas.text(draw, (text_x, top + len(name_lines) * line_h + gap),
+        popup_canvas.text(draw, (text_x, top + len(lines) * line_h),
                           word, size=word_font, fill=INK, stroke=0)
+
+def _page_slices(count, per_page, cols):
+    """Границы записей по страницам: две страницы заполняются поровну.
+
+    Иначе при 33 заклинаниях и ёмкости 28 первая страница забита доверху,
+    а на второй две записи; если же всё влезает на одну страницу, вторая
+    оставалась пустой при забитой первой. Делим по строкам сетки, чтобы
+    колонки не рвались посередине; короткий список (меньше половины
+    страницы) остаётся на одной странице.
+    """
+    if count <= per_page // 2:
+        return [(0, count)]
+    half = (count + 1) // 2
+    first = min(per_page, ((half + cols - 1) // cols) * cols)
+    return [(0, first), (first, count)]
 
 
 def spellbook_image(hero):
@@ -366,20 +491,21 @@ def spellbook_image(hero):
                           "заклинаний нет", size=_px(13), fill=INK, stroke=0)
         return canvas
     scale, cw, ch, cols, rows_per_page = _layout(len(rows))
-    per_page = cols * rows_per_page
+    pages_slices = _page_slices(len(rows), cols * rows_per_page, cols)
     gap_x, gap_y = _px(GAP_X), _px(GAP_Y)
-    for page in range(2):
+    for page, (start, stop) in enumerate(pages_slices):
         x0, y0, x1, y1 = areas[page]
-        chunk = rows[page * per_page:(page + 1) * per_page]
+        chunk = rows[start:stop]
         if not chunk:
             continue
+        used_rows = (len(chunk) + cols - 1) // cols
         grid_w = cols * cw + (cols - 1) * gap_x
-        grid_h = rows_per_page * ch + (rows_per_page - 1) * gap_y
+        grid_h = used_rows * ch + (used_rows - 1) * gap_y
         left = x0 + max(0, (x1 - x0 - grid_w) // 2)
         top = y0 + max(0, (y1 - y0 - grid_h) // 2)
         for i, row in enumerate(chunk):
-            cx = left + (i % cols) * (cw + 4)
-            cy = top + (i // cols) * (ch + 3)
+            cx = left + (i % cols) * (cw + gap_x)
+            cy = top + (i // cols) * (ch + gap_y)
             _draw_entry(canvas, draw, row, (cx, cy), (cw, ch))
     return canvas
 

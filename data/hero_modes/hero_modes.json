@@ -6,8 +6,11 @@
  "spell_height": 59,
  "entry": [
   120,
-  32
+  23
  ],
+ "icon_cells": 70,
+ "icon_seam_window": 8,
+ "icon_aspect": 1.38,
  "book_box": [
   68,
   44,
@@ -16,8 +19,8 @@
  ],
  "book_scale": 1.5,
  "page_pad": [
-  12,
-  8
+  20,
+  12
  ],
  "pages": [
   [
@@ -33,6 +36,6 @@
    450
   ]
  ],
- "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+ "index": "spells.png — полоса 70 иконок; клетка режется по «швам» (минимум непрозрачных пикселей у round(i * pitch))",
  "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png"
 }

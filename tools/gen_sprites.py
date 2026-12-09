@@ -1426,12 +1426,16 @@ def build_hero_modes(raw):
             "spell_cells": 70,
             "spell_pitch": round(spells.width / 70.0, 3),
             "spell_height": spells.height,
-            "entry": [120, 32],
+            "entry": [120, 23],
+            "icon_cells": 70,
+            "icon_seam_window": 8,
+            "icon_aspect": 1.38,
             "book_box": list(book_box),
             "book_scale": book_scale,
-            "page_pad": [12, 8],
+            "page_pad": [20, 12],
             "pages": [[70, 46, 392, 450], [402, 46, 735, 450]],
-            "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+            "index": "spells.png — полоса 70 иконок; клетка режется по «швам» "
+                     "(минимум непрозрачных пикселей у round(i * pitch))",
             "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png",
         }, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
