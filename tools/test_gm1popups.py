@@ -742,6 +742,25 @@ def main():
     check("книга заклинаний: зазор между строк не больше горизонтального",
           gap_y <= gap_x + 2, "по вертикали %d, по горизонтали %d"
           % (gap_y, gap_x))
+    # На страницу должно влезать семь строк (просьба 2026-12-09: «сделать
+    # вертикальный зазор ещё меньше, в идеале уместить 7 строк»): ячейка
+    # упирается в предел `_cell_cap`, в ней иконка чуть мельче колонки,
+    # а шрифт названия остаётся крупным (max_h в `_entry_metrics`)
+    check("книга заклинаний: на страницу влезает семь строк",
+          _rows == hero_modes.ROWS_MIN == 7
+          and ch == hero_modes._cell_cap()
+          and metrics["height"] <= ch
+          and metrics["icon_w"] < cw - 2 * hero_modes._px(1),
+          "строк %d, ячейка %d (предел %d), шрифт %d, медальон %d×%d"
+          % (_rows, ch, hero_modes._cell_cap(), metrics["font"],
+             metrics["icon_w"], metrics["icon_h"]))
+    # Зазор и число строк — в метаданных рядом со спрайтом, как и остальные
+    # константы сетки: иначе json и код разъезжаются
+    meta = hero_modes._json(hero_modes.META_PATH)
+    check("книга заклинаний: зазор и число строк совпадают с json",
+          meta.get("gap") == [hero_modes.GAP_X, hero_modes.GAP_Y]
+          and meta.get("rows") == hero_modes.ROWS_MIN,
+          "%s" % ({k: meta.get(k) for k in ("gap", "rows")},))
     # Длинный список ужимается, а не вылезает за низ страницы
     cw62, ch62, cols62, rows62 = hero_modes._layout(62)
     check("книга заклинаний: 62 заклинания влезают в две страницы",
