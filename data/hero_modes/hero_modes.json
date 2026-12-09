@@ -4,9 +4,42 @@
  "spell_cells": 70,
  "spell_pitch": 66.357,
  "spell_height": 59,
- "entry": [
-  120,
-  36
+ "columns": [
+  5,
+  6
+ ],
+ "name_char_px": 7.7,
+ "name_min": 9,
+ "name_max": 18,
+ "scales": [
+  1.0,
+  0.95,
+  0.9,
+  0.85,
+  0.8,
+  0.75,
+  0.7,
+  0.65,
+  0.6
+ ],
+ "rows": 7,
+ "gap": [
+  6,
+  3
+ ],
+ "icon_cells": 70,
+ "icon_seam_window": 8,
+ "icon_aspect": 1.38,
+ "book_box": [
+  68,
+  44,
+  737,
+  452
+ ],
+ "book_scale": 1.5,
+ "page_pad": [
+  20,
+  12
  ],
  "pages": [
   [
@@ -22,6 +55,6 @@
    450
   ]
  ],
- "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+ "index": "spells.png — полоса 70 иконок; клетка режется по «швам» (минимум непрозрачных пикселей у round(i * pitch))",
  "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png"
 }

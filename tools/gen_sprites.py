@@ -1403,9 +1403,20 @@ def build_hero_modes(raw):
 Рамки школ (`SplevA/F/E/W`) не берутся: по решению человека 2026-12-08
 они из книги убраны совсем.
 
-    Прямоугольники страниц книги (`pages`) сняты с самой картинки: кожа
-    страницы без корешка и золотой рамки.
+    Попап книги собирается из страниц: `book_box` — границы книги в спрайте
+    (обложка, мраморная рамка окна и каменный стол обрезаются), `book_scale`
+    — увеличение всего попапа (1.5), `page_pad` — поля внутри страницы под
+    записи, `pages`/`gap` — геометрия сетки в координатах спрайта.
+
+    Сетка записей — 5 столбцов, медальон сверху, текст под ним (просьба
+    2026-12-09): `columns` — сколько столбцов в сетке, `scales` — насколько
+    ужимать запись длинному списку, `name_char_px`/`name_min`/`name_max` —
+    шрифт названия от ширины колонки, `rows` — сколько строк должно влезать
+    в страницу (выше этого ячейка не растёт), `gap` — промежутки сетки в
+    координатах спрайта (по вертикали вдвое меньше, чем по горизонтали).
     """
+    book_box = (68, 44, 737, 452)
+    book_scale = 1.5
     dst = os.path.join(DATA, "hero_modes")
     for name, source in HERO_MODES.items():
         path = os.path.join(raw, source)
@@ -1422,14 +1433,29 @@ def build_hero_modes(raw):
             "spell_cells": 70,
             "spell_pitch": round(spells.width / 70.0, 3),
             "spell_height": spells.height,
-            "entry": [120, 36],
+            "columns": [5, 6],
+            "name_char_px": 7.7,
+            "name_min": 9,
+            "name_max": 18,
+            "scales": [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6],
+            "rows": 7,
+            "gap": [6, 3],
+            "icon_cells": 70,
+            "icon_seam_window": 8,
+            "icon_aspect": 1.38,
+            "book_box": list(book_box),
+            "book_scale": book_scale,
+            "page_pad": [20, 12],
             "pages": [[70, 46, 392, 450], [402, 46, 735, 450]],
-            "index": "spells.png — полоса 70 иконок, клетка = round(i * pitch)",
+            "index": "spells.png — полоса 70 иконок; клетка режется по «швам» "
+                     "(минимум непрозрачных пикселей у round(i * pitch))",
             "source": "heroes.thelazy.net: Bkpack.png, Spelbk2.png, Spells.png",
         }, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
-    return "режимы героя: рюкзак %d×%d, книга 800×600, иконок 70" % (
-        pack.width, pack.height)
+    return "режимы героя: рюкзак %d×%d, книга %d×%d (страницы ×%s)" % (
+        pack.width, pack.height,
+        round((book_box[2] - book_box[0]) * book_scale),
+        round((book_box[3] - book_box[1]) * book_scale), book_scale)
 
 
 STEPS = (("popup_ui", build_popup_ui),
