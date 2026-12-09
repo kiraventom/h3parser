@@ -654,7 +654,7 @@ def main():
           no_magic_rows["Magic Arrow"]["word"] == ""
           and no_magic_rows["Ice Bolt"]["word"] == "",
           "%s" % no_magic_rows["Magic Arrow"]["word"])
-    _scale, _cw, _ch, cols, rows_ = hero_modes._layout(30)
+    cw, ch, cols, rows_ = hero_modes._layout(30)
     capacity = 2 * cols * rows_
     check("книга заклинаний: на две страницы влезает 30 заклинаний",
           capacity >= 30, "вмещается %d (сетка %d×%d)" % (capacity, cols,
@@ -683,30 +683,71 @@ def main():
           and len(set(seams)) == len(seams),
           "край/макс %.2f, ширины %d..%d" % (max(edges), min(widths),
                                             max(widths)))
-    # Текст стоит по центру медальона: сравниваем центры чернил, а не рамок
-    # шрифта (жалоба «текст сдвинут вниз относительно спрайта»).
-    _s, cw, ch, _cols, _rows = hero_modes._layout(33)
+    # Запись книги — медальон сверху, под ним название и уровень владения
+    # (просьба 2026-12-09: 4–5 столбцов вместо двух, текст под спрайтом).
+    cw, ch, cols, _rows = hero_modes._layout(33)
+    check("книга заклинаний: пять столбцов, а не два",
+          cols == 5 and hero_modes.COLUMNS[0] == 5,
+          "столбцов %d (ячейка %d×%d)" % (cols, cw, ch))
     probe = Image.new("RGB", (cw, ch), (200, 180, 150))
     probe_draw = ImageDraw.Draw(probe)
     hero_modes._draw_entry(probe, probe_draw, by_name["Magic Arrow"], (0, 0),
                            (cw, ch))
     ppx = probe.load()
-    icon_w = max(12, int(round((ch - hero_modes._px(1))
-                               * hero_modes.ICON_ASPECT)))
-    text_rows = [y for y in range(ch)
-                 if any(sum(ppx[x, y]) < 250 for x in range(icon_w + 4, cw))]
-    icon_rows = [y for y in range(ch)
-                 if any(sum(ppx[x, y]) < 420 for x in range(0, icon_w))]
-    text_mid = (text_rows[0] + text_rows[-1]) / 2.0
-    icon_mid = (icon_rows[0] + icon_rows[-1]) / 2.0
-    check("книга заклинаний: текст по центру медальона, а не ниже него",
-          abs(text_mid - icon_mid) <= 2.0,
-          "центр текста %.1f, иконки %.1f" % (text_mid, icon_mid))
-    # Зазор между строками: пустое место под уровнем до следующей записи
-    gap_after = ch - text_rows[-1] - 1
-    check("книга заклинаний: зазор между строками не больше 7 px",
-          gap_after <= 7, "пусто под уровнем: %d px при записи %d px"
-          % (gap_after, ch))
+    metrics = hero_modes._entry_metrics_for(cw, ch)
+    icon_h = metrics["icon_h"]
+    inked = [(x, y) for y in range(ch) for x in range(cw)
+             if sum(ppx[x, y]) < 420]
+    icon_ink = [(x, y) for x, y in inked if y <= icon_h]
+    text_ink = [(x, y) for x, y in inked if y > icon_h]
+    check("книга заклинаний: текст под спрайтом, а не сбоку",
+          bool(icon_ink) and bool(text_ink)
+          and min(y for _x, y in text_ink) > max(y for _x, y in icon_ink),
+          "иконка до y=%s, текст с y=%s"
+          % (max(y for _x, y in icon_ink) if icon_ink else None,
+             min(y for _x, y in text_ink) if text_ink else None))
+    # Медальон прижат к верху ячейки: иначе у названия в две строки иконка
+    # съезжала бы ниже, чем у названия в одну (замечание 2026-12-09)
+    check("книга заклинаний: медальон прижат к верху ячейки",
+          bool(icon_ink) and min(y for _x, y in icon_ink) == 0,
+          "верх иконки y=%s" % (min(y for _x, y in icon_ink) if icon_ink
+                                 else None))
+    # И спрайт, и текст стоят по центру колонки (центры чернил сходятся)
+    icon_mid = (min(x for x, _y in icon_ink)
+                + max(x for x, _y in icon_ink)) / 2.0
+    text_mid = (min(x for x, _y in text_ink)
+                + max(x for x, _y in text_ink)) / 2.0
+    check("книга заклинаний: спрайт и текст по центру колонки",
+          abs(icon_mid - text_mid) <= 3.0,
+          "центр иконки %.1f, текста %.1f" % (icon_mid, text_mid))
+    # Запись не вылезает за свою ячейку — иначе соседние колонки слипаются
+    check("книга заклинаний: запись не вылезает за свою ячейку",
+          bool(inked) and min(x for x, _y in inked) >= 1
+          and max(x for x, _y in inked) <= cw - 2
+          and max(y for _x, y in inked) <= ch - 1,
+          "чернила x %d..%d, y %d..%d в ячейке %d×%d"
+          % (min(x for x, _y in inked), max(x for x, _y in inked),
+             min(y for _x, y in inked), max(y for _x, y in inked), cw, ch))
+    # Сетка строк влезает в страницу: последняя строка не наезжает на орнамент
+    _areas = hero_modes._text_areas()
+    page_h = _areas[0][3] - _areas[0][1]
+    need_h = _rows * ch + (_rows - 1) * hero_modes._px(hero_modes.GAP_Y)
+    check("книга заклинаний: сетка строк влезает в страницу",
+          need_h <= page_h, "строк %d×%d = %d при странице %d"
+          % (_rows, ch, need_h, page_h))
+    # Зазор по вертикали — как по горизонтали (замечание 2026-12-09: было
+    # в 3–4 раза больше, строки выглядели разреженными)
+    gap_y = hero_modes._px(hero_modes.GAP_Y)
+    gap_x = hero_modes._px(hero_modes.GAP_X) + cw - metrics["icon_w"]
+    check("книга заклинаний: зазор между строк не больше горизонтального",
+          gap_y <= gap_x + 2, "по вертикали %d, по горизонтали %d"
+          % (gap_y, gap_x))
+    # Длинный список ужимается, а не вылезает за низ страницы
+    cw62, ch62, cols62, rows62 = hero_modes._layout(62)
+    check("книга заклинаний: 62 заклинания влезают в две страницы",
+          cols62 == 5 and 2 * cols62 * rows62 >= 62
+          and hero_modes._entry_metrics_for(cw62, ch62)["height"] <= ch62,
+          "сетка %d×%d при ячейке %d×%d" % (cols62, rows62, cw62, ch62))
     # Страницы заполняются поровну (иначе при 33 заклинаниях вторая пустая)
     per_page = cols * _rows
     slices = hero_modes._page_slices(33, per_page, cols)
@@ -726,11 +767,13 @@ def main():
     # файлов `school_*.png`; в JSON осталась только компактная запись.
     leftovers = sorted(n for n in os.listdir(hero_modes.DIR)
                        if n.startswith("school_"))
-    entry = hero_modes._json(hero_modes.META_PATH).get("entry")
+    entry = [hero_modes._json(hero_modes.META_PATH).get(key)
+             for key in ("columns", "name_char_px", "name_min", "name_max")]
     check("книга заклинаний: рамок школ нет совсем",
           not hasattr(hero_modes, "school_frame") and not leftovers
-          and entry == list(hero_modes.ENTRY),
-          "файлов рамок %s, запись %s" % (leftovers or "нет", entry))
+          and entry == [list(hero_modes.COLUMNS), hero_modes.NAME_CHAR_PX,
+                        hero_modes.NAME_MIN, hero_modes.NAME_MAX],
+          "файлов рамок %s, метаданные %s" % (leftovers or "нет", entry))
 
     pack = hero_modes.backpack_image(hero)
     check("рюкзак: картинка на подложке Bkpack с сеткой 8×8",

@@ -7,7 +7,8 @@
   0. `hero_window.hero_window` — обычный экран героя (режим по умолчанию);
   1. `backpack_image` — весь рюкзак: 8×8 слотов на игровой подложке `Bkpack`;
   2. `spellbook_image` — книга заклинаний: разворот `Spelbk2`, заклинания
-     героя с названиями и уровнем владения школой, по две страницы.
+     героя медальоном сверху и названием с уровнем владения под ним,
+     по две страницы.
 
 Ассеты — `data/hero_modes/` (шаг `hero_modes` в `gen_sprites.py`):
 
@@ -34,6 +35,12 @@
     слово «все», а какую школу считать их уровнем, было неясно;
   * название и уровень стоят плотным блоком по центру записи: зазора
     «название сверху, уровень по нижнему краю» больше нет.
+
+Последняя правка — 2026-12-09: вместо двух столбцов «медальон слева, текст
+справа» книга стала сеткой из 4–5 столбцов, где спрайт стоит над текстом
+(`_layout` перебирает `COLUMNS`, `_draw_entry` рисует ячейку). Шаг строки по
+вертикали вернулся (`GAP_Y` = 6): записи идут в несколько строк, и без зазора
+они слипаются в одно пятно.
 
 Уровень владения школой берётся из вторичных навыков героя (Fire Magic = 14,
 Air = 15, Water = 16, Earth = 17), а `уровень` и `школа` самого заклинания —
@@ -89,17 +96,24 @@ INK = (0, 0, 0)
 #: идёт золотой орнамент, и иконки не должны на него налезать (замечание
 #: 2026-12-08: «слева заклинания выходят за границу страницы»).
 PAGE_PAD = (20, 12)
-#: Размер записи заклинания в координатах спрайта. Рамок школ в книге нет
-#: (2026-12-08), поэтому запись компактная: иконка слева, название и уровень
-#: владения — справа, плотным блоком.
-ENTRY = (120, 23)
-#: Промежутки сетки записей — в координатах спрайта, как и `ENTRY`. Зазор по
-#: вертикали нулевой: высота записи уже равна высоте иконки плюс пара
-#: пикселей (2026-12-08: «зазоры между строками в три раза меньше»).
-GAP_X = 4
-GAP_Y = 0
-#: Пустого места под текстом остаётся ≈8 px на запись 34 px (при прежнем
-#: шаге 51 такого места было ≈25 px — ужали втрое).
+#: Промежутки сетки записей — в координатах спрайта. По вертикали зазор
+#: такой же, как по горизонтали (замечание 2026-12-09: «уменьшить маржин
+#: между строками в 3–4 раза, примерно до горизонтального»).
+GAP_X = 6
+GAP_Y = 8
+#: Сколько столбцов в сетке записей. Просьба 2026-12-09: 4–5 столбцов вместо
+#: двух, медальон сверху, текст под ним — человек выбрал 5; шестой столбец
+#: остаётся запасным, если пять не влезают даже в мелком масштабе.
+COLUMNS = (5, 6)
+#: Масштабы записи от «как есть» до мелкого. Высота ячейки считается по
+#: содержимому (медальон + до двух строк названия + уровень), а масштаб
+#: подбирается так, чтобы нужное число строк влезло в страницу.
+SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6)
+#: Шрифт названия: ≈`NAME_CHAR_PX` пикселей на символ ширины колонки, но не
+#: мельче `NAME_MIN` и не крупнее `NAME_MAX` — мельче уже не читается.
+NAME_CHAR_PX = 7.0
+NAME_MIN = 9
+NAME_MAX = 18
 #: Иконка заклинания в `spells.png`: медальоны стоят вплотную, их орнамент
 #: («крылья») заходит в соседнюю клетку. Поэтому клетка режется не по
 #: `round(id * pitch)`, а по «швам» — столбцам с минимумом непрозрачных
@@ -111,10 +125,6 @@ ICON_SEAM_WINDOW = 8
 #: Ширина клетки медальона к её высоте (≈66×52): по ней считается колонка
 #: иконки, чтобы текст во всех записях начинался с одного места.
 ICON_ASPECT = 1.38
-#: Масштабы записи от «как в игре» до мелкого: подбирается под число
-#: заклинаний, чтобы все влезли на два разворота.
-SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55,
-          0.5, 0.45, 0.4)
 BACKPACK_CELLS = 8                # рюкзак в игре — 8×8 слотов
 BACKPACK_ICON = 38                # иконка артефакта в слоте 46×46
 
@@ -353,112 +363,160 @@ def name_ids():
     return _TABLES["names"]
 
 
+def _scratch():
+    """Пустой ImageDraw под замеры текста (кеш на процесс, 1×1 пикселя)."""
+    if "scratch" not in _TABLES:
+        _TABLES["scratch"] = ImageDraw.Draw(Image.new("L", (1, 1)))
+    return _TABLES["scratch"]
+
+
+def _entry_metrics(cw, scale=1.0):
+    """Геометрия записи от ширины колонки: шрифты, медальон, высота ячейки.
+
+    Высота считается по содержимому — медальон, до двух строк названия и
+    строка уровня владения, — а не делится от высоты страницы: иначе под
+    текстом остаётся пустое поле, и строки выглядят разреженными (замечание
+    2026-12-09: «уменьшить маржин между строками в 3–4 раза, примерно до
+    размера горизонтальной маржины»).
+
+    `scale` — общий коэффициент для слишком длинных списков: он одинаково
+    ужимает шрифты и медальон (см. `SCALES`).
+    """
+    draw = _scratch()
+    pad = _px(1)
+    font = max(NAME_MIN, min(NAME_MAX,
+                             int(round(cw * scale / NAME_CHAR_PX))))
+    word_font = max(8, int(round(font * 0.78)))
+    line_h = font + _px(1)
+    icon_w = max(12, int(round((cw - 2 * pad) * scale)))
+    icon_h = max(12, int(round(icon_w / ICON_ASPECT)))
+    cap = draw.textbbox((0, 0), "Ag", font=gm1anim._font(font))
+    word = draw.textbbox((0, 0), "Эксп.", font=gm1anim._font(word_font))
+    # чернила блока: две строки названия, под ними уровень; `pad` снизу —
+    # чтобы последняя строка не липла к медальону следующей строки
+    text_h = max(line_h + cap[3], 2 * line_h + word[3]) - cap[1]
+    return {"font": font, "word_font": word_font, "line_h": line_h,
+            "icon_w": icon_w, "icon_h": icon_h, "text_h": text_h,
+            "height": icon_h + 2 * pad + text_h}
+
+
+def _entry_metrics_for(w, h):
+    """Геометрия записи, которая влезает в ячейку `w`×`h`.
+
+    Тот же масштаб, что выбрал `_layout` для длинного списка: высота записи
+    растёт вместе с `scale`, поэтому берётся первый подходящий вариант.
+    """
+    metrics = _entry_metrics(w)
+    for scale in SCALES:
+        metrics = _entry_metrics(w, scale)
+        if metrics["height"] <= h:
+            break
+    return metrics
+
+
 def _layout(count):
-    """Подобрать масштаб записи и сетку так, чтобы всё влезло на две страницы.
+    """Подобрать масштаб записи и сетку: `(cw, ch, cols, rows)`.
+
+    Просьба 2026-12-09: вместо двух столбцов «иконка слева, текст справа» —
+    4–5 столбцов, где медальон стоит сверху, а под ним название и уровень
+    владения (человек выбрал 5). Высота ячейки — по содержимому, а масштаб
+    берётся самый крупный из `SCALES`, при котором нужное число строк ещё
+    влезает в страницу.
 
     Сетка считается в пикселях готовой картинки (страницы уже обрезаны и
-    увеличены в `BOOK_SCALE`), а `ENTRY` и промежутки — в координатах
-    спрайта, как и раньше: так `data/hero_modes/hero_modes.json` и тесты
-    остаются в прежних числах.
+    увеличены в `BOOK_SCALE`), а промежутки — в координатах спрайта, как и
+    раньше: так `data/hero_modes/hero_modes.json` и тесты остаются в
+    прежних числах.
     """
     pages = _text_areas()
     page_w = pages[0][2] - pages[0][0]
     page_h = pages[0][3] - pages[0][1]
     gap_x, gap_y = _px(GAP_X), _px(GAP_Y)
-    for scale in SCALES:
-        cw = max(_px(40), _px(ENTRY[0] * scale))
-        ch = max(_px(20), _px(ENTRY[1] * scale))
-        cols = max(1, (page_w + gap_x) // (cw + gap_x))
-        rows = max(1, (page_h + gap_y) // (ch + gap_y))
-        if 2 * cols * rows >= count:
-            break
-    else:
-        scale = SCALES[-1]
-        cw = max(_px(40), _px(ENTRY[0] * scale))
-        ch = max(_px(20), _px(ENTRY[1] * scale))
-        cols = max(1, (page_w + gap_x) // (cw + gap_x))
-        rows = max(1, (page_h + gap_y) // (ch + gap_y))
-    # запись тянется на всю ширину страницы, а не остаётся узкой колонкой:
-    # так длинные названия влезают в одну строку, а поля слева/справа равные
-    cw = (page_w - gap_x * (cols - 1)) // cols
-    # снизу оставляем воздух: иначе последняя строка липнет к краю страницы
-    while rows > 1 and rows * ch + (rows - 1) * gap_y > page_h - _px(4):
-        rows -= 1
-    return scale, cw, ch, cols, rows
+    half = (count + 1) // 2            # столько записей достанется странице
+    fallback = None
+    for cols in COLUMNS:
+        cw = (page_w - gap_x * (cols - 1)) // cols
+        need = max(1, (half + cols - 1) // cols)
+        for scale in SCALES:
+            ch = _entry_metrics(cw, scale)["height"]
+            fit = max(1, (page_h + gap_y) // (ch + gap_y))
+            if fallback is None or cols * fit > fallback[2] * fallback[3]:
+                fallback = (cw, ch, cols, fit)
+            if fit >= need:
+                return cw, ch, cols, fit
+    return fallback                  # не влезает ни в каком варианте
 
 
 def _draw_entry(canvas, draw, row, xy, size):
-    """Одна запись книги: иконка, название и уровень владения школой.
+    """Одна запись книги: медальон сверху, под ним название и уровень.
 
-    Рамки нет: иконка (медальон заклинания) стоит прямо на коже страницы,
-    справа — название и сразу под ним уровень владения («Баз./Продв./
-    Эксп.»). Оба текста чёрные, без обводки, в один цвет (2026-12-08).
+    Просьба 2026-12-09: спрайт и текст под спрайтом (раньше было «спрайт
+    слева, текст справа» двумя столбцами). Запись занимает всю ширину
+    колонки, поэтому название переносится по словам (до двух строк) и
+    центрируется по иконке, а под ним мельче идёт уровень владения школой
+    («Баз./Продв./Эксп.»).
 
-    Центр блока «название + уровень» совпадает с центром медальона, причём
-    центрируется не рамка шрифта, а его чернила (`textbbox`) — иначе текст
-    «съезжал» вниз относительно спрайта заклинания.
+    Медальон прижат к верху ячейки (то же замечание: «выровнять заклинания
+    целиком по верху»): иконки в строке стоят на одной линии, а текст идёт
+    под ними. Высота текста считается по чернилам (`textbbox`), а не по
+    рамке шрифта — иначе под уровнем оставалось бы разное поле.
     """
     x, y = xy
     w, h = size
-    icon_h = max(16, h - _px(1))
-    icon_w = max(12, int(round(icon_h * ICON_ASPECT)))
-    icon = spell_icon(row.get("id"), icon_w, icon_h)
-    if icon is not None:
-        canvas.paste(icon, (x, y + (h - icon.height) // 2), icon)
-    text_x = x + icon_w + _px(4)
-    text_w = w - (text_x - x) - 2
+    pad = _px(1)
+    metrics = _entry_metrics_for(w, h)
+    icon_w, icon_h = metrics["icon_w"], metrics["icon_h"]
+    text_w = w - 2 * pad
     name = row.get("name") or ""
     word = row.get("word") or ""
+    base = metrics["font"]
 
-    def layout(font, limit):
-        """Строки названия, шрифт уровня и шаг строки названия."""
-        word_font = max(9, int(round(font * 0.75)))
-        lines = _wrap(draw, name, font, text_w)[:limit] or [""]
-        return lines, word_font, font + _px(1)
+    def span_of(lines, font, word_font, line_h):
+        """Верх и низ блока по чернилам — относительно точки отрисовки.
 
-    def ink_span(lines, font, word_font, line_h):
-        """Верх и низ блока по чернилам — относительно `top` для отрисовки.
-
-        Считаются ровно те строки, что потом рисуются: `i * line_h` для
-        названия и `len(lines) * line_h` для уровня. Раньше вместо шага
-        строки здесь стоял зазор `_px(1)`: высота блока выходила больше
-        настоящей, и текст стоял выше центра медальона.
+        Считаются ровно те y, по которым потом рисуются строки: `i * line_h`
+        для названия и `len(lines) * line_h` для уровня.
         """
         boxes = [draw.textbbox((0, 0), part, font=gm1anim._font(font))
                  for part in lines]
         top = boxes[0][1]
         bottom = (len(lines) - 1) * line_h + max(b[3] for b in boxes)
         if word:
-            word_bottom = draw.textbbox((0, 0), word,
-                                        font=gm1anim._font(word_font))[3]
-            bottom = max(bottom, len(lines) * line_h + word_bottom)
+            bottom = max(bottom, len(lines) * line_h + draw.textbbox(
+                (0, 0), word, font=gm1anim._font(word_font))[3])
         return top, bottom
 
-    # название — одной или двумя строками и шрифтом от базового к мелкому,
-    # пока блок влезает по высоте записи (в ужатом масштабе — одна строка)
-    base = max(_px(8), min(_px(11), _px(10.7)))
+    # название — до двух строк; шрифт от базового к мелкому, пока блок
+    # влезает под иконкой (в ужатой сетке может остаться одна строка)
     font = base
-    lines, word_font, line_h = layout(base, 2)
-    span = ink_span(lines, font, word_font, line_h)
-    for size_opt in range(base, 9, -1):
+    lines, need = [""], []
+    for size_opt in range(base, 8, -1):
         need = _wrap(draw, name, size_opt, text_w)
-        lines, word_font, line_h = layout(size_opt,
-                                         2 if len(need) > 1 else 1)
+        lines = need[:2] or [""]
+        word_font = max(8, int(round(size_opt * 0.78)))
+        line_h = size_opt + _px(1)
+        top, bottom = span_of(lines, size_opt, word_font, line_h)
         font = size_opt
-        span = ink_span(lines, font, word_font, line_h)
-        if span[1] - span[0] <= h:
+        if len(need) <= 2 and bottom - top <= h - icon_h - pad:
             break
-    need = _wrap(draw, name, font, text_w)
-    if len(need) > len(lines):
+    if len(need) > len(lines):             # в две строки не влезло — многоточие
         lines[-1] = _ellipsis(draw, lines[-1], font, text_w)
-        span = ink_span(lines, font, word_font, line_h)
-    # центрируем по чернилам: подъём до верха первой строки вычитаем
-    top = y + max(0, (h - (span[1] - span[0])) // 2) - span[0]
+    top, _bottom = span_of(lines, font, word_font, line_h)
+    icon = spell_icon(row.get("id"), icon_w, icon_h)
+    if icon is not None:
+        canvas.paste(icon, (x + (w - icon.width) // 2, y), icon)
+    text_y = y + icon_h + pad - top
     for i, part in enumerate(lines):
-        popup_canvas.text(draw, (text_x, top + i * line_h), part,
-                          size=font, fill=INK, stroke=0)
+        popup_canvas.text(draw,
+                          (x + (w - draw.textlength(
+                              part, font=gm1anim._font(font))) / 2.0,
+                           text_y + i * line_h),
+                          part, size=font, fill=INK, stroke=0)
     if word:
-        popup_canvas.text(draw, (text_x, top + len(lines) * line_h),
+        popup_canvas.text(draw,
+                          (x + (w - draw.textlength(
+                              word, font=gm1anim._font(word_font))) / 2.0,
+                           text_y + len(lines) * line_h),
                           word, size=word_font, fill=INK, stroke=0)
 
 def _page_slices(count, per_page, cols):
@@ -490,7 +548,7 @@ def spellbook_image(hero):
         popup_canvas.text(draw, (areas[0][0], areas[0][1] + _px(4)),
                           "заклинаний нет", size=_px(13), fill=INK, stroke=0)
         return canvas
-    scale, cw, ch, cols, rows_per_page = _layout(len(rows))
+    cw, ch, cols, rows_per_page = _layout(len(rows))
     pages_slices = _page_slices(len(rows), cols * rows_per_page, cols)
     gap_x, gap_y = _px(GAP_X), _px(GAP_Y)
     for page, (start, stop) in enumerate(pages_slices):
@@ -498,11 +556,11 @@ def spellbook_image(hero):
         chunk = rows[start:stop]
         if not chunk:
             continue
-        used_rows = (len(chunk) + cols - 1) // cols
         grid_w = cols * cw + (cols - 1) * gap_x
-        grid_h = used_rows * ch + (used_rows - 1) * gap_y
         left = x0 + max(0, (x1 - x0 - grid_w) // 2)
-        top = y0 + max(0, (y1 - y0 - grid_h) // 2)
+        # записи прижаты к верху страницы (замечание 2026-12-09: сетка
+        # стояла по центру, и над первой строкой была пустая полоса)
+        top = y0
         for i, row in enumerate(chunk):
             cx = left + (i % cols) * (cw + gap_x)
             cy = top + (i // cols) * (ch + gap_y)
