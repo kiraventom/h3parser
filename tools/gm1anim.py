@@ -2367,8 +2367,7 @@ class Anim:
         Элемент списка:
 
           * `kind` — `artifact`, `monster`, `mine`, `object`, `dwelling`,
-            `town`, `hero` (порядок — как рисуется: артефакты и отряды под
-            стратегическими объектами, герои поверх всех);
+            `town`, `hero`;
           * `data` — запись дня (`m`, `d`, `t`, `h`), из неё строятся
             подсказки;
           * `spr` — готовая картинка значка (RGBA) или None, если объекта на
@@ -2591,6 +2590,18 @@ class Anim:
                                self._paint_hero(r, h["owner"], h["level"], s))
             add("hero", h, spr, (cx - r - 1, cy - r - 1))
 
+        # Порядок отрисовки — по возрастанию низа спрайта: кто ниже на карте,
+        # тот рисуется позже и перекрывает верхних, как на карте игры. Сортировка
+        # устойчивая, поэтому при равном низе остаётся прежний порядок слоёв
+        # (артефакты и отряды → объекты → шахты → жилища → города → герои).
+        def bottom(item):
+            spr = item.get("spr")
+            pos = item.get("pos")
+            if spr is None or pos is None:
+                return 0
+            return pos[1] + spr.height
+
+        out.sort(key=bottom)
         return out
 
     def _monster_place(self, a, s, small, ghost, px, top_left, centered):

@@ -20,7 +20,10 @@
       клетке и не делит клетку с артефактом (gm1map.object_tile);
 
   13. стрелка хода рисуется только на уровне героя: на двухуровневой карте
-      путь героя не дублируется на втором уровне.
+      путь героя не дублируется на втором уровне;
+
+  14. спрайты рисуются по возрастанию низа (`Anim.places`): кто ниже на
+      карте — тот позже и перекрывает верхних, герои уже не всегда поверх.
 """
 import glob
 import hashlib
@@ -1042,6 +1045,58 @@ def run_corpus(label, saves_dir):
     print()
 
 
+def test_draw_order(label, saves_dir):
+    """14. Спрайты рисуются по возрастанию низа: кто ниже — тот поверх.
+
+    `Anim.places` отдаёт объекты в том порядке, в каком `_draw_map` их кладёт
+    на кадр. Раньше порядок был жёстко по слоям (артефакты и отряды → объекты
+    → шахты → жилища → города → герои), и герой, стоящий выше города,
+    оказывался нарисован поверх него. Теперь список отсортирован по низу
+    спрайта, а герой сравнивается с городом наравне с остальными.
+    """
+    tag = label.split()[0]
+    saves = gm1anim.list_saves(saves_dir, None, None)[:2]
+    days = [gm1anim.extract_day(p) for p in saves]
+    anim = gm1anim.Anim(days, scale=4, level="both")
+    day_no = len(days) - 1
+    scene = anim.scene_at(float(day_no))
+
+    def bottom(item):
+        return item["pos"][1] + item["spr"].height
+
+    bad_sort, bad_pairs = [], []
+    hero_above = hero_below = 0
+    for lvl in anim.shown:
+        items = anim.places(scene, lvl, day_no, anim.scale, 0, anim.header_h)
+        items = [it for it in items
+                 if it.get("spr") is not None and it.get("pos") is not None]
+        lows = [bottom(it) for it in items]
+        if lows != sorted(lows):
+            bad_sort.append(lvl)
+        order = {id(it): i for i, it in enumerate(items)}
+        towns = [it for it in items if it["kind"] == "town"]
+        for hero in (it for it in items if it["kind"] == "hero"):
+            for town in towns:
+                # равный низ — не спор: там решает прежний порядок слоёв
+                if abs(bottom(hero) - bottom(town)) < 1:
+                    continue
+                if bottom(hero) > bottom(town):
+                    hero_below += 1
+                else:
+                    hero_above += 1
+                if (bottom(hero) > bottom(town)) != \
+                        (order[id(hero)] > order[id(town)]):
+                    bad_pairs.append("lvl %d: герой %s, город %s"
+                                     % (lvl, bottom(hero), bottom(town)))
+
+    check("[%s] 14. спрайты по возрастанию низа (кто ниже — тот поверх)" % tag,
+          not bad_sort and not bad_pairs,
+          "уровни не по порядку: %s; пар герой/город %d (ниже %d, выше %d)"
+          % (bad_sort, len(bad_pairs), hero_below, hero_above))
+    for b in bad_pairs[:3]:
+        print("      ", b)
+
+
 def test_trail_levels():
     """13. Стрелки хода — только на своём уровне, а не на обоих сразу.
 
@@ -1140,6 +1195,7 @@ def main():
             check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
             continue
         run_corpus(label, saves_dir)
+        test_draw_order(label, saves_dir)
     test_trail_levels()
     run_gm2_names()
     print()

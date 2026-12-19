@@ -78,8 +78,8 @@ from PIL import Image, ImageChops, ImageFilter                # noqa: E402
 
 from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             QThread, QTimer, Signal)
-from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette,
-                           QPen, QPixmap, QShortcut)
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QKeySequence,
+                           QPainter, QPalette, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPushButton,
                                QSizePolicy, QStackedWidget, QToolTip,
@@ -700,6 +700,10 @@ class PlayerView(QWidget):
         self._hover = None
         self._hover_text = None
         self._glow = {}                  # кеш подсветки: (спрайт, толщина)
+        self._sprq = {}                  # кеш QImage спрайтов для подсветки
+        # указатель над холстом (локальные координаты): по нему рисуется
+        # плашка с координатой клетки; None — мышь вне холста
+        self._pointer = None
         # куда лёг кадр в холсте и с каким коэффициентом (окно может быть
         # меньше кадра — тогда кадр показывается уменьшенным)
         self._frame_rect = QRect(0, 0, 0, 0)
@@ -876,6 +880,10 @@ class PlayerView(QWidget):
             self._draw_hover(painter)
         if self._chart_hover is not None:
             self._draw_chart_point(painter)
+        if self._pointer is not None:
+            cell = self._cell_at(self._pointer)
+            if cell is not None:
+                self._draw_coords(painter, cell)
 
     def _draw_frame(self, painter, img):
         """Кадр в холсте: карта — с зумом и паном, панель — как есть."""
@@ -1138,15 +1146,34 @@ class PlayerView(QWidget):
             thickness = max(1, int(round(GLOW_EDGE_PX / per_px)))
             glow = self._glow_image(spr, thickness)
             x, y = item["pos"]
-            step = item.get("step") or 1.0
+            area = QRectF(x, y, spr.width * step, spr.height * step)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
                                   per_px < 1.0)
-            painter.drawImage(QRectF(x, y, spr.width * step,
-                                     spr.height * step), glow)
+            # сначала сам спрайт — поверх всего, что уже нарисовано в кадре:
+            # под курсором объект виден целиком, даже если его перекрывает
+            # сосед, нарисованный позже (тот, что ниже по Y, см. Anim.places)
+            painter.drawImage(area, self._sprite_qimage(spr))
+            painter.drawImage(area, glow)
         else:
             painter.setPen(QPen(QColor(255, 255, 255), 2))
             painter.drawRoundedRect(QRectF(item["rect"]), 3, 3)
         painter.restore()
+
+    def _sprite_qimage(self, spr):
+        """QImage самого спрайта для подсветки — кеш, как у каймы.
+
+        Кешируется по `id(spr)`: пока кеш жив, спрайт не соберётся заново
+        (спрайты приходят из кешей `gm1anim` и живут долго).
+        """
+        key = id(spr)
+        entry = self._sprq.get(key)
+        if entry is not None and entry[0] is spr:
+            return entry[1]
+        image = pil_to_qimage_rgba(spr)
+        self._sprq[key] = (spr, image)
+        if len(self._sprq) > 256:
+            self._sprq.clear()
+        return image
 
     def _glow_image(self, spr, thickness):
         """Картинка подсветки: белая кайма шириной `thickness` + лёгкая заливка.
@@ -1318,6 +1345,52 @@ class PlayerView(QWidget):
                        (pt.y() - rect.y() + self.pan.y()) / sy
                        + self.anim.header_h)
 
+    def _cell_at(self, pt):
+        """Клетка карты под точкой холста: `(колонка уровня, x, y)` или None.
+
+        `x`, `y` — как в сейве и `docs/SAVE_FORMAT.md`: с нуля, 0..w-1.
+        Колонка — номер столбца уровня в кадре (0 — поверхность на
+        двухуровневой карте), шапка и панель клеток не дают.
+        """
+        if self.anim is None or not self._frame_rect.contains(pt):
+            return None
+        if not self._map_rect().contains(QPointF(pt)):
+            return None                     # шапка и панель — не карта
+        point = self._map_point(pt)
+        s = float(self.anim.scale)
+        w = self.anim.w
+        # уровни идут колонками влево-вправо, ширина колонки — w клеток
+        col = int(point.x() // (w * s))
+        col = max(0, min(col, len(self.anim.shown) - 1))
+        x = int((point.x() - col * w * s) // s)
+        y = int((point.y() - self.anim.header_h) // s)
+        if not (0 <= x < w and 0 <= y < w):
+            return None
+        return col, x, y
+
+    def _draw_coords(self, painter, cell):
+        """Координата клетки под курсором — плашкой в левом нижнем углу карты."""
+        _col, x, y = cell
+        text = "X: %d  Y: %d" % (x, y)
+        font = QFont(self.font())
+        font.setPixelSize(13)
+        metrics = QFontMetrics(font)
+        pad_x, pad_y = 8, 4
+        box = QRectF(0, 0, metrics.horizontalAdvance(text) + 2 * pad_x,
+                     metrics.height() + 2 * pad_y)
+        rect = self._map_rect()
+        # внутри карты, с отступом от её края
+        box.moveTo(rect.x() + 6, rect.bottom() - box.height() - 6)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setFont(font)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 20, 26, 190))
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setPen(QColor(235, 235, 240))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
+
     def _panel_point(self, pt):
         """Точка холста -> координата кадра на панели (она не зумится)."""
         return QPointF((pt.x() - self._frame_rect.x()) / (self._factor or 1.0),
@@ -1433,6 +1506,11 @@ class PlayerView(QWidget):
 
     def mouseMoveEvent(self, event):
         pt = event.position().toPoint()
+        if pt != self._pointer:
+            # плашка с координатой клетки едет за курсором: перерисовка нужна
+            # на каждом шаге мыши, даже когда под курсором пустой террейн
+            self._pointer = pt
+            self.update()
         if self._dragging:
             delta = pt - self._drag_from
             self.pan = QPointF(self._drag_pan.x() - delta.x(),
@@ -1527,6 +1605,7 @@ class PlayerView(QWidget):
     def leaveEvent(self, event):
         self._hover = None
         self._chart_hover = None
+        self._pointer = None
         self._hide_tooltip()
         self._hide_sprite_popup()
         self.update()

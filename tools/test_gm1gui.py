@@ -35,7 +35,12 @@
      перетаскивание двигает карту, двойной клик возвращает 1:1, попадание
      в объект после зума остаётся точным;
  14. клик по полосе дней перематывает партию, а подписи `h`/`l`/`g`/`G`/`b`/
-     `a`/`m`/`пробел` внизу работают как одноимённые клавиши.
+     `a`/`m`/`пробел` внизу работают как одноимённые клавиши;
+
+ 15. координата клетки под курсором: `X`/`Y` с нуля, колонка уровня учи-
+     тывается, плашка в левом нижнем углу карты гаснет вне карты;
+ 16. подсвеченный спрайт рисуется поверх соседей, даже если в кадре он
+     перекрыт объектом, который рисуется позже.
 """
 import os
 import sys
@@ -546,11 +551,10 @@ def test_corpus(label, folder):
           town is not None and town["text"].startswith("город")
           and "зданий:" in town["text"],
           (town or {}).get("text", ""))
-    towns_of_day = [t for t in day["towns"] if t["z"] in shown
-                    and t["x"] < size and t["y"] < size]
-    want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
     check("%s: у города в подсказке есть имя и фракция" % label,
-          town is not None and "(%s)" % want_faction in town["text"],
+          town is not None
+          and "(%s)" % gm1anim.town_faction(town["data"]["type"])
+          in town["text"],
           (town or {}).get("text", ""))
 
     # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
@@ -1042,10 +1046,11 @@ def test_corpus(label, folder):
     anim = player.anim
     s_disp = anim.display_scale(player.zoom)
     k = anim.scale / float(s_disp)
-    lvl0 = anim.shown[0]
-    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
     hot = player._hotspots()          # список пересобран после слоёв
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
+    # данные — того героя, чья горячая зона: порядок списка теперь по Y
+    # (см. #40), а не в порядке героев дня
+    day_hero = hero_item["data"]
     hero_rect = hero_item["rect"]
     hero_mark = (gm1anim.vw_mark("shield", day_hero.get("owner"),
                                  max(12, int(round(1.6 * s_disp))))
@@ -1608,6 +1613,155 @@ def test_chart_hover(label, folder):
     pump(0.1)
 
 
+def frame_to_screen(player, fx, fy):
+    """Точка кадра -> точка холста (зум 1:1, без пана)."""
+    return QPoint(int(player._frame_rect.x() + fx * player._factor),
+                  int(player._frame_rect.y() + fy * player._factor_y))
+
+
+def test_cursor_coords(label, folder):
+    """15. Координата клетки под курсором (#45).
+
+    `X`/`Y` — как в сейве, с нуля. На двухуровневой карте колонка уровня
+    учитывается: точка в правой колонке — это клетка уровня 1, а не та же
+    клетка на поверхности. Плашка с координатой рисуется в левом нижнем углу
+    карты и гаснет, когда мышь ушла с карты.
+    """
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] координаты: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(0)
+    pump(0.05)
+    s = player.anim.scale
+    w = player.anim.w
+    hh = player.anim.header_h
+    bad = []
+    for col in range(len(player.anim.shown)):
+        for cx, cy in ((0, 0), (w // 3, w // 2), (w - 1, w - 1)):
+            fx = col * w * s + cx * s + s // 2
+            fy = hh + cy * s + s // 2
+            got = player._cell_at(frame_to_screen(player, fx, fy))
+            if got != (col, cx, cy):
+                bad.append(("колонка %d, (%d,%d)" % (col, cx, cy), got))
+    check("[%s] координаты: клетка под курсором — X/Y с нуля" % label,
+          not bad, str(bad[:3]))
+    check("[%s] координаты: шапка и панель клеток не дают" % label,
+          player._cell_at(QPoint(int(player._frame_rect.x()) + 2,
+                                 int(player._frame_rect.y()) + 2)) is None)
+
+    # плашка: наведение на карту меняет картинку в левом нижнем углу карты
+    blank = player.grab().toImage()
+    point = frame_to_screen(player, (w // 2) * s + s // 2,
+                            hh + (w // 2) * s + s // 2)
+    QTest.mouseMove(player, point)
+    wait_for(lambda: player._pointer == point, timeout=2.0)
+    pump(0.05)
+    check("[%s] координаты: мышь над картой — клетка видна" % label,
+          player._cell_at(player._pointer) == (0, w // 2, w // 2),
+          str(player._cell_at(player._pointer)))
+    shown = player.grab().toImage()
+    rect = player._map_rect()
+    box = (int(rect.x()) + 2, int(rect.bottom()) - 46,
+           int(rect.x()) + 160, int(rect.bottom()) - 2)
+    changed = 0
+    for y in range(box[1], box[3]):
+        for x in range(box[0], box[2]):
+            if blank.pixelColor(x, y) != shown.pixelColor(x, y):
+                changed += 1
+    check("[%s] координаты: плашка в левом нижнем углу карты" % label,
+          changed > 100, "изменённых пикселей: %d в %s" % (changed, box))
+    QTest.mouseMove(player, QPoint(1, 1))
+    wait_for(lambda: player._pointer == QPoint(1, 1), timeout=2.0)
+    pump(0.05)
+    check("[%s] координаты: вне карты плашки нет" % label,
+          player._cell_at(QPoint(1, 1)) is None
+          and image_bytes(player.grab().toImage()) == image_bytes(blank),
+          "картинка вернулась к исходной")
+    window.close()
+
+
+def test_hover_on_top(label, folder):
+    """16. Подсвеченный спрайт рисуется поверх соседей (#43).
+
+    В кадре объект может быть перекрыт соседом, который рисуется позже (ниже
+    по Y). При наведении объект должен оказаться сверху: в точке перекрытия
+    пиксель до наведения — цвет соседа, а после — цвет подсвеченного спрайта
+    (с белой заливкой каймы).
+    """
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] наведение поверх: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(1 if len(player.days) > 1 else 0)
+    pump(0.05)
+    hot = player._hotspots()
+
+    def bounds(item):
+        x, y = item["pos"]
+        k = item.get("step") or 1.0
+        return x, y, x + item["spr"].width * k, y + item["spr"].height * k
+
+    def gap(p, q):
+        return max(abs(p[0] - q[0]), abs(p[1] - q[1]), abs(p[2] - q[2]))
+
+    base = player.grab().toImage()
+    # ищем точку перекрытия, где спрайт-снизу яркий, а в кадре там темно:
+    # чем больше контраст, тем меньше шансов, что цвет совпадёт случайно
+    cands = []
+    for i, a in enumerate(hot):
+        if a.get("spr") is None:
+            continue
+        for b in hot[i + 1:]:
+            if b.get("spr") is None or b.get("kind") == a.get("kind"):
+                continue
+            ax0, ay0, ax1, ay1 = bounds(a)
+            bx0, by0, bx1, by1 = bounds(b)
+            ox0, oy0 = max(ax0, bx0), max(ay0, by0)
+            ox1, oy1 = min(ax1, bx1), min(ay1, by1)
+            if ox1 - ox0 < 4 or oy1 - oy0 < 4:
+                continue
+            k = a.get("step") or 1.0
+            spr = a["spr"]
+            for fy in range(int(oy0), int(oy1), 2):
+                for fx in range(int(ox0), int(ox1), 2):
+                    sx, sy = int((fx - ax0) / k), int((fy - ay0) / k)
+                    if not (0 <= sx < spr.width and 0 <= sy < spr.height):
+                        continue
+                    r, g, bl, al = spr.getpixel((sx, sy))
+                    if al != 255:
+                        continue
+                    screen = frame_to_screen(player, fx, fy)
+                    now = base.pixelColor(screen).getRgb()[:3]
+                    dist = gap((r, g, bl), now)
+                    if dist >= 120 and sum((r, g, bl)) > sum(now):
+                        cands.append((dist, a, b, screen, (r, g, bl), now))
+    if not cands:
+        check("[%s] наведение поверх: перекрытая пара объектов" % label,
+              False, "в кадре нет перекрытий")
+        window.close()
+        return
+    cands.sort(key=lambda c: -c[0])
+    _dist, item, cover, screen, rgb, before = cands[0]
+    player._hover = item
+    player.update()
+    pump(0.05)
+    after = player.grab().toImage().pixelColor(screen).getRgb()[:3]
+    player._hover = None
+    pump(0.05)
+    check("[%s] наведение поверх: перекрытый спрайт рисуется сверху" % label,
+          gap(after, rgb) < gap(after, before),
+          "%s под %s: до %s → после %s, цвет спрайта %s"
+          % (item["kind"], cover["kind"], before, after, rgb))
+    window.close()
+
+
 def test_zoom(label, folder):
     """Зум колесом и пан мышью двигают карту, панель стоит на месте."""
     window, loaded = load_window(folder)
@@ -1876,6 +2030,8 @@ def main():
         test_live_diff(label, folder)
         test_chart_hover(label, folder)
         test_zoom(label, folder)
+        test_cursor_coords(label, folder)
+        test_hover_on_top(label, folder)
         test_mouse_controls(label, folder)
     print()
     if FAILS:
