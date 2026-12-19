@@ -1812,6 +1812,14 @@ def extract_day(path):
         })
 
     moves, caps = _moves_from_state(raw, res["tail"]["state"])
+    # Уровень героя на момент хода: событие `move` z не хранит, а стрелка
+    # рисуется только на своём уровне (см. `_draw_map`). Берём z из записей
+    # героев — в том числе погибших/уволенных за этот ход, у них координаты
+    # ещё настоящие (`on_map`), — без героя считаем поверхность (0).
+    hero_z = {h["hero_id"]: h["z"] for h in res["heroes"]["list"]
+              if h["on_map"]}
+    for mv in moves:
+        mv["z"] = hero_z.get(mv.get("hero"), 0)
 
     # имя дефа города и жилища — из списка объектов (у города сдвиг +2 по x)
     tpl_all_names = res["templates"]["names"]
@@ -2753,7 +2761,13 @@ class Anim:
         arrow_w = 1 if s <= 5 else 2
         dot_r = 1 if s <= 5 else 2
         if day_no > 0:
-            for (x1, y1, _z1), (x2, y2, _z2) in scene.get("trails", ()):
+            # Стрелка — только на своём уровне: `z` у концов отрезка приходит
+            # от героя (`gm1timeline`), а события хода его не хранят. Пока
+            # уровень не проверялся, на двухуровневой карте путь героя
+            # рисовался по обоим уровням сразу.
+            for (x1, y1, z1), (x2, y2, z2) in scene.get("trails", ()):
+                if z1 != lvl or z2 != lvl:
+                    continue
                 if x1 >= w or y1 >= w or x2 >= w or y2 >= w:
                     continue
                 a = px(x1, y1)

@@ -17,7 +17,10 @@
   7b. `.GM2` (сейвы мультиплеера) отбираются тем же правилом имени;
 
   3k. клетка отряда монстра — (x-1, y): ни один не стоит на непроходимой
-      клетке и не делит клетку с артефактом (gm1map.object_tile).
+      клетке и не делит клетку с артефактом (gm1map.object_tile);
+
+  13. стрелка хода рисуется только на уровне героя: на двухуровневой карте
+      путь героя не дублируется на втором уровне.
 """
 import glob
 import hashlib
@@ -33,7 +36,7 @@ sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
 import gm1map                                                     # noqa: E402
 
-from PIL import Image, ImageDraw                                  # noqa: E402
+from PIL import Image, ImageChops, ImageDraw                      # noqa: E402
 
 # каталоги можно переопределить окружением (GM1_SAVES_OLD / GM1_SAVES_NEW),
 # иначе берутся рабочие пути автора
@@ -1039,6 +1042,60 @@ def run_corpus(label, saves_dir):
     print()
 
 
+def test_trail_levels():
+    """13. Стрелки хода — только на своём уровне, а не на обоих сразу.
+
+    События `move` уровня не хранят: z берётся из героя
+    (`gm1anim.extract_day`) и едет в `trails` (`gm1timeline.static_scene`,
+    `gm1timeline.scene`), а кадр (`gm1anim._draw_map`) рисует отрезок только
+    на том уровне, где стоит герой. Проверка на двухуровневой карте: путь
+    героя с z=0 не появляется в колонке уровня 1, а тот же путь с z=1 —
+    в колонке уровня 0.
+    """
+    name = "13. стрелка хода только на своём уровне"
+    days = None
+    for _label, folder in CORPUS:
+        saves = gm1anim.list_saves(folder, None, None)[:2] \
+            if os.path.isdir(folder) else []
+        if len(saves) < 2:
+            continue
+        pair = [gm1anim.extract_day(p) for p in saves]
+        if pair[0]["levels"] == 2 and pair[1]["moves"]:
+            days = pair
+            break
+    if days is None:
+        check(name, False, "нет пары сейвов двухуровневой карты с ходами")
+        return
+    prev, day = days
+
+    def render(second):
+        return gm1anim.Anim([prev, second], scale=4, level="both")
+
+    # кадр без стрелок — база для сравнения: разница покажет, где они легли
+    plain = render(dict(day, moves=[]))
+    base = plain.frame_at(1)
+    cols_px = day["map_size"] * 4
+    top = plain.header_h               # карта начинается под шапкой
+
+    def columns(img):
+        """Сколько пикселей разницы в колонке каждого уровня."""
+        px = ImageChops.difference(img.convert("RGB"),
+                                   base.convert("RGB")).load()
+        out = [0] * len(plain.shown)
+        for y in range(top, top + cols_px):
+            for x in range(cols_px * len(out)):
+                if px[x, y] != (0, 0, 0):
+                    out[x // cols_px] += 1
+        return out
+
+    under = dict(day, moves=[dict(mv, z=1) for mv in day["moves"]])
+    ground, deep = columns(render(day).frame_at(1)), \
+        columns(render(under).frame_at(1))
+    check(name, ground[0] > 0 and ground[1] == 0
+          and deep[1] > 0 and deep[0] == 0,
+          "z=0: %s, z=1: %s (пикселей по уровням)" % (ground, deep))
+
+
 def run_gm2_names():
     """7b. Отбор файлов: `.GM2` берётся по тому же правилу имени, что `.GM1`.
 
@@ -1083,6 +1140,7 @@ def main():
             check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
             continue
         run_corpus(label, saves_dir)
+    test_trail_levels()
     run_gm2_names()
     print()
     if FAILS:

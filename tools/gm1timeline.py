@@ -363,7 +363,10 @@ def scene(prev, cur, plan, frac=1.0):
 def static_scene(day):
     """День как сцена с прогрессом 1: те же траектории и вспышки, что в кадре."""
     out = dict(day)
-    out["trails"] = [((mv["x1"], mv["y1"], 0), (mv["x2"], mv["y2"], 0))
+    # z берётся из самой записи хода (`gm1anim.extract_day` кладёт уровень
+    # героя): по нему кадр решает, на каком уровне рисовать стрелку
+    out["trails"] = [((mv["x1"], mv["y1"], mv.get("z") or 0),
+                      (mv["x2"], mv["y2"], mv.get("z") or 0))
                      for mv in day["moves"]]
     out["flashes"] = [obj_key(day["towns"][idx])
                       for _n, idx, _o in day["captures"]
