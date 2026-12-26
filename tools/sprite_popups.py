@@ -51,7 +51,7 @@ REWARD_CELL = 44
 RAIDED_ALPHA = 0.5                # награда разграбленной сокровищницы
 SKILL_ICON = 32
 LINE_H = 16
-EFFECT_ICON = 32
+EFFECT_ICON = 56
 EFFECT_COLUMNS = 3
 # Ряд жилищ в окне города: сверху спрайт жилища, под ним существо и два
 # числа (прирост слева, сколько ждёт найма справа)
@@ -366,7 +366,7 @@ class Card:
                               fill=DIM, stroke=1)
         effect_y = top + len(sub) * LINE_H
         for height, row in self._effect_rows(draw, data):
-            for x, icon, labels, value, mark in row:
+            for x, icon, labels, mark in row:
                 if icon is not None:
                     left = x + (EFFECT_ICON - icon.width) // 2
                     iy = effect_y + (EFFECT_ICON - icon.height) // 2
@@ -377,12 +377,10 @@ class Card:
                                        outline=ADD, width=2)
                     elif mark == "immunity":
                         draw.line((left, bottom, right, iy), fill=GONE, width=2)
-                if value:
-                    popup_canvas.text(draw, (x + EFFECT_ICON + 5, effect_y + 9),
-                                      value, size=11, stroke=1)
                 for i, label in enumerate(labels):
-                    popup_canvas.text(draw, (x, effect_y + EFFECT_ICON + 3 + i * 12),
-                                      label, size=10, fill=DIM, stroke=1)
+                    popup_canvas.text(draw, (x + EFFECT_ICON // 2,
+                                             effect_y + EFFECT_ICON + 4 + i * 14),
+                                      label, size=12, anchor="mt", fill=TEXT, stroke=1)
             effect_y += height
         flag = data.get("flag")
         if flag is not None:
@@ -397,13 +395,19 @@ class Card:
             row = []
             for col, (icon, name, value, mark) in enumerate(
                     effects[start:start + EFFECT_COLUMNS]):
-                label = name
-                if icon is None and mark:
+                label = name if icon is None or mark is None else ""
+                if icon is None and mark in ("spells", "immunity"):
                     prefix = "Даёт" if mark == "spells" else "Иммунитет:"
                     label = "%s %s" % (prefix, name)
-                labels = _wrap(draw, label, 10, cell - 5)
-                row.append((x + col * cell, icon, labels, value, mark))
-            yield EFFECT_ICON + 8 + 12 * max(len(item[2]) for item in row), row
+                labels = [value] if value else []
+                labels.extend(_wrap(draw, label, 12, cell - 5) if label else ())
+                if icon is not None:
+                    scale = EFFECT_ICON / max(icon.size)
+                    icon = icon.resize(tuple(round(side * scale) for side in icon.size),
+                                       Image.Resampling.LANCZOS)
+                row.append((x + col * cell + (cell - EFFECT_ICON) // 2,
+                            icon, labels, mark))
+            yield EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
 
     def _header_layout(self, draw, data):
         """Заголовок и подзаголовок шапки: ужать или перенести, но не лезть в рамку.
@@ -710,7 +714,7 @@ def _artifact_effect_icons(effect):
         for name, value in effect["skills"].items():
             sid = skill_ids.get(name)
             icon = _skill_icon(sid) if sid is not None else None
-            icons.append((icon, name, "%+.3g%%" % value, None))
+            icons.append((icon, name, "%+.3g%%" % value, "skill"))
     for name, value in effect.get("resources", {}).items():
         icon = gm1anim.resource_icon(name, EFFECT_ICON)
         icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, None))

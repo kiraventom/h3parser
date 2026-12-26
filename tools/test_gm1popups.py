@@ -155,7 +155,7 @@ def main():
         (12, None, None, ["+12", "-3"]),
         (1, 59, "spells", [None]),
         (106, None, "immunity", [None, None]),
-        (60, None, None, ["+5%"]),
+        (60, None, "skill", ["+5%"]),
         (115, None, None, ["+1000"]),
     ):
         artifact = {"artifact": aid, "sub": sub, "name": gm1anim.artifact_name(aid, sub)}
@@ -163,7 +163,7 @@ def main():
         check("артефакт %d: иконки и модификаторы" % aid,
               [value for _, _, value, _ in effects] == values
               and all(icon is not None and kind == mark for icon, _, _, kind in effects))
-        if mark:
+        if mark in ("spells", "immunity"):
             image = sprite_popups.artifact_image(artifact)
             color = sprite_popups.ADD if mark == "spells" else sprite_popups.GONE
             colors = image.convert("RGB").getcolors(image.width * image.height)
