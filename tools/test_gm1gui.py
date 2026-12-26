@@ -1925,6 +1925,85 @@ def test_cursor_coords(label, folder):
     window.close()
 
 
+def test_hover_on_top(label, folder):
+    """16. Подсвеченный спрайт рисуется поверх соседей (#43).
+
+    В кадре объект может быть перекрыт соседом, который рисуется позже (ниже
+    по Y). При наведении объект должен оказаться сверху: в точке перекрытия
+    пиксель до наведения — цвет соседа, а после — цвет подсвеченного спрайта
+    (с белой заливкой каймы).
+    """
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] наведение поверх: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(1 if len(player.days) > 1 else 0)
+    pump(0.05)
+    hot = player._hotspots()
+
+    def bounds(item):
+        x, y = item["pos"]
+        k = item.get("step") or 1.0
+        return x, y, x + item["spr"].width * k, y + item["spr"].height * k
+
+    def gap(p, q):
+        return max(abs(p[0] - q[0]), abs(p[1] - q[1]), abs(p[2] - q[2]))
+
+    base = player.grab().toImage()
+    # ищем точку перекрытия, где спрайт-снизу яркий, а в кадре там темно:
+    # чем больше контраст, тем меньше шансов, что цвет совпадёт случайно
+    cands = []
+    for i, a in enumerate(hot):
+        if a.get("spr") is None:
+            continue
+        for b in hot[i + 1:]:
+            if b.get("spr") is None or b.get("kind") == a.get("kind"):
+                continue
+            ax0, ay0, ax1, ay1 = bounds(a)
+            bx0, by0, bx1, by1 = bounds(b)
+            ox0, oy0 = max(ax0, bx0), max(ay0, by0)
+            ox1, oy1 = min(ax1, bx1), min(ay1, by1)
+            if ox1 - ox0 < 4 or oy1 - oy0 < 4:
+                continue
+            k = a.get("step") or 1.0
+            spr = a["spr"]
+            for fy in range(int(oy0), int(oy1), 2):
+                for fx in range(int(ox0), int(ox1), 2):
+                    sx, sy = int((fx - ax0) / k), int((fy - ay0) / k)
+                    if not (0 <= sx < spr.width and 0 <= sy < spr.height):
+                        continue
+                    r, g, bl, al = spr.getpixel((sx, sy))
+                    if al != 255:
+                        continue
+                    screen = frame_to_screen(player, fx, fy)
+                    now = base.pixelColor(screen).getRgb()[:3]
+                    dist = gap((r, g, bl), now)
+                    if dist >= 120 and sum((r, g, bl)) > sum(now):
+                        cands.append((dist, a, b, screen, (r, g, bl), now))
+    if not cands:
+        check("[%s] наведение поверх: перекрытая пара объектов" % label,
+              False, "в кадре нет перекрытий")
+        window.close()
+        return
+    cands.sort(key=lambda c: -c[0])
+    _dist, item, cover, screen, rgb, before = cands[0]
+    player._hover = item
+    player.update()
+    pump(0.05)
+    after = player.grab().toImage().pixelColor(screen).getRgb()[:3]
+    player._hover = None
+    pump(0.05)
+    check("[%s] наведение поверх: перекрытый спрайт рисуется сверху" % label,
+          gap(after, rgb) < gap(after, before),
+          "%s под %s: до %s → после %s, цвет спрайта %s"
+          % (item["kind"], cover["kind"], before, after, rgb))
+    window.close()
+
+
+
 def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
@@ -1947,6 +2026,7 @@ def main():
         test_live_diff(label, folder)
         test_chart_hover(label, folder)
         test_cursor_coords(label, folder)
+        test_hover_on_top(label, folder)
         test_zoom(label, folder)
         test_mouse_controls(label, folder)
     print()
