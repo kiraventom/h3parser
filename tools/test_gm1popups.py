@@ -833,6 +833,18 @@ def main():
           and hero_window._text is popup_canvas.text
           and hero_window._diff_text is popup_canvas.diff_text
           and hero_window._paste is popup_canvas.paste)
+    campaign_portraits = [gm1anim.hero_portrait(hid, 64)
+                          for hid in range(144, 156)]
+    check("портреты: все 12 героев кампаний имеют отдельный кадр",
+          all(icon is not None and icon.getbbox() for icon in campaign_portraits)
+          and len({icon.tobytes() for icon in campaign_portraits}) == 12,
+          "id 144–155")
+    gelu = hero_window.hero_window({"hero_id": 148, "name": "Gelu"})
+    px, py = hero_window.PORTRAIT_POS
+    check("портрет кампании: окно героя показывает портрет Джелу",
+          gelu.crop((px, py, px + 58, py + 64)).convert("RGB").tobytes()
+          == gm1anim.hero_portrait(148, 64).convert("RGB").tobytes(),
+          "кадр 148")
     check("подписи подсказок берутся из sprite_popups",
           sprite_popups.mine_title(MINE).startswith("шахта: ")
           and sprite_popups.owner_line(0).startswith("владелец: ")

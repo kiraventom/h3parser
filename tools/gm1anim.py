@@ -1327,7 +1327,7 @@ def creature_portrait(cid, size):
 
 
 def hero_portrait(hid, size):
-    """Портрет героя по hero_id; None у кампаний и HotA-замков."""
+    """Портрет героя по hero_id, включая героев кампаний с id 144–155."""
     return _atlas_cell(HERO_PORTRAITS_PATH, hid, PORTRAIT_SIZE, size)
 
 
