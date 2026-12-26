@@ -33,9 +33,7 @@
 особые 17 и 21–23, орды 18–19 и 24–25, Грааль 26, жилища 30–36 и 37–43
 (у Factory 44–45).
 
-Чего нет до сих пор: у Bulwark (HotA) иконок построек нет ни на вики, ни в
-наших выгрузках — там рисуются пустые квадраты (решение человека
-2026-12-08); у Cove не подтверждено хранилище ресурсов и нет иконок орд.
+У Cove не подтверждено хранилище ресурсов и нет иконок орд.
 """
 import gm1anim
 
@@ -209,6 +207,15 @@ ICONS = {
         "special1": "bofcage", "special2": "bofcasta",
         "special3": "bofcastd",
     },
+    "Bulwark": {
+        "hall": ("bulwark_village_hall_large", "bulwark_town_hall_large", "bulwark_city_hall_large", "bulwark_capitol_large"),
+        "fort": ("bulwark_fort_large", "bulwark_citadel_large", "bulwark_castle_large"),
+        "guild": ("bulwark_mage_guild_level_1_large", "bulwark_mage_guild_level_2_large", "bulwark_mage_guild_level_3_large", "bulwark_mage_guild_level_4_large"),
+        "market": "bulwark_marketplace_large",
+        "silo": "bulwark_resource_silo_large",
+        "smith": "bulwark_blacksmith_large",
+        "grail": "bulwark_spirits_of_the_forebears",
+    },
 }
 
 #: Иконки жилищ по уровням: {город: {уровень: (вариант 0, улучшенный, [второй
@@ -270,6 +277,15 @@ DWELLINGS = {
                 3: ("bofcran1", "bofcran2"), 4: ("bofcfnd1", "bofcfnd2"),
                 5: ("bofcsrp1", "bofcsrp2"), 6: ("bofcwtc1", "bofcwtc2"),
                 7: ("bofccat1", "bofccat2"), 8: ("bofcgnt1", "bofcgnt2")},
+    "Bulwark": {
+        1: ("bulwark_colliery", "bulwark_upg_colliery"),
+        2: ("bulwark_frigid_spur", "bulwark_upg_frigid_spur"),
+        3: ("bulwark_hall_of_the_bold", "bulwark_upg_hall_of_the_bold"),
+        4: ("bulwark_mountain_embassy", "bulwark_upg_mountain_embassy"),
+        5: ("bulwark_shaman_fane", "bulwark_upg_shaman_fane"),
+        6: ("bulwark_mammoth_stalls", "bulwark_upg_mammoth_stalls"),
+        7: ("bulwark_frosthome", "bulwark_upg_frosthome"),
+    },
 }
 
 #: Второй апгрейд уровня (у Cove третий уровень улучшается дважды):
@@ -288,6 +304,7 @@ HORDE_ICONS = {
     "Stronghold": {18: ("bosgob1h", "bosgob2h")},
     "Fortress": {18: ("bofgno1h", "bofgno2h")},
     "Factory": {18: ("bofcrn1h", "bofcrn2h")},
+    "Bulwark": {18: ("bulwark_hay_bins", "bulwark_hay_bins")},
 }
 
 #: Подписи построек для попапа города. Общие слова — из ключа строки и
