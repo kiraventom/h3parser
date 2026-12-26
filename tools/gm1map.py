@@ -764,6 +764,16 @@ def parse_save(path):
 # ---------------------------------------------------------------------------
 # 3b. Состояние объектов на день: что ещё стоит на карте
 # ---------------------------------------------------------------------------
+def buried_grail(res):
+    """Координаты зарытого Грааля или None, если его нет на карте."""
+    offset = res["game_tail"]["offset"]
+    x, y, z, _, present = struct.unpack_from("<hhbBB", res["raw"], offset + 2)
+    w = res["map_size"]
+    if present == 1 and 0 <= x < w and 0 <= y < w and 0 <= z < res["levels"]:
+        return x, y, z
+    return None
+
+
 def object_states(res):
     """Состояние объектов — из клетки-входа (`Tile+14`, `object_properties`).
 

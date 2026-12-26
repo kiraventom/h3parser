@@ -1096,6 +1096,39 @@ def test_trail_levels():
           "z=0: %s, z=1: %s (пикселей по уровням)" % (ground, deep))
 
 
+def test_buried_grail():
+    path = os.path.join(REPO, "examples", "saves", "new", "111.GM1")
+    res = gm1map.parse_save(path)
+    day = gm1anim.extract_day(path)
+    check("Грааль читается из сейва", gm1map.buried_grail(res) == (21, 91, 0)
+          and day.get("grail") == {"x": 21, "y": 91, "z": 0,
+                                  "artifact": 2, "name": "Грааль"})
+    raw = bytearray(res["raw"])
+    offset = res["game_tail"]["offset"]
+    raw[offset + 8] = 0
+    check("после раскопки Грааль отсутствует",
+          gm1map.buried_grail(dict(res, raw=raw)) is None)
+    raw[offset + 8] = 1
+    raw[offset + 6] = 2
+    check("уровень Грааля проверяется по карте",
+          gm1map.buried_grail(dict(res, raw=raw)) is None)
+
+    grail = dict(day["grail"], z=1)
+    scene = dict(day, grail=grail)
+    anim = gm1anim.Anim([day], scale=4, show=("artifacts",))
+    places = [p for p in anim.places(scene, 1, 0, 4, 0, 0)
+              if p["data"] is grail]
+    check("иконка Грааля только на своём уровне и в слое артефактов",
+          len(places) == 1
+          and places[0]["spr"] is gm1anim.artifact_icon(2, 12, crisp=True)
+          and all(p["data"] is not grail
+                  for p in anim.places(scene, 0, 0, 4, 0, 0)))
+    anim.show.clear()
+    check("Грааль скрывается вместе со слоем артефактов",
+          all(p["data"] is not grail
+              for p in anim.places(scene, 1, 0, 4, 0, 0)))
+
+
 def run_gm2_names():
     """7b. Отбор файлов: `.GM2` берётся по тому же правилу имени, что `.GM1`.
 
@@ -1140,6 +1173,7 @@ def main():
             check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
             continue
         run_corpus(label, saves_dir)
+    test_buried_grail()
     test_trail_levels()
     run_gm2_names()
     print()
