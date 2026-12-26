@@ -583,6 +583,23 @@ def main():
           "мощь 251082" in (subs.get("subtitle") or ""),
           "%s" % subs.get("subtitle"))
 
+    save = os.path.join(HERE, "..", "examples", "saves", "new", "342.GM1")
+    day = gm1anim.extract_day(save)
+    ivor = next(hero for hero in day["heroes"] if hero["slot"] == 21)
+    locked = [0, 2, 4, 5, 8, 12, 18]
+    check("кукла героя: слоты двух сборных артефактов из сейва",
+          ivor["locked_slots"] == locked, str(ivor["locked_slots"]))
+    with_locks = hero_window.hero_window(ivor)
+    unlocked = hero_window.hero_window(dict(ivor, locked_slots=[]))
+    count_locks = 0
+    for slot_no, pos in hero_window.SLOT_POS.items():
+        cell = (pos[0], pos[1], pos[0] + hero_window.CELL,
+                pos[1] + hero_window.CELL)
+        if with_locks.crop(cell).tobytes() != unlocked.crop(cell).tobytes():
+            count_locks += 1
+    check("кукла героя: замок только в зарезервированных слотах",
+          count_locks == len(locked), str(count_locks))
+
     # --- 5д. режимы попапа героя: рюкзак и книга заклинаний ----------------
     hero = {"hero_id": 0, "name": "Тест", "hero_class": 0,
             "prim": [2, 2, 2, 2],

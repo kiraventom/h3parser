@@ -985,6 +985,23 @@ HERO_BACKPACK_SLOTS = 64
 HERO_SKILLS = 30            # 28 базовых + 2 HotA (Interference, Runes)
 
 
+# +1073..+1081: число резервов для каждого типа слота. Для колец и
+# дополнительных слотов игра занимает последние из свободных позиций.
+HERO_SLOT_RESERVES = ((0,), (1,), (2,), (3,), (4,), (5,), (7, 6), (8,),
+                      (18, 12, 11, 10, 9))
+
+
+def _hero_locked_slots(rec, artifacts):
+    occupied = {a["slot"] for a in artifacts}
+    locked = []
+    counts = rec[1073:1073 + len(HERO_SLOT_RESERVES)]
+    for count, slots in zip(counts, HERO_SLOT_RESERVES):
+        free = [slot for slot in slots if slot not in occupied]
+        if 0 < count <= len(free):
+            locked.extend(free[:count])
+    return sorted(locked)
+
+
 def _hero_skills(rec):
     """Навыки героя в том порядке, в каком их рисует окно героя.
 
@@ -1051,6 +1068,7 @@ def parse_hero_record(rec):
                       for i in range(HERO_BACKPACK_SLOTS)
                       if i32(H["artifacts_backpack"] + 8 * i) != -1],
          }
+    h["locked_slots"] = _hero_locked_slots(rec, h["artifacts"])
     h["army_filled"] = [s for s in h["army"] if s["creature"] != -1 and s["count"]]
     return h
 
