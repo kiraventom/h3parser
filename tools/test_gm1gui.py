@@ -855,9 +855,20 @@ def test_corpus(label, folder):
                            win.MANA_SLOT[1] + 44)).getbbox()
     spec_row = diff.crop((0, win.SPEC_SLOT[1], 320,
                           win.SPEC_SLOT[1] + 44)).getbbox()
-    check("%s: опыт слева, мана справа, на месте специализации пусто" % label,
+    check("%s: опыт слева, мана справа, строка специализации не меняется" % label,
           exp_part is not None and mana_part is not None and spec_row is None,
           "опыт %s, мана %s, специализация %s" % (exp_part, mana_part, spec_row))
+
+    check("специализация: идентификатор героя, включая HotA",
+          gm1gui.gm1anim.hero_specialty(0) == "Archery"
+          and gm1gui.gm1anim.hero_specialty(169) == "Forgetfulness"
+          and gm1gui.gm1anim.hero_specialty(255) is None)
+    x, y = win.SPEC_SLOT
+    spec_box = (x, y, 305, y + 44)
+    known = win.hero_window({"hero_id": 0}).crop(spec_box)
+    unknown = win.hero_window({"hero_id": 255}).crop(spec_box)
+    check("специализация: подпись появляется в своей строке",
+          known.tobytes() != unknown.tobytes())
 
     # 5. у маны есть максимум: 10×знания, дальше множитель Intelligence
     #    (HotA: 20/35/50 % — у Кейтлин со Expert и знаниями 20 в 323.GM1

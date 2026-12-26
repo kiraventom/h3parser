@@ -1358,6 +1358,11 @@ def _json_table(name):
     return _TABLES[name]
 
 
+def hero_specialty(hid):
+    """Название специализации героя HotA по id или None."""
+    return _json_table("hero_specialties.json").get(hid)
+
+
 def creature_name(cid):
     return (creature_table().get(cid) or {}).get("name") or ("creature %d" % cid)
 
