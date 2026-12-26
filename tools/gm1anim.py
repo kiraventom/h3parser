@@ -1938,6 +1938,7 @@ def extract_day(path):
         key = (d["owner"], info["town"], info["level"])
         ext_by_owner[key] = ext_by_owner.get(key, 0) + 1
 
+    town_hero_names = {h["hero_id"]: h["name"] for h in heroes}
     town_rows = []
     for t in res["towns"]["list"]:
         garrison = [{"creature": s["creature"],
@@ -1959,6 +1960,12 @@ def extract_day(path):
                           "available": list(t.get("available") or ()),
                           "dwelling_rows": town_dwelling_rows(t, ext),
                           "garrison": garrison,
+                          "garrisoned_hero": t["garrisoned_hero"],
+                          "visiting_hero": t["visiting_hero"],
+                          "garrisoned_hero_name": town_hero_names.get(t["garrisoned_hero"]),
+                          "visiting_hero_name": town_hero_names.get(t["visiting_hero"]),
+                          "built_this_turn": t["built_this_turn"],
+                          "guild_spells": t["guild_spells"],
                           "garrison_ai": army_ai(garrison)})
 
     mine_rows = []

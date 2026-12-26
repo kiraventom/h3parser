@@ -34,6 +34,7 @@ import os
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 import gm1anim
+import hero_modes
 import popup_canvas
 import town_buildings
 
@@ -64,6 +65,7 @@ BUILD_LABEL_SIZE = 8
 BUILD_LABEL_LINE = 9
 BUILD_LABEL_H = 2 * BUILD_LABEL_LINE + 2
 BUILD_H = DWELL_ICON[1] + 6 + BUILD_LABEL_H
+TOWN_SCREENS = ("Обзор", "Гильдия магов", "Гарнизон", "Префектура")
 TOWN_WIDTH = 448                  # шире прочих: восемь жилищ Factory в ряд
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
 
@@ -697,7 +699,7 @@ def _dwelling_items(town):
     return items
 
 
-def town_image(town, prev=None):
+def town_image(town, prev=None, screen=0):
     """Город: спрайт, владелец, гарнизон и ряд жилищ с приростом и наймом.
 
     По решению человека 2026-12-07 город рисуется «компактно» (вариант B): без
@@ -717,12 +719,47 @@ def town_image(town, prev=None):
     card = Card(TOWN_WIDTH).header(icon, town_title(town), " · ".join(parts),
                                    flag=popup_canvas.owner_flag(
                                        town.get("owner"), 20))
-    rows = stack_diff(town.get("garrison"),
-                      None if prev is None else prev.get("garrison"))
-    if rows:
-        card.grid(_diff_stack_items(rows), "гарнизон:")
-    else:
-        card.line("гарнизон: пусто")
+    if screen:
+        card.label(TOWN_SCREENS[screen])
+        if screen == 1:
+            guild = town.get("guild_spells") or ()
+            if not guild:
+                card.line("Гильдия не построена")
+            for level, spell_ids in enumerate(guild, 1):
+                label = "Уровень %d" % level
+                if spell_ids:
+                    card.skills([{"icon": hero_modes.spell_icon(sid, SKILL_ICON),
+                                  "name": gm1anim.spell_name(sid) or "№%d" % sid}
+                                 for sid in spell_ids], label)
+                else:
+                    card.line("%s — нет заклинаний" % label)
+        elif screen == 2:
+            _town_garrison(card, town, prev)
+            for key, label in (("garrisoned_hero", "Герой в гарнизоне"),
+                               ("visiting_hero", "Герой у ворот")):
+                hero_id = town.get(key, 255)
+                if hero_id == 255:
+                    card.line("%s — нет" % label)
+                else:
+                    name = town.get(key + "_name") or "#%d" % hero_id
+                    card.skills([{"icon": gm1anim.hero_portrait(hero_id, SKILL_ICON),
+                                  "name": name}], label)
+        else:
+            economy = [slot for row in town_buildings.rows(town) for slot in row
+                       if slot["built"] and slot["key"] in
+                       ("hall", "market", "silo", "smith", "grail")]
+            if economy:
+                card.buildings([economy[:4], economy[4:]] if len(economy) > 4
+                               else [economy])
+            hall = next((slot for slot in economy if slot["key"] == "hall"), None)
+            if hall:
+                income = (500, 1000, 2000, 4000)[hall["level"] - 1]
+                card.line("Доход от ратуши — %d золота в день" % income)
+            if "built_this_turn" in town:
+                card.line("Постройка в этот ход — %s" %
+                          ("уже сделана" if town["built_this_turn"] else "ещё не сделана"))
+        return card.image()
+    _town_garrison(card, town, prev)
     # строки, где ни одна постройка не сделана, не рисуем: три пустых
     # квадрата ничего не сообщают
     rows = [row for row in town_buildings.rows(town)
@@ -733,6 +770,15 @@ def town_image(town, prev=None):
     if dwellings:
         card.dwellings(dwellings)
     return card.image()
+
+
+def _town_garrison(card, town, prev):
+    rows = stack_diff(town.get("garrison"),
+                      None if prev is None else prev.get("garrison"))
+    if rows:
+        card.grid(_diff_stack_items(rows), "гарнизон:")
+    else:
+        card.line("гарнизон: пусто")
 
 
 def _resources_items(resources, alpha=None):
@@ -812,13 +858,16 @@ _DRAW = {"town": town_image,
          "object": object_image}
 
 
-def popup_image(kind, data, prev=None):
+def popup_image(kind, data, prev=None, *, town_screen=0):
     """Картинка попапа для вида объекта; None — если собрать не из чего."""
     builder = _DRAW.get(kind)
     if builder is None or not data:
         return None
     try:
-        image = builder(data, prev)
+        if kind == "town":
+            image = town_image(data, prev, screen=town_screen)
+        else:
+            image = builder(data, prev)
     except (KeyError, TypeError, ValueError, OSError):
         return None
     if image is None:

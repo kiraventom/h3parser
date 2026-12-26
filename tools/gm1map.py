@@ -114,6 +114,8 @@ TOWN_BUILDINGS_MAX = 44  # 0..43: гильдии 0-4, ратуши, форты, 
 # прирост, дальше накапливается и уменьшается наймом.
 TOWN_AVAIL_AT = 0
 TOWN_AVAIL_SLOTS = 7
+TOWN_SPELLS_AT = 113     # 5 уровней по 6 i32 после двух масок построек
+TOWER_LIBRARY_BIT = 22
 
 PLAYER_SIZE_SOD = 145    # Player по спеке 42.2
 PLAYER_SIZE_HOTA = 149   # Player HotA 44.9 (4 лишних байта; проверено: h3sed 149)
@@ -361,6 +363,14 @@ def town_forward(raw, start, map_size):
     avail_at = start + TOWN_NAME_AT + nlen + TOWN_AVAIL_AT
     available = list(struct.unpack_from("<%dH" % TOWN_AVAIL_SLOTS, raw,
                                         avail_at))
+    guild_level = min(raw[start + 68], 5)
+    library = typ == 2 and TOWER_LIBRARY_BIT in buildings
+    guild_spells = []
+    for tier in range(guild_level):
+        slots = 5 - tier + int(library)
+        spell_ids = struct.unpack_from("<%di" % slots, raw,
+                                       avail_at + TOWN_SPELLS_AT + tier * 24)
+        guild_spells.append([sid for sid in spell_ids if 0 <= sid <= 69])
     return {"offset": start, "size": TOWN_FIXED + nlen, "nlen": nlen,
             "id": raw[start], "owner": owner, "type": typ,
             "x": x, "y": y, "z": z, "built": built,
@@ -368,6 +378,10 @@ def town_forward(raw, start, map_size):
             "buildings_count": len(buildings),
             "available": available,
             "garrison": garrison,
+            "garrisoned_hero": raw[start + 66],
+            "visiting_hero": raw[start + 67],
+            "built_this_turn": bool(raw[start + 2]),
+            "guild_spells": guild_spells,
             "name": name.decode("cp1251", "replace")}
 
 

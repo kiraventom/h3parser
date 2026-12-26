@@ -677,6 +677,7 @@ class PlayerView(QWidget):
         # заклинаний). Выбирается правой кнопкой по герою и живёт на всю
         # программу: наведение на другого героя и смена дня его не сбрасывают.
         self.hero_mode = hero_modes.MODE_HERO
+        self.town_screen = 0
         self.fps = max(1, int(fps))
         self.level_opt = level
         self.forced_scale = scale
@@ -1474,7 +1475,8 @@ class PlayerView(QWidget):
         на общей подложке (`popup_canvas`). None — если картинку собрать не
         из чего (нет ассетов): тогда показывается прежняя текстовая подсказка.
         """
-        mode = self.hero_mode if item.get("kind") == "hero" else None
+        kind = item.get("kind")
+        mode = {"hero": self.hero_mode, "town": self.town_screen}.get(kind)
         key = (id(item), mode)
         if self._sprite_key == key:
             return self._sprite_img
@@ -1484,9 +1486,9 @@ class PlayerView(QWidget):
                 img = hero_window.hero_window(item.get("hero") or {},
                                               prev=item.get("prev"))
         else:
-            img = sprite_popups.popup_image(item.get("kind"),
-                                            item.get("data") or {},
-                                            item.get("prev"))
+            img = sprite_popups.popup_image(kind, item.get("data") or {},
+                                            item.get("prev"),
+                                            town_screen=self.town_screen)
         self._sprite_img = pil_to_qimage(img) if img is not None else None
         self._sprite_key = key
         return self._sprite_img
@@ -1545,14 +1547,16 @@ class PlayerView(QWidget):
         event.accept()
 
     def mousePressEvent(self, event):
-        """ПКМ по герою — следующий режим попапа; ЛКМ тянет приближённую карту."""
+        """ПКМ по герою или городу листает попап, ЛКМ тянет приближённую карту."""
         if event.button() == Qt.MouseButton.RightButton:
             pt = event.position().toPoint()
             item = self._hit(pt)
-            if item is not None and item.get("kind") == "hero":
-                # режим — на всю программу: меняется только здесь и не
-                # сбрасывается ни наведением, ни сменой дня
-                self.hero_mode = (self.hero_mode + 1) % hero_modes.MODE_COUNT
+            if item is not None and item.get("kind") in ("hero", "town"):
+                if item["kind"] == "hero":
+                    self.hero_mode = (self.hero_mode + 1) % hero_modes.MODE_COUNT
+                else:
+                    self.town_screen = ((self.town_screen + 1)
+                                        % len(sprite_popups.TOWN_SCREENS))
                 self._sprite_key = None
                 self._sprite_img = None
                 self.update()
