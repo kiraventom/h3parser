@@ -95,6 +95,28 @@ def run_corpus(label, saves_dir):
     check("[%s] 7. рендер кадра быстрее 0.3 с" % tag, per_frame <= 0.3,
           "%.3f с/кадр при --scale 4" % per_frame)
 
+    # Направления проверяем по стыкам обоих реальных корпусов, а подложку
+    # зума — по краям вырезки в масштабе снимка.
+    bundled = os.path.realpath(saves_dir).startswith(
+        os.path.join(REPO, "examples", "saves") + os.sep)
+    for lvl, roads in enumerate(days[0]["roads"]):
+        if not roads:
+            continue
+        by_cell = {(x, y): exits for x, y, _, exits in roads}
+        x, y, color, _ = roads[0]
+        base = anim.base[lvl]
+        expected = base.crop((x * 4, y * 4, (x + 1) * 4, (y + 1) * 4))
+        actual = anim._terrain_crop(lvl, 4, x, y, 1, 1)
+        check("[%s] дороги уровня %d на кадре и в зуме" % (tag, lvl),
+              actual.getpixel((2, 2)) == color
+              and ImageChops.difference(actual, expected).getbbox() is None
+              and (not bundled
+                   or all((-dx, -dy) in by_cell.get((tx + dx, ty + dy), ())
+                          for (tx, ty), exits in by_cell.items()
+                          for dx, dy in exits)))
+    if bundled:
+        check("[%s] в примере есть дорожные тайлы" % tag, any(days[0]["roads"]))
+
     # --- различия между днями
     hashes = [hashlib.md5(f.tobytes()).hexdigest() for f in frames]
     check("[%s] 2. кадры различаются между днями" % tag,

@@ -1609,6 +1609,66 @@ def blocked_overlay(img, blocked, lvl):
     return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 
+# Направления выходов дорожного тайла до зеркального отражения (Tile+6,
+# биты 4 и 5). Соседние клетки с дорогой не обязательно соединены.
+_ROAD_N, _ROAD_W, _ROAD_E, _ROAD_S = (0, -1), (-1, 0), (1, 0), (0, 1)
+_ROAD_EXITS = (
+    ((_ROAD_E, _ROAD_S),) * 6
+    + ((_ROAD_N, _ROAD_E, _ROAD_S),) * 2
+    + ((_ROAD_W, _ROAD_E, _ROAD_S),) * 2
+    + ((_ROAD_N, _ROAD_S),) * 2
+    + ((_ROAD_W, _ROAD_E),) * 2
+    + ((_ROAD_S,), (_ROAD_E,))
+)
+_ROAD_COLORS = {1: (166, 112, 63), 2: (175, 161, 130), 3: (169, 169, 169)}
+
+
+def _road_cells(res):
+    """Дорожные тайлы каждого уровня: (x, y, цвет, направления выходов)."""
+    raw = res["raw"]
+    w = res["map_size"]
+    levels = [[] for _ in range(res["levels"])]
+    for i, off in enumerate(res["tiles"]["offsets"]):
+        kind, variant, flags = raw[off + 4:off + 7]
+        if kind == 0:
+            continue
+        z, index = divmod(i, w * w)
+        y, x = divmod(index, w)
+        # Для незнакомого варианта хотя бы отмечаем саму клетку дороги.
+        exits = _ROAD_EXITS[variant] if variant < len(_ROAD_EXITS) else ()
+        sx = -1 if flags & 0x10 else 1
+        sy = -1 if flags & 0x20 else 1
+        levels[z].append((x, y, _ROAD_COLORS.get(kind, _ROAD_COLORS[2]),
+                          tuple((dx * sx, dy * sy) for dx, dy in exits)))
+    return levels
+
+
+def _draw_roads(img, roads, scale, x0, y0, cols, rows):
+    """Рисуем от середины клетки до её края, на том же масштабе, что карта."""
+    draw = ImageDraw.Draw(img)
+    width = max(1, scale // 3)
+    half = scale // 2
+    inset = (width - 1) // 2
+    for x, y, color, exits in roads:
+        if not (x0 <= x < x0 + cols and y0 <= y < y0 + rows):
+            continue
+        left = (x - x0) * scale
+        top = (y - y0) * scale
+        cx, cy = left + half, top + half
+        draw.rectangle((cx - inset, cy - inset,
+                        cx - inset + width - 1, cy - inset + width - 1),
+                       fill=color)
+        for dx, dy in exits:
+            if dx:
+                edge = left + (scale - 1 if dx > 0 else 0)
+                box = (min(cx, edge), cy - inset,
+                       max(cx, edge), cy - inset + width - 1)
+            else:
+                edge = top + (scale - 1 if dy > 0 else 0)
+                box = (cx - inset, min(cy, edge),
+                       cx - inset + width - 1, max(cy, edge))
+            draw.rectangle(box, fill=color)
+
 def _star(cx, cy, r, inner=0.45):
     """Восемь точек четырёхконечной звезды радиуса r вокруг (cx, cy).
 
@@ -1984,6 +2044,7 @@ def extract_day(path):
         "map_size": w,
         "levels": levels,
         "terrain": res["terrain"],
+        "roads": _road_cells(res),
         # непроходимые клетки из самого сейва (Tile+7, бит 0) — слой препятствий
         "blocked": gm1map.tiles_blocked(res),
         "towns": town_rows,
@@ -2152,10 +2213,10 @@ class Anim:
         """
         return small_scale(s * self.view_factor)
 
-    def _terrain_image(self, lvl, scale=None):
+    def _terrain_image(self, lvl, scale=None, *, roads=True):
         """Террейн уровня, растянутый на `scale` пикселей на клетку.
 
-        Кешируется по (уровень, масштаб, видны ли препятствия): при зуме окно
+        Кешируется по уровню, масштабу, видимости препятствий и дорог. Окно
         просит террейн в масштабе зума каждый раз, а разбор клеток — одна и та
         же работа. Флаг препятствий в ключе потому, что они запекаются в ту же
         картинку (клавиша `o` в окне должна перерисовывать подложку).
@@ -2165,7 +2226,7 @@ class Anim:
         cache = getattr(self, "_terrain", None)
         if cache is None:
             cache = self._terrain = {}
-        key = (lvl, scale, obstacles)
+        key = (lvl, scale, obstacles, roads)
         if key in cache:
             return cache[key]
         w = self.w
@@ -2178,6 +2239,8 @@ class Anim:
         if obstacles:
             img = blocked_overlay(img, self.days[0].get("blocked"), lvl)
         img = img.resize((w * scale, w * scale), Image.NEAREST)
+        if roads:
+            self._draw_level_roads(img, lvl, scale, 0, 0, w, w)
         if len(cache) > 8:                 # зум 1..8 плюс два вида — хватает
             cache.clear()
         cache[key] = img
@@ -2194,10 +2257,17 @@ class Anim:
         целый, а границы вырезки кратны клетке (это проверяет тест «кусок
         карты в масштабе кадра = кадр пиксель в пиксель»).
         """
-        base = self._terrain_image(lvl, 1)
+        base = self._terrain_image(lvl, 1, roads=False)
         x0, y0 = int(x0), int(y0)
         crop = base.crop((x0, y0, x0 + cols, y0 + rows))   # за картой — чёрное
-        return crop.resize((cols * scale, rows * scale), Image.NEAREST)
+        img = crop.resize((cols * scale, rows * scale), Image.NEAREST)
+        self._draw_level_roads(img, lvl, scale, x0, y0, cols, rows)
+        return img
+
+    def _draw_level_roads(self, img, lvl, scale, x0, y0, cols, rows):
+        roads = self.days[0].get("roads")
+        if roads:
+            _draw_roads(img, roads[lvl], scale, x0, y0, cols, rows)
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
