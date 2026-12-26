@@ -606,6 +606,26 @@ def test_corpus(label, folder):
           and bare.constBits()[:len(bare.bits())] != image.constBits()[:len(image.bits())],
           "окно отличается от пустого фона")
 
+    town_modes = []
+    town_images = []
+    for candidate in (h for h in hot if h["kind"] == "town"):
+        p = shape_point(candidate)
+        screen = QPoint(int(player._frame_rect.x() + p.x() * player._factor),
+                        int(player._frame_rect.y() + p.y() * player._factor))
+        if player._hit(screen) is not candidate:
+            continue
+        for _ in gm1gui.sprite_popups.TOWN_SCREENS:
+            QTest.mouseClick(player, Qt.MouseButton.RightButton,
+                             Qt.KeyboardModifier.NoModifier, screen)
+            town_modes.append(player.town_screen)
+            image = player.sprite_image(candidate)
+            if image is not None:
+                town_images.append(bytes(image.bits()))
+        break
+    check("%s: ПКМ по городу листает четыре экрана независимо от героя" % label,
+          town_modes == [1, 2, 3, 0] and len(set(town_images)) == 4
+          and player.hero_mode == hero_modes.MODE_HERO)
+
     # --- ПКМ по герою: рюкзак, книга заклинаний и обратно ----------------
     # Режим — на всю программу: меняется только правой кнопкой по герою и
     # не сбрасывается ни наведением на другого, ни сменой дня.
