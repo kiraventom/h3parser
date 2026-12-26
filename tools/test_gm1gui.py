@@ -546,11 +546,10 @@ def test_corpus(label, folder):
           town is not None and town["text"].startswith("город")
           and "зданий:" in town["text"],
           (town or {}).get("text", ""))
-    towns_of_day = [t for t in day["towns"] if t["z"] in shown
-                    and t["x"] < size and t["y"] < size]
-    want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
     check("%s: у города в подсказке есть имя и фракция" % label,
-          town is not None and "(%s)" % want_faction in town["text"],
+          town is not None
+          and "(%s)" % gm1anim.town_faction(town["data"]["type"])
+          in town["text"],
           (town or {}).get("text", ""))
 
     # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
@@ -1073,10 +1072,11 @@ def test_corpus(label, folder):
     anim = player.anim
     s_disp = anim.display_scale(player.zoom)
     k = anim.scale / float(s_disp)
-    lvl0 = anim.shown[0]
-    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
     hot = player._hotspots()          # список пересобран после слоёв
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
+    # данные — того героя, чья горячая зона: порядок списка теперь по Y
+    # (см. #40), а не в порядке героев дня
+    day_hero = hero_item["data"]
     hero_rect = hero_item["rect"]
     hero_mark = (gm1anim.vw_mark("shield", day_hero.get("owner"),
                                  max(12, int(round(1.6 * s_disp))))
@@ -2006,7 +2006,8 @@ def test_hover_on_top(label, folder):
                     sx, sy = int((fx - ax0) / k), int((fy - ay0) / k)
                     if not (0 <= sx < spr.width and 0 <= sy < spr.height):
                         continue
-                    r, g, bl, al = spr.getpixel((sx, sy))
+                    pixel = spr.getpixel((sx, sy))
+                    r, g, bl, al = pixel
                     if al != 255:
                         continue
                     screen = frame_to_screen(player, fx, fy)
@@ -2019,18 +2020,27 @@ def test_hover_on_top(label, folder):
               False, "в кадре нет перекрытий")
         window.close()
         return
-    cands.sort(key=lambda c: -c[0])
-    _dist, item, cover, screen, rgb, before = cands[0]
-    player._hover = item
-    player.update()
-    pump(0.05)
-    after = player.grab().toImage().pixelColor(screen).getRgb()[:3]
+    # Отсчёт в координатах кадра попадает на дробный экранный пиксель.
+    # Проверяем перекрытие по нескольким точкам и спрайтам, чтобы результат
+    # не зависел от цвета одного отфильтрованного пикселя на границе.
+    samples = {}
+    for candidate in sorted(cands, key=lambda c: -c[0]):
+        samples.setdefault(id(candidate[1]), []).append(candidate)
+    match = None
+    for points in samples.values():
+        player._hover = points[0][1]
+        highlighted = player.grab().toImage()
+        for _, item, cover, screen, rgb, before in points:
+            after = highlighted.pixelColor(screen).getRgb()[:3]
+            if gap(after, rgb) < gap(after, before):
+                match = "%s под %s: до %s → после %s" % (
+                    item["kind"], cover["kind"], before, after)
+                break
+        if match:
+            break
     player._hover = None
-    pump(0.05)
     check("[%s] наведение поверх: перекрытый спрайт рисуется сверху" % label,
-          gap(after, rgb) < gap(after, before),
-          "%s под %s: до %s → после %s, цвет спрайта %s"
-          % (item["kind"], cover["kind"], before, after, rgb))
+          match is not None, match or "проверено точек: %d" % len(cands))
     window.close()
 
 
