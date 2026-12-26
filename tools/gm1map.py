@@ -83,6 +83,7 @@ MONSTER_TILE_DX = -1
 # 16 — сокровищницы HotA/SoD, 25 — утопия драконов (у обоих запись в
 # `tail.creature_banks`), 104 — университет (`tail.universities`), 102 — древо
 # знаний (в битах стейта — чем платить за уровень).
+HERO_OBJECT_TYPE = 34
 BANK_OBJECT_TYPES = (16, 25)
 UNIVERSITY_OBJECT_TYPE = 104
 TREE_OBJECT_TYPE = 102
@@ -324,7 +325,7 @@ def tiles_entrances(res):
 # ---------------------------------------------------------------------------
 # 2. Города: обратный проход от конца секции (у записи переменная длина имени)
 # ---------------------------------------------------------------------------
-def town_forward(raw, start):
+def town_forward(raw, start, map_size):
     """Разбирает запись города в start. Возвращает dict или None.
 
     Раскладка HotA (проверено на 66 сейвах, см. SAVE_FORMAT.md):
@@ -339,7 +340,7 @@ def town_forward(raw, start):
     x, y, z = raw[start + 5], raw[start + 6], raw[start + 7]
     if owner not in (0, 1, 2, 3, 4, 5, 6, 7, 0xFF):
         return None
-    if typ > 11 or x > 200 or y > 200 or z > 1:
+    if typ > 11 or x >= map_size or y >= map_size or z > 1:
         return None
     nlen = u16(raw, start + TOWN_NAME_OFF)
     if not 1 <= nlen <= TOWN_NAME_MAX:
@@ -370,7 +371,7 @@ def town_forward(raw, start):
             "name": name.decode("cp1251", "replace")}
 
 
-def find_towns(raw, lo, heroes_end, slots, min_size=1100, max_size=1300):
+def find_towns(raw, lo, heroes_end, slots, map_size, min_size=1100, max_size=1300):
     """Ищет секцию городов между lo и началом героев.
 
     Счётчик городов (u8) — перед первой записью. Секция валидна, если
@@ -388,7 +389,7 @@ def find_towns(raw, lo, heroes_end, slots, min_size=1100, max_size=1300):
         towns = []
         ok = True
         for _ in range(nt):
-            t = town_forward(raw, pos)
+            t = town_forward(raw, pos, map_size)
             if not t:
                 ok = False
                 break
@@ -537,7 +538,7 @@ def parse_save(path):
     heroes_end = owners_off
 
     # --- города: ищем секцию вперёд (у записи переменная длина имени)
-    found = find_towns(raw, obj_end, heroes_end, slots)
+    found = find_towns(raw, obj_end, heroes_end, slots, size)
     if not found:
         raise Gm1Error("записи городов не найдены")
     num_towns_pos, towns, heroes_start, hero_size = found
@@ -789,6 +790,8 @@ def object_states(res):
     """
     raw = res["raw"]
     count = res["objects"]["count"]
+    heroes = {h["hero_id"]: h for h in res["heroes"]["list"] if h["on_map"]}
+    w = res["map_size"]
     out = {}
     for n, off in enumerate(res["tiles"]["offsets"]):
         if not raw[off + TILE_ACCESS_OFF] & TILE_ACCESS_ENTRANCE:
@@ -796,10 +799,26 @@ def object_states(res):
         oid = u16(raw, off + 12)
         if oid >= count or oid in out:
             continue
-        out[oid] = {"props": u32(raw, off + 14),
-                    "class": u16(raw, off + 8),
-                    "subtype": u16(raw, off + 10),
-                    "tile": n}
+        cls = u16(raw, off + 8)
+        subtype = u16(raw, off + 10)
+        props = u32(raw, off + 14)
+        if cls == HERO_OBJECT_TYPE:
+            # На занятом входе Tile+14 хранит ID героя. Игра переносит
+            # состояние объекта под ним в запись героя до его ухода.
+            tpl = res["objects"]["list"][oid]["def"]
+            if res["templates"]["types"][tpl] != HERO_OBJECT_TYPE:
+                hero = heroes.get(props)
+                if not hero or hero["x"] + w * (hero["y"] + w * hero["z"]) != n:
+                    continue
+                start = hero["offset"]
+                fields = gm1props.HERO_FIELDS
+                cls = u32(raw, start + fields["object_type_under"])
+                if (not raw[start + fields["object_below"]]
+                        or cls != res["templates"]["types"][tpl]):
+                    continue
+                props = u32(raw, start + fields["object_below_setup"])
+                subtype = res["templates"]["subtypes"][tpl]
+        out[oid] = {"props": props, "class": cls, "subtype": subtype, "tile": n}
     return out
 
 

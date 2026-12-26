@@ -2,7 +2,7 @@
  "anchor": "bottom-center",
  "cell_height": 137,
  "cell_width": 160,
- "count": 77,
+ "count": 78,
  "dwellings": {
   "avg2ela": 0,
   "avg2ele": 1,
@@ -66,6 +66,7 @@
   "avgswor0": 51,
   "avgtitn0": 73,
   "avgtree0": 52,
+  "avgtrll": 77,
   "avgunic0": 53,
   "avgwatr0": 54,
   "avgwght0": 55,

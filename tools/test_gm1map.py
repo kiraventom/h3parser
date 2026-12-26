@@ -1034,6 +1034,22 @@ def run_gm2():
           "" if bad else "максимум видимости %d (> 31 — прежний порог)" % vis_max)
 
 
+def run_large_map_town():
+    """На карте 216×216 город при X=204 валиден (#50)."""
+    result = gm1map.parse_save(os.path.join(REPO, "examples", "saves", "new", "111.GM1"))
+    town = result["towns"]["list"][0]
+    start = town["offset"]
+    raw = bytearray(result["raw"][start:start + town["size"]])
+    raw[5] = 204
+    raw[6] = 215
+    parsed = gm1map.town_forward(raw, 0, map_size=216)
+    check("20. город на карте 216×216", parsed is not None
+          and (parsed["x"], parsed["y"]) == (204, 215))
+    raw[6] = 216
+    check("20b. город за границей карты отклоняется",
+          gm1map.town_forward(raw, 0, map_size=216) is None)
+
+
 def _save_code_from_name(stem):
     """Ожидаемая дата из имени файла — то же правило, что gm1anim.save_code()."""
     if len(stem) not in (3, 4) or not stem.isdigit():
@@ -1044,7 +1060,27 @@ def _save_code_from_name(stem):
     return month, week, day
 
 
+def test_occupied_utopia():
+    # 312.GM2: на разграбленной утопии стоит герой 115. Его ID как
+    # Tile+14 указывал бы на банк №0 с совершенно другой охраной.
+    raw = bytearray(48)
+    raw[gm1map.TILE_ACCESS_OFF] = gm1map.TILE_ACCESS_ENTRANCE
+    struct.pack_into("<HHHI", raw, 8, 34, 0, 0, 115)
+    struct.pack_into("<IBI", raw, 22 + 11, 25, 1, 0xFE06A07F)
+    hero = dict(hero_id=115, on_map=True, offset=22, x=77, y=55, z=0)
+    res = {"raw": raw, "map_size": 144, "heroes": {"list": [hero]},
+           "tiles": {"offsets": [0]},
+           "objects": {"count": 1, "list": [{"def": 0}]},
+           "templates": {"types": [25], "subtypes": [0]}}
+    check("чужой герой не даёт ложный индекс банка", not gm1map.object_states(res))
+    hero.update(x=0, y=0)
+    state = gm1map.object_states(res)[0]
+    check("разграбленная утопия под героем", state["class"] == 25
+          and state["props"] == 0xFE06A07F)
+
+
 def main(argv):
+    test_occupied_utopia()
     tags = [a for a in argv[1:] if not a.startswith("-")] or ["old", "new"]
     for tag in tags:
         if tag not in CORPUS:
@@ -1058,6 +1094,7 @@ def main(argv):
     run_wide_mask()
     print()
     run_gm2()
+    run_large_map_town()
     print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
