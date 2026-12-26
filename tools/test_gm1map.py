@@ -1034,6 +1034,22 @@ def run_gm2():
           "" if bad else "максимум видимости %d (> 31 — прежний порог)" % vis_max)
 
 
+def run_large_map_town():
+    """На карте 216×216 город при X=204 валиден (#50)."""
+    result = gm1map.parse_save(os.path.join(REPO, "examples", "saves", "new", "111.GM1"))
+    town = result["towns"]["list"][0]
+    start = town["offset"]
+    raw = bytearray(result["raw"][start:start + town["size"]])
+    raw[5] = 204
+    raw[6] = 215
+    parsed = gm1map.town_forward(raw, 0, map_size=216)
+    check("20. город на карте 216×216", parsed is not None
+          and (parsed["x"], parsed["y"]) == (204, 215))
+    raw[6] = 216
+    check("20b. город за границей карты отклоняется",
+          gm1map.town_forward(raw, 0, map_size=216) is None)
+
+
 def _save_code_from_name(stem):
     """Ожидаемая дата из имени файла — то же правило, что gm1anim.save_code()."""
     if len(stem) not in (3, 4) or not stem.isdigit():
@@ -1058,6 +1074,7 @@ def main(argv):
     run_wide_mask()
     print()
     run_gm2()
+    run_large_map_town()
     print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))
