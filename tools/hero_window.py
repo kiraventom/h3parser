@@ -21,7 +21,7 @@
   * надетые артефакты по своим местам на кукле (шлем, плащ, амулет,
     оружие, щит, доспех, два кольца, сапоги, четыре misc-слота и `misc5`),
     машины (баллиста, телега, палатка, катапульта) и книга заклинаний —
-    у книги бейдж с числом выученных заклинаний;
+    у книги бейдж с числом доступных заклинаний;
   * рюкзак — в ряду под куклой (пять видимых слотов, дальше «+N»);
   * армия — семь стеков в нижней полосе, портрет + количество.
 
@@ -332,7 +332,7 @@ def hero_window(hero, spells_total=None, prev=None):
         if slot_no == 17 and icon is not None:
             total = spells_total
             if total is None:
-                total = len(hero.get("spells") or [])
+                total = len(hero.get("spellbook_ids", hero.get("spells")) or [])
             if total:
                 _badge(canvas, draw, (pos[0] + CELL - 14, pos[1] + CELL - 15),
                        str(total))

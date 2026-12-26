@@ -1787,6 +1787,7 @@ def extract_day(path):
                              if 1 <= s["level"] <= 3 else "?")}
                   for s in h["skills"]]
         spells = [spell_name(sid) for sid in h["spells_learned"]]
+        spellbook = sorted(set(h["spells_learned"]) | set(h["spells_available"]))
         heroes.append({"slot": h["slot"], "hero_id": h["hero_id"],
                        "owner": h["owner"], "x": h["x"], "y": h["y"],
                        "z": h["z"], "level": h["level"], "army": army,
@@ -1795,7 +1796,7 @@ def extract_day(path):
                        "artifacts": worn, "backpack": backpack,
                        "machines": machines,
                        "artifacts_total": len(worn) + len(backpack),
-                       "skills": skills, "spells": spells,
+                       "skills": skills, "spells": spells, "spellbook_ids": spellbook,
                        "prim": prim, "power": sum(prim),
                        "experience": h.get("experience"),
                        "mana": h.get("spell_points"),

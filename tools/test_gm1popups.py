@@ -591,6 +591,20 @@ def main():
             "spells": ["Magic Arrow", "Ice Bolt", "Fireball", "Bless"],
             "backpack": [{"artifact": 36, "sub": -1, "name": "Helm"}],
             "artifacts": [], "army_stacks": []}
+    day = gm1anim.extract_day(os.path.join(HERE, "..", "examples", "saves",
+                                           "new", "225.GM1"))
+    by_slot = {item["slot"]: item for item in day["heroes"]}
+    haart = by_slot[4]  # надеты свитки Frenzy и уже выученного Shield
+    ivor = by_slot[21]  # надет Tome of Air
+    haart_spells = [row["name"] for row in hero_modes.spell_rows(haart)]
+    ivor_spells = {row["name"] for row in hero_modes.spell_rows(ivor)}
+    check("книга: заклинание с надетого свитка без дубля выученного",
+          "Frenzy" not in haart["spells"] and "Frenzy" in haart_spells
+          and haart_spells.count("Shield") == 1, str(haart_spells))
+    check("книга: заклинания из надетого тома магии",
+          "Chain Lightning" not in ivor["spells"]
+          and {"Chain Lightning", "Dimension Door"} <= ivor_spells,
+          str(sorted(ivor_spells)))
     book = hero_modes.spellbook_image(hero)
     check("книга заклинаний: обрезка до страниц и увеличение в 1.5",
           book is not None and book.size == hero_modes.book_size()
