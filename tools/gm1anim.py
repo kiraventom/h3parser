@@ -100,6 +100,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
+from h3parser.i18n import add_language, configure, tr  # noqa: E402
 import gm1map                                                   # noqa: E402
 import gm1props                                                 # noqa: E402
 import gm1timeline                                              # noqa: E402
@@ -315,7 +317,7 @@ def parse_layers(text):
               if s.strip() and s.strip() != "none"}
     unknown = layers - set(SHOW_LAYERS)
     if unknown:
-        raise ValueError("неизвестный слой: %s (есть %s, none)"
+        raise ValueError(tr("неизвестный слой: %s (есть %s, none)")
                          % (", ".join(sorted(unknown)), ", ".join(SHOW_LAYERS)))
     return layers
 
@@ -336,9 +338,6 @@ BUILDING_NAMES = {
     26: "грааль", 27: "доп. ратуша", 28: "доп. городская ратуша",
     29: "доп. капитолий",
 }
-for _level in range(1, 8):
-    BUILDING_NAMES[29 + _level] = "жилище %d ур." % _level
-    BUILDING_NAMES[36 + _level] = "жилище %d ур. (улучш.)" % _level
 
 
 def creature_table():
@@ -1382,14 +1381,14 @@ def artifact_name(aid, sub=-1):
 
 
 def building_name(bid):
-    return BUILDING_NAMES.get(bid, "здание %d" % bid)
+    if 30 <= bid <= 43:
+        label = "жилище %d ур." if bid < 37 else "жилище %d ур. (улучш.)"
+        return tr(label) % ((bid - 30) % 7 + 1)
+    return tr(BUILDING_NAMES[bid]) if bid in BUILDING_NAMES else tr("здание %d") % bid
 
 
 def power_model():
     """Модуль модели силы (`h3parser.power`) с путём к корню репозитория."""
-    root = os.path.dirname(HERE)
-    if root not in sys.path:
-        sys.path.insert(0, root)
     import h3parser.power as power
     return power
 
@@ -1743,7 +1742,7 @@ def _object_contents(type_id, subtype, state, bank_records, uni_records):
     if type_id == TREE_OBJECT_TYPE:
         cost = (props >> STATE_INDEX_SHIFT) & TREE_COST_MASK
         return {"tree_cost_code": cost,
-                "tree_cost": TREE_COSTS.get(cost, "?")}
+                "tree_cost": tr(TREE_COSTS.get(cost, "?"))}
     return {}
 
 
@@ -1775,7 +1774,7 @@ def extract_day(path):
         # машины и книга заклинаний (слоты 13–17): артефактами не считаются,
         # но в окне героя у них свои места — рисуем их в нижнем ряду куклы
         machines = [{"slot": a["slot"],
-                     "slot_name": MACHINE_SLOTS.get(a["slot"], "машина"),
+                     "slot_name": MACHINE_SLOTS.get(a["slot"], tr("машина")),
                      "artifact": a["artifact"], "sub": a["sub"],
                      "name": artifact_name(a["artifact"], a["sub"])}
                     for a in h["artifacts"] if a["slot"] in MACHINE_SLOTS]
@@ -1958,7 +1957,7 @@ def extract_day(path):
                 # клетки количество не хранит — размер неизвестен
                 count = 0
             cid = sub if sub < 0x80000000 else -1
-            name = creature_name(cid) if cid >= 0 else "случайные монстры"
+            name = creature_name(cid) if cid >= 0 else tr("случайные монстры")
             level = MONSTER_LEVELS[typ] or creature_level(cid)
             # клетка отряда: в списке объектов x записан на клетку правее
             # настоящей (gm1map.object_tile, SAVE_FORMAT.md §6.1) — рисовать
@@ -2794,8 +2793,8 @@ class Anim:
 
         if not label:
             return
-        title = ("уровень 0 (поверхность)" if lvl == 0
-                 else "уровень 1 (подземелье)") if len(self.shown) > 1 else "карта"
+        title = (tr("уровень 0 (поверхность)") if lvl == 0
+                 else tr("уровень 1 (подземелье)")) if len(self.shown) > 1 else tr("карта")
         # подпись — в шапке над своей колонкой, чтобы не закрывать карту
         draw.text((ox + 8, oy - self.font.size - 6), title,
                   fill=DIM_TEXT, font=self.font)
@@ -2921,7 +2920,7 @@ class Anim:
             chosen = (mode, size, icon, texts)
         mode, size, icon, texts = chosen
         font = _font(size)
-        draw.text((x0, cur_y), "ресурсы по цветам:", fill=DIM_TEXT,
+        draw.text((x0, cur_y), tr("ресурсы по цветам:"), fill=DIM_TEXT,
                   font=_font(max(12, size)))
         cur_y += max(12, size) + 3
 
@@ -2951,10 +2950,10 @@ class Anim:
         width = self.width - self.map_w - 16
         cur_y = self.header_h + 4
         m, wk, d = scene["date"]
-        draw.text((x0, cur_y), "Месяц %d, неделя %d, день %d" % (m, wk, d),
+        draw.text((x0, cur_y), tr("Месяц %d, неделя %d, день %d") % (m, wk, d),
                   fill=TEXT, font=self.font_big)
         cur_y += self.font_big.size + 4
-        draw.text((x0, cur_y), "ход %d · %s%s"
+        draw.text((x0, cur_y), tr("ход %d · %s%s")
                   % (scene["turn"], scene["stem"], scene.get("suffix", ".GM1")),
                   fill=DIM_TEXT, font=self.font)
         cur_y += self.font.size + 8
@@ -2964,11 +2963,11 @@ class Anim:
         # история — дни до текущего + сцена дня: на промежуточном кадре её
         # последняя точка едет по прямой к значениям нового дня
         hist = self.days[:day_no] + [scene]
-        charts = (("золото по игрокам", "gold", "gold_per"),
-                  ("городов у игрока", "towns", "towns_per"),
-                  ("сила армии (AI value, с гарнизонами)", "strength",
+        charts = ((tr("золото по игрокам"), "gold", "gold_per"),
+                  (tr("городов у игрока"), "towns", "towns_per"),
+                  (tr("сила армии (AI value, с гарнизонами)"), "strength",
                    "army_power_per"),
-                  ("мощь героев (сумма A+D+P+K)", "power", "power_per"))
+                  (tr("мощь героев (сумма A+D+P+K)"), "power", "power_per"))
         # + подпись графика: она рисуется НАД его рамкой, иначе на низкой
         # карте наезжает на счётчики игроков
         label_h = self.font_small.size + 3
@@ -3045,9 +3044,9 @@ class Anim:
         draw.rectangle([0, 0, self.width, self.header_h - 1], fill=PANEL_BG)
         draw.text((8, 4), self.title, fill=TEXT, font=self.font_big)
         draw.text((self.map_w + 8, self.header_h - self.font_small.size - 6),
-                  "%d клеток · %s"
+                  tr("%d клеток · %s")
                   % (scene["map_size"] ** 2 * scene["levels"],
-                     "2 уровня" if scene["levels"] == 2 else "1 уровень"),
+                     tr("2 уровня") if scene["levels"] == 2 else tr("1 уровень")),
                   fill=DIM_TEXT, font=self.font_small)
         for i, lvl in enumerate(self.shown):
             self._draw_map(img, scene, lvl, i * self.w * self.scale, day_no)
@@ -3083,7 +3082,7 @@ class Anim:
             img.save(p, optimize=False)
             paths.append(p)
             if verbose and (i % 10 == 0 or i == len(positions) - 1):
-                print("кадр %d/%d %s" % (i + 1, len(positions),
+                print(tr("кадр %d/%d %s") % (i + 1, len(positions),
                                          os.path.basename(p)), flush=True)
         if out_path:
             _encode(png_dir, out_path, self.fps)
@@ -3188,7 +3187,7 @@ def _font(size, weight="regular"):
 def _encode(png_dir, out_path, fps):
     """PNG-кадры -> mp4 (yuv420p, чтобы открывалось везде)."""
     if not VIDEO_ENABLED:
-        raise RuntimeError("сборка видео выключена (gm1anim.VIDEO_ENABLED)")
+        raise RuntimeError(tr("сборка видео выключена (gm1anim.VIDEO_ENABLED)"))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     cmd = ["ffmpeg", "-y", "-loglevel", "error",
            "-framerate", str(fps), "-i", os.path.join(png_dir, "frame_%04d.png"),
@@ -3204,38 +3203,40 @@ def _encode(png_dir, out_path, fps):
 # 3. CLI
 # ---------------------------------------------------------------------------
 def main(argv=None):
+    configure(argv)
     ap = argparse.ArgumentParser(
-        description="Таймлапс партии по сейвам .GM1/.GM2 (поверх tools/gm1map.py)")
+        description=tr("Таймлапс партии по сейвам .GM1/.GM2 (поверх tools/gm1map.py)"))
+    add_language(ap)
     ap.add_argument("saves_dir")
-    ap.add_argument("--out", help="mp4 (если не указан — только кадры); "
-                                    "сейчас выключено — см. VIDEO_ENABLED")
+    ap.add_argument("--out", help=tr("mp4 (если не указан — только кадры); "
+                                    "сейчас выключено — см. VIDEO_ENABLED"))
     ap.add_argument("--fps", type=int, default=6)
     ap.add_argument("--scale", type=int, default=None,
-                    help="пикселей на клетку (по умолчанию из --preset)")
+                    help=tr("пикселей на клетку (по умолчанию из --preset)"))
     ap.add_argument("--level", default="both", choices=["0", "1", "both"])
     ap.add_argument("--player", default=None, metavar="all|0..7",
-                    help="оставлен для совместимости и ни на что не влияет: "
-                         "тумана войны в кадре больше нет")
+                    help=tr("оставлен для совместимости и ни на что не влияет: "
+                         "тумана войны в кадре больше нет"))
     ap.add_argument("--from", dest="from_", type=int, default=None,
-                    help="первый сейв по номеру имени (111 = месяц 1, "
-                         "неделя 1, день 1)")
+                    help=tr("первый сейв по номеру имени (111 = месяц 1, "
+                         "неделя 1, день 1)"))
     ap.add_argument("--to", dest="to_", type=int, default=None,
-                    help="последний сейв по номеру имени")
-    ap.add_argument("--frames", metavar="DIR", help="сохранить PNG-кадры")
+                    help=tr("последний сейв по номеру имени"))
+    ap.add_argument("--frames", metavar="DIR", help=tr("сохранить PNG-кадры"))
     ap.add_argument("--frames-per-day", type=int, default=1, metavar="N",
-                    help="кадров на день: больше 1 — плавное движение героев "
-                         "внутри дня (по умолчанию 1 кадр = итог дня)")
+                    help=tr("кадров на день: больше 1 — плавное движение героев "
+                         "внутри дня (по умолчанию 1 кадр = итог дня)"))
     ap.add_argument("--speed", type=float, default=gm1timeline.SPEED_DEFAULT,
-                    help="клеток в секунду при движении героя (по умолчанию "
-                         "%.0f)" % gm1timeline.SPEED_DEFAULT)
+                    help=tr("клеток в секунду при движении героя (по умолчанию "
+                         "%.0f)") % gm1timeline.SPEED_DEFAULT)
     ap.add_argument("--hold", type=float, default=gm1timeline.HOLD_SEC,
-                    help="пауза на итоговом кадре дня, секунд")
+                    help=tr("пауза на итоговом кадре дня, секунд"))
     ap.add_argument("--preset", default=None, choices=["1080p", "720p"])
     ap.add_argument("--title", default=None)
     ap.add_argument("--show", default=",".join(LAYERS_DEFAULT),
-                    help="слои карты через запятую: obstacles (непроходимые "
+                    help=tr("слои карты через запятую: obstacles (непроходимые "
                          "клетки), artifacts, monsters (отряды), objects "
-                         "(сокровищницы и качалки); none — выключить всё")
+                         "(сокровищницы и качалки); none — выключить всё"))
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
     try:
@@ -3244,14 +3245,14 @@ def main(argv=None):
         ap.error(str(exc))
 
     if args.out and not VIDEO_ENABLED:
-        print("сборка видео выключена (VIDEO_ENABLED = False): пока смотрим "
+        print(tr("сборка видео выключена (VIDEO_ENABLED = False): пока смотрим "
               "«по дням» в окне-плеере (h/l). Кадры PNG собираются через "
-              "--frames.", file=sys.stderr)
+              "--frames."), file=sys.stderr)
         return 2
 
     saves = list_saves(args.saves_dir, args.from_, args.to_)
     if len(saves) < 2:
-        print("нужно хотя бы два сейва, найдено %d" % len(saves),
+        print(tr("нужно хотя бы два сейва, найдено %d") % len(saves),
               file=sys.stderr)
         return 2
     days = [extract_day(p) for p in saves]
@@ -3273,14 +3274,14 @@ def main(argv=None):
     frames = len(anim.positions(args.frames_per_day))
     seconds = frames / float(args.fps)
     if not args.quiet:
-        print("сейвов: %d, карта %dx%d, уровней %d (показаны %s), масштаб %d, "
-              "кадр %dx%d, кадров %d → %.1f c при %d fps"
+        print(tr("сейвов: %d, карта %dx%d, уровней %d (показаны %s), масштаб %d, "
+              "кадр %dx%d, кадров %d → %.1f c при %d fps")
               % (len(days), w, w, days[0]["levels"], anim.shown, scale,
                  anim.width, anim.height, frames, seconds, args.fps))
     anim.render(args.out, args.frames, verbose=not args.quiet,
                 frames_per_day=args.frames_per_day)
     if args.out and not args.quiet:
-        print("ролик: %s (%.1f c)" % (args.out, seconds))
+        print(tr("ролик: %s (%.1f c)") % (args.out, seconds))
     return 0
 
 

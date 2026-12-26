@@ -10,7 +10,7 @@
   1. `list_saves`: только имена «месяц-неделя-день», порядок по дню, `*.gm1`
      в любом регистре, посторонние имена (копии, `AutoSave`) отсеиваются;
   2. папка из аргумента реально загружается, дни идут по номеру хода;
-  3. пустое окно — одна кнопка `Import folder`; после загрузки — холст и
+  3. пустое окно — одна кнопка `Открыть папку`; после загрузки — холст и
      нижняя полоса;
   4. кадр нужного размера и меняется от дня к дню;
   5. геометрия окна совпадает с `gm1anim.Anim` (иначе хит-карта «съедет»);
@@ -54,6 +54,7 @@ sys.path.insert(0, HERE)
 
 from PIL import ImageChops                                        # noqa: E402
 import gm1anim                                                       # noqa: E402
+from h3parser import i18n as player_i18n  # noqa: E402
 import gm1gui                                                        # noqa: E402
 import hero_modes                                                    # noqa: E402
 import gm1map                                                        # noqa: E402
@@ -151,6 +152,31 @@ def test_list_saves():
           and gm1anim.save_code("1311") is None)  # 13 месяцев не бывает
 
 
+def test_languages():
+    town = {"name": "Огонь", "type": 0}
+    obj = {"def": "avsutop0", "name": "утопия драконов",
+           "name_en": "Dragon Utopia", "bank": {"cleared": True}}
+    try:
+        player_i18n.configure(["--lang", "en"])
+        window = gm1gui.MainWindow()
+        check("EN: окно, подсказки, справка и подписи объектов",
+              window.empty.button.text() == "Import folder"
+              and "previous day" in gm1gui.hints_text()
+              and "save folder" in gm1gui.build_parser().format_help()
+              and gm1gui.object_popup(obj).text == "Dragon Utopia · cleared"
+              and gm1gui.sprite_popups.town_title(town) == "Огонь (Castle)"
+              and gm1gui.owner_name(0) == "Red"
+              and gm1anim.building_name(30) == "Level 1 dwelling")
+        window.close()
+    finally:
+        player_i18n.configure([])
+    check("RU: язык по умолчанию, сохранены имена и ключи данных",
+          gm1gui.sprite_popups.town_title(town) == "Огонь (Замок)"
+          and gm1gui.owner_name(0) == "Красный"
+          and player_i18n.game_name("Spell Scroll: Haste") == "Свиток заклинания: Ускорение"
+          and gm1anim.creature_name(0) == "Pikeman")
+
+
 def test_empty_window():
     window = gm1gui.MainWindow()
     window.show()
@@ -159,8 +185,8 @@ def test_empty_window():
     labels = [b.text() for b in buttons]
     check("пустое окно: показано пустое состояние, а не холст",
           window.stack.currentWidget() is window.empty, )
-    check("пустое окно: ровно одна кнопка и она Import folder",
-          labels == ["Import folder"], str(labels))
+    check("пустое окно: ровно одна кнопка и она Открыть папку",
+          labels == ["Открыть папку"], str(labels))
     check("пустое окно: нижняя полоса скрыта до загрузки", not window.bar.isVisible())
 
     # кнопка ведёт в системный выбор папки: подменяем диалог и проверяем,
@@ -173,10 +199,10 @@ def test_empty_window():
         loaded = wait_for(lambda: window.player.anim is not None)
     finally:
         gm1gui.QFileDialog.getExistingDirectory = original
-    check("пустое окно: Import folder грузит выбранную папку",
+    check("пустое окно: Открыть папку грузит выбранную папку",
           loaded and len(window.player.days) == len(gm1gui.list_saves(folder)),
           "дней %d" % len(window.player.days))
-    check("пустое окно: после Import folder показан холст",
+    check("пустое окно: после Открыть папку показан холст",
           window.stack.currentWidget() is window.player and window.bar.isVisible())
     window.close()
 
@@ -539,7 +565,7 @@ def test_corpus(label, folder):
     mine = hover("mine")
     check("%s: у шахты в подсказке ресурс" % label,
           mine is not None and mine["text"].startswith("шахта:")
-          and any(r in mine["text"] for r in gm1anim.MINE_RESOURCES.values()),
+          and any(player_i18n.game_name(r) in mine["text"] for r in gm1anim.MINE_RESOURCES.values()),
           (mine or {}).get("text", ""))
     town = hover("town")
     check("%s: у города в подсказке число зданий" % label,
@@ -550,7 +576,7 @@ def test_corpus(label, folder):
                     and t["x"] < size and t["y"] < size]
     want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
     check("%s: у города в подсказке есть имя и фракция" % label,
-          town is not None and "(%s)" % want_faction in town["text"],
+          town is not None and "(%s)" % player_i18n.game_name(want_faction) in town["text"],
           (town or {}).get("text", ""))
 
     # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
@@ -1382,11 +1408,11 @@ def test_popup_diff():
           [piece[1] for piece in items[0]] == [gone, None],
           str(items[0]))
     check("подсказки: добавленный отряд — зелёным целиком",
-          colored(items, add) == ["4 Griffin"], str(colored(items, add)))
+          colored(items, add) == ["4 Грифон"], str(colored(items, add)))
     check("подсказки: исчезнувший отряд красный и зачёркнутый",
-          struck(items) == ["10 Archer"], str(struck(items)))
+          struck(items) == ["10 Лучник"], str(struck(items)))
     check("подсказки: исчезнувший отряд тоже красный",
-          colored(items, gone) == ["12", "10 Archer"], str(colored(items, gone)))
+          colored(items, gone) == ["12", "10 Лучник"], str(colored(items, gone)))
     check("подсказки: без прошлого дня цветов нет",
           all(piece[1] is None and not piece[2]
               for item in gm1gui.stack_items(now, None) for piece in item))
@@ -1397,14 +1423,14 @@ def test_popup_diff():
         [{"name": "Pathfinding", "level": "Advanced"},
          {"name": "Wisdom", "level": "Basic"}])
     check("подсказки: навык вырос в уровне — зелёным, пропавший — красным",
-          colored(skills, add) == ["Pathfinding (Expert)",
-                                   "Logistics (Basic)"]
-          and colored(skills, gone) == ["Wisdom (Basic)"],
+          colored(skills, add) == ["Поиск пути (экспертный)",
+                                   "Логистика (базовый)"]
+          and colored(skills, gone) == ["Мудрость (базовый)"],
           "%s / %s" % (colored(skills, add), colored(skills, gone)))
     skills = gm1gui.skill_items([{"name": "Pathfinding", "level": "Basic"}],
                                 [{"name": "Pathfinding", "level": "Expert"}])
     check("подсказки: упавший уровень навыка — красным",
-          colored(skills, gone) == ["Pathfinding (Basic)"],
+          colored(skills, gone) == ["Поиск пути (базовый)"],
           str(colored(skills, gone)))
 
     arts = gm1gui.artifact_items([{"slot_name": "шлем", "name": "A"}],
@@ -1415,8 +1441,8 @@ def test_popup_diff():
           "%s / %s" % (colored(arts, add), colored(arts, gone)))
     spells = gm1gui.spell_items(["Haste", "Slow"], ["Haste", "Bless"])
     check("подсказки: новое заклинание зелёным, пропавшее красным",
-          colored(spells, add) == ["Slow"]
-          and colored(spells, gone) == ["Bless"],
+          colored(spells, add) == ["Замедление"]
+          and colored(spells, gone) == ["Благословение"],
           "%s / %s" % (colored(spells, add), colored(spells, gone)))
 
     stats = gm1gui.stat_segments([2, 3, 1, 2], [2, 2, 1, 3])
@@ -1468,7 +1494,7 @@ def test_popup_diff():
     popup = gm1gui.object_popup(bank)
     check("подсказки: у сокровищницы уровень, охрана и награда",
           popup.text.startswith("сокровищница: кладовые медуз · уровень 2")
-          and "6 Medusa" in popup.text
+          and "6 Медуза" in popup.text
           and "сила 5040" in popup.text
           and "6 серы" in popup.text and "3000 золота" in popup.text,
           popup.text)
@@ -1484,7 +1510,7 @@ def test_popup_diff():
     popup = gm1gui.object_popup(utopia)
     check("подсказки: у утопии драконов видно её артефакты",
           "уровень 3" in popup.text
-          and "артефакты: Titan's Gladius, Tome of Water" in popup.text,
+          and "артефакты: Гладиус титана, Книга магии воды" in popup.text,
           popup.text)
 
     # У разграбленного банка охраны в сейве нет — уровень берётся из прошлого дня
@@ -1511,8 +1537,8 @@ def test_popup_diff():
                       {"id": 0, "name": "Pathfinding"}]}
     popup = gm1gui.object_popup(uni)
     check("подсказки: у университета видно его навыки",
-          popup.text.startswith("университет\nнавыки: Earth Magic, Archery, ")
-          and "Air Magic, Pathfinding" in popup.text,
+          popup.text.startswith("университет\nнавыки: Магия земли, Стрельба, ")
+          and "Магия воздуха, Поиск пути" in popup.text,
           popup.text)
 
     tree = {"kind": "booster", "name": "древо знаний", "def": "avxtrek0",
@@ -1527,7 +1553,7 @@ def test_popup_diff():
              "owner": 255, "available": 2}
     popup = gm1gui.dwelling_popup(dwell)
     check("подсказки: у жилища видно, сколько существ доступно для найма",
-          popup.text == "жилище: Stone Golem (уровень 3) · владелец: "
+          popup.text == "жилище: Каменный голем (уровень 3) · владелец: "
           "нейтральный\nдоступно для найма: 2", popup.text)
     popup = gm1gui.dwelling_popup({"creature_name": "Stone Golem",
                                    "creature_level": 3, "owner": 0,
@@ -1861,6 +1887,7 @@ def main():
     test_fonts()
     test_data_rules()
     test_cli()
+    test_languages()
     test_empty_window()
     test_autoplay()
     test_errors()

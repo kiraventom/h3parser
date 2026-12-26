@@ -1,5 +1,7 @@
 """События между соседними днями: города, герои, артефакты, навыки, заклинания."""
 
+from .i18n import game_name, tr
+
 SKILL_ORDER = ["Basic", "Advanced", "Expert"]
 
 
@@ -32,7 +34,7 @@ def diff(prev, cur):
         before = prev_players.get(color)
         if before is None:
             events.append(dict(day=label, color=color, kind="player_seen",
-                               text="игрок впервые появился в сейвах"))
+                               text=tr("игрок впервые появился в сейвах")))
             continue
 
         # города
@@ -42,22 +44,23 @@ def diff(prev, cur):
         for key in sorted(gained):
             t = new_towns[key]
             events.append(dict(day=label, color=color, kind="town_gained",
-                               text=f"взят город {t.get('type_ru') or t['type_name']} ({key[0]},{key[1]})"))
+                               town=game_name(t["type_name"]),
+                               text=tr("взят город {} ({},{})").format(game_name(t['type_name']), key[0], key[1])))
         for key in sorted(lost):
             t = old_towns[key]
             events.append(dict(day=label, color=color, kind="town_lost",
-                               text=f"потерян город {t.get('type_ru') or t['type_name']} ({key[0]},{key[1]})"))
+                               text=tr("потерян город {} ({},{})").format(game_name(t['type_name']), key[0], key[1])))
 
         # герои
         old_heroes, new_heroes = _hero_index(before), _hero_index(player)
         for idx in old_heroes.keys() - new_heroes.keys():
             h = old_heroes[idx]
             events.append(dict(day=label, color=color, kind="hero_lost",
-                               text=f"герой исчез (был {h['level']} ур., армия {h['army_ai']})"))
+                               text=tr("герой исчез (был {} ур., армия {})").format(h['level'], h['army_ai'])))
         for idx in new_heroes.keys() - old_heroes.keys():
             h = new_heroes[idx]
             events.append(dict(day=label, color=color, kind="hero_new",
-                               text=f"новый герой {h['level']} ур."))
+                               text=tr("новый герой {} ур.").format(h['level'])))
 
         # уровни, навыки, заклинания, артефакты (по общему списку героев)
         for idx, hero in new_heroes.items():
@@ -66,31 +69,32 @@ def diff(prev, cur):
                 continue
             if (hero["level"] or 0) > (old["level"] or 0):
                 events.append(dict(day=label, color=color, kind="level_up",
-                                   text=f"уровень {old['level']} → {hero['level']}"))
+                                   text=tr("уровень {} → {}").format(old['level'], hero['level'])))
             for skill, lvl in hero["skills"].items():
                 was = old["skills"].get(skill)
                 if was != lvl:
                     if was is None:
                         events.append(dict(day=label, color=color, kind="skill_new",
-                                           text=f"навык {skill} = {lvl}"))
+                                           text=tr("навык {} = {}").format(game_name(skill), game_name(lvl))))
                     else:
                         events.append(dict(day=label, color=color, kind="skill_up",
-                                           text=f"навык {skill}: {was} → {lvl}"))
+                                           text=tr("навык {}: {} → {}").format(game_name(skill), game_name(was), game_name(lvl))))
             for spell in set(hero["spells"]) - set(old["spells"]):
                 events.append(dict(day=label, color=color, kind="spell_new",
-                                   text=f"заклинание {spell}"))
+                                   text=tr("заклинание {}").format(game_name(spell))))
             gained_art = _effects(hero) - _effects(old)
             lost_art = _effects(old) - _effects(hero)
             if gained_art:
                 events.append(dict(day=label, color=color, kind="artifact_gained",
-                                   text="получено: " + ", ".join(sorted(gained_art))))
+                                   artifacts=sorted(gained_art),
+                                   text=tr("получено: ") + ", ".join(map(game_name, sorted(gained_art)))))
             if lost_art:
                 events.append(dict(day=label, color=color, kind="artifact_lost",
-                                   text="убрано: " + ", ".join(sorted(lost_art))))
+                                   text=tr("убрано: ") + ", ".join(map(game_name, sorted(lost_art)))))
 
     for color in prev_players.keys() - cur_players.keys():
         events.append(dict(day=label, color=color, kind="player_gone",
-                           text="игрок выбыл (нет в сейве)"))
+                           text=tr("игрок выбыл (нет в сейве)")))
 
     return events
 
