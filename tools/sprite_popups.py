@@ -127,7 +127,7 @@ def object_title(obj):
     kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
     name = (obj.get("name") or obj.get("bank_type") or obj.get("name_en")
             or obj.get("def") or "?")
-    if obj.get("def") in SELF_NAMED_OBJECTS:
+    if obj.get("kind") == "portal" or obj.get("def") in SELF_NAMED_OBJECTS:
         return name
     return "%s: %s" % (kind, name)
 
