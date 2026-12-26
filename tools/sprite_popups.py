@@ -699,6 +699,8 @@ def _artifact_effect_icons(effect):
             icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, None))
     if effect.get("spells") or effect.get("immunity"):
         spell_ids = {name: sid for sid, name in gm1anim._json_table("spells.json").items()}
+        # Особое заклинание отсутствует в списке обычной книги, но есть в атласе.
+        spell_ids["Titan's Lightning Bolt"] = 57
         for kind in ("spells", "immunity"):
             for name in effect.get(kind, ()):
                 icon = hero_modes.spell_icon(spell_ids.get(name), EFFECT_ICON)

@@ -169,6 +169,10 @@ def main():
             colors = image.convert("RGB").getcolors(image.width * image.height)
             check("артефакт %d: цвет отметки заклинания" % aid,
                   any(rgb == color for _, rgb in colors))
+    titan_bolt = sprite_popups._artifact_effect_icons(
+        sprite_popups._artifact_effect({"artifact": 135}))[-1]
+    check("артефакт: особое заклинание Грома титана имеет иконку",
+          titan_bolt[0] is not None and titan_bolt[3] == "spells")
     check("артефакт: прирост от рук Легиона отображается текстом",
           sprite_popups.artifact_effect_lines({"artifact": 121}) ==
           ["Прирост существ 5-го уровня в городе: +2 в неделю"])
