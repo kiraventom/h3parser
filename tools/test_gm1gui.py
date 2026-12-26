@@ -63,6 +63,7 @@ import sprite_popups                                                # noqa: E402
 
 try:
     from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+    from PySide6.QtGui import QWheelEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QPushButton
 except ImportError:
@@ -1824,6 +1825,27 @@ def test_mouse_controls(label, folder):
     check("[%s] мышь: клик в середину полосы — день по этой точке" % label,
           player.idx == slider.day_at(middle) - 1,
           "idx %d, ждали %d" % (player.idx, slider.day_at(middle) - 1))
+
+    def scroll(delta):
+        pos = slider.rect().center()
+        event = QWheelEvent(QPointF(pos), QPointF(slider.mapToGlobal(pos)),
+                            QPoint(), QPoint(0, delta), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase,
+                            False)
+        APP.sendEvent(slider, event)
+        return event.isAccepted()
+
+    player.set_index(0)
+    zoom_before = player.zoom
+    accepted = scroll(60)
+    half_step = player.idx
+    scroll(60)
+    forward = player.idx
+    scroll(-240)
+    check("[%s] мышь: колесо над полосой листает дни без зума" % label,
+          accepted and half_step == 0 and forward == 1
+          and player.idx == 0 and player.zoom == zoom_before,
+          "индексы %d → %d → %d" % (half_step, forward, player.idx))
 
     text = window.bar.hints.text()
     check("[%s] мышь: подписи h/l, g/G и b — ссылки" % label,

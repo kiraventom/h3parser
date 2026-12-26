@@ -35,7 +35,6 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 import gm1anim
 import hero_modes
-import hero_window
 import popup_canvas
 import town_buildings
 
@@ -52,7 +51,8 @@ RAIDED_ALPHA = 0.5                # награда разграбленной с
 SKILL_ICON = 32
 LINE_H = 16
 EFFECT_ICON = 56
-EFFECT_COLUMNS = 3
+EFFECT_CELL = 80
+COMPONENT_GAP = 18
 # Ряд жилищ в окне города: сверху спрайт жилища, под ним существо и два
 # числа (прирост слева, сколько ждёт найма справа)
 DWELL_CELL = 50                   # 8 жилищ Factory × 50 = 400 = ширина ряда
@@ -223,6 +223,11 @@ class Card:
         self.blocks.append(("icons", {"items": items, "label": label}))
         return self
 
+    def components(self, ids):
+        """Состав сборного артефакта одной строкой."""
+        self.blocks.append(("components", ids))
+        return self
+
     def skills(self, items, label=None):
         """Сетка навыков: иконка и название (университет)."""
         self.blocks.append(("skills", {"items": items, "label": label}))
@@ -261,6 +266,8 @@ class Card:
             cols = max(1, inner // REWARD_CELL)
             rows = int(math.ceil(len(data["items"]) / float(cols)))
             return (16 if data["label"] else 0) + rows * (REWARD_ICON + 16)
+        if kind == "components":
+            return REWARD_ICON
         if kind == "skills":
             cols = 2
             rows = int(math.ceil(len(data["items"]) / float(cols)))
@@ -308,6 +315,21 @@ class Card:
                 self._draw_icon_item(canvas, draw, item, (cx, cy))
             rows = int(math.ceil(len(data["items"]) / float(cols)))
             return y + rows * (REWARD_ICON + 16)
+        if kind == "components":
+            step = REWARD_ICON + COMPONENT_GAP
+            x = self.x + (inner - (len(data) * step - COMPONENT_GAP)) // 2
+            for i, aid in enumerate(data):
+                if i:
+                    popup_canvas.text(draw, (x - COMPONENT_GAP // 2, y + REWARD_ICON // 2),
+                                      "+", size=16, anchor="mm", stroke=1)
+                icon = gm1anim.artifact_icon(aid, REWARD_ICON)
+                if icon is not None:
+                    popup_canvas.paste(canvas, icon, (x, y), cell=REWARD_ICON)
+                else:
+                    popup_canvas.text(draw, (x + REWARD_ICON // 2, y + REWARD_ICON // 2),
+                                      str(aid), size=12, anchor="mm", stroke=1)
+                x += step
+            return y + REWARD_ICON
         if kind == "skills":
             if data["label"]:
                 popup_canvas.text(draw, (self.x, y), data["label"], size=12,
@@ -366,10 +388,14 @@ class Card:
                               fill=DIM, stroke=1)
         effect_y = top + len(sub) * LINE_H
         for height, row in self._effect_rows(draw, data):
+            icon_y = effect_y + (LINE_H if any(item[3] == "enemy" for item in row) else 0)
             for x, icon, labels, mark in row:
+                if mark == "enemy":
+                    popup_canvas.text(draw, (x + EFFECT_ICON // 2, effect_y), "враг",
+                                      size=12, anchor="mt", fill=GONE, stroke=1)
                 if icon is not None:
                     left = x + (EFFECT_ICON - icon.width) // 2
-                    iy = effect_y + (EFFECT_ICON - icon.height) // 2
+                    iy = icon_y + (EFFECT_ICON - icon.height) // 2
                     canvas.paste(icon, (left, iy), icon)
                     right, bottom = left + icon.width - 1, iy + icon.height - 1
                     if mark == "spells":
@@ -379,7 +405,7 @@ class Card:
                         draw.line((left, bottom, right, iy), fill=GONE, width=2)
                 for i, label in enumerate(labels):
                     popup_canvas.text(draw, (x + EFFECT_ICON // 2,
-                                             effect_y + EFFECT_ICON + 4 + i * 14),
+                                             icon_y + EFFECT_ICON + 4 + i * 14),
                                       label, size=12, anchor="mt", fill=TEXT, stroke=1)
             effect_y += height
         flag = data.get("flag")
@@ -389,12 +415,13 @@ class Card:
 
     def _effect_rows(self, draw, data):
         x = self.x + HEADER_ICON + 8
-        cell = (self.right - x) // EFFECT_COLUMNS
+        columns = max(1, (self.right - x) // EFFECT_CELL)
+        cell = (self.right - x) // columns
         effects = data["effects"]
-        for start in range(0, len(effects), EFFECT_COLUMNS):
+        for start in range(0, len(effects), columns):
             row = []
             for col, (icon, name, value, mark) in enumerate(
-                    effects[start:start + EFFECT_COLUMNS]):
+                    effects[start:start + columns]):
                 label = name if icon is None or mark is None else ""
                 if icon is None and mark in ("spells", "immunity"):
                     prefix = "Даёт" if mark == "spells" else "Иммунитет:"
@@ -407,7 +434,8 @@ class Card:
                                        Image.Resampling.LANCZOS)
                 row.append((x + col * cell + (cell - EFFECT_ICON) // 2,
                             icon, labels, mark))
-            yield EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
+            top_pad = LINE_H if any(item[3] == "enemy" for item in row) else 0
+            yield top_pad + EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
 
     def _header_layout(self, draw, data):
         """Заголовок и подзаголовок шапки: ужать или перенести, но не лезть в рамку.
@@ -554,19 +582,19 @@ class Card:
                               str(value), size=11, anchor="ma", stroke=1,
                               fill=item.get("color") or TEXT)
 
-    def image(self):
+    def image(self, vertical_pad=PAD):
         """Собрать картинку попапа; None — если подложки нет."""
         scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
         height = 0
         for block in self.blocks:
             height += self._block_height(scratch, block)
-        height += 2 * PAD
+        height += 2 * vertical_pad
         canvas = popup_canvas.background(self.width, height)
         if canvas is None:
             return None
         canvas = canvas.copy()
         draw = ImageDraw.Draw(canvas)
-        y = PAD
+        y = vertical_pad
         for block in self.blocks:
             y = self._draw_block(canvas, draw, block, y)
         return canvas
@@ -659,6 +687,11 @@ def monster_image(monster):
     return card.image()
 
 
+RESOURCE_ORDER = ("wood", "mercury", "ore", "sulfur", "crystal", "gem", "gold")
+STATUS_ICONS = {
+    "morale": ("боевой дух", "Morale.gif", "Morale-1.gif"),
+    "luck": ("удача", "Luck.gif", "Luck-1_HotA.gif"),
+}
 ARTIFACT_STATS = ("атака", "защита", "сила магии", "знания")
 RESOURCE_LABELS = {
     "wood": "дерево", "ore": "руда", "mercury": "ртуть", "sulfur": "сера",
@@ -671,7 +704,19 @@ def _artifact_effect(artifact):
     if aid == 1:
         name = gm1anim._json_table("spells.json").get(artifact.get("sub"))
         return {"spells": [name]} if name else {}
-    return gm1anim._json_table("artifact_effects.json").get(aid) or {}
+    effect = gm1anim._json_table("artifact_effects.json").get(aid) or {}
+    return {key: sorted(value, key=hero_modes.spell_name_sort_key)
+            if key in ("spells", "immunity") else value
+            for key, value in effect.items()}
+
+
+def _status_effects(effect):
+    for prefix in ("", "enemy_"):
+        for key, (label, positive, negative) in STATUS_ICONS.items():
+            value = effect.get(prefix + key)
+            if value:
+                yield (label + (" врага" if prefix else ""), value,
+                       positive if value > 0 else negative, bool(prefix))
 
 
 def artifact_effect_lines(artifact):
@@ -680,6 +725,8 @@ def artifact_effect_lines(artifact):
     modifiers = ["%+d %s" % (value, label)
                  for label, value in zip(ARTIFACT_STATS, effect.get("primary", ()))
                  if value]
+    modifiers.extend("%+d %s" % (value, label)
+                     for label, value, _, _ in _status_effects(effect))
     lines = [", ".join(modifiers)] if modifiers else []
     spells = effect.get("spells")
     if spells:
@@ -691,23 +738,34 @@ def artifact_effect_lines(artifact):
         lines.append("%s %+.3g%%" % (name, value))
     for name, value in effect.get("resources", {}).items():
         lines.append("%s %+d в день" % (RESOURCE_LABELS[name], value))
+    if effect.get("components"):
+        lines.append(" + ".join(gm1anim.artifact_name(aid) for aid in effect["components"]))
     return lines + effect.get("text", [])
+
+
+def _effect_tile(filename, index):
+    """Атласы Pskill и Resour82 — горизонтальные полосы ячеек 82×93."""
+    sheet = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
+    if sheet is None:
+        return None
+    return sheet.crop((index * 82, 0, (index + 1) * 82, 93))
 
 
 def _artifact_effect_icons(effect):
     icons = []
-    primary = popup_canvas.sheet(hero_window.PSKILL_PATH)
     for index, value in enumerate(effect.get("primary", ())):
         if value:
-            icon = popup_canvas.icon_cell(primary, index, hero_window.PSKILL_ICON)
+            icon = _effect_tile("Pskill.png", index)
             icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, "primary"))
+    for label, value, filename, enemy in _status_effects(effect):
+        icon = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
+        icons.append((icon, label, "%+d" % value, "enemy" if enemy else "status"))
     if effect.get("spells") or effect.get("immunity"):
-        spell_ids = {name: sid for sid, name in gm1anim._json_table("spells.json").items()}
-        # Особое заклинание отсутствует в списке обычной книги, но есть в атласе.
-        spell_ids["Titan's Lightning Bolt"] = 57
+        spell_ids = hero_modes.name_ids()
         for kind in ("spells", "immunity"):
             for name in effect.get(kind, ()):
-                icon = hero_modes.spell_icon(spell_ids.get(name), EFFECT_ICON)
+                ids = spell_ids.get(name)
+                icon = hero_modes.spell_icon(ids[0] if ids else None, EFFECT_ICON)
                 icons.append((icon, name, None, kind))
     if effect.get("skills"):
         skill_ids = {name: sid for sid, name in gm1anim._json_table("skills.json").items()}
@@ -716,8 +774,8 @@ def _artifact_effect_icons(effect):
             icon = _skill_icon(sid) if sid is not None else None
             icons.append((icon, name, "%+.3g%%" % value, "skill"))
     for name, value in effect.get("resources", {}).items():
-        icon = gm1anim.resource_icon(name, EFFECT_ICON)
-        icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, None))
+        icon = _effect_tile("Resour82.png", RESOURCE_ORDER.index(name))
+        icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, "resource"))
     return icons
 
 
@@ -725,9 +783,20 @@ def artifact_image(artifact):
     aid = artifact.get("artifact")
     icon = gm1anim.artifact_icon(aid, HEADER_ICON, artifact.get("sub", -1))
     effect = _artifact_effect(artifact)
-    return Card().header(icon, artifact_title(artifact),
-                         " · ".join(effect.get("text", ())),
-                         effects=_artifact_effect_icons(effect)).image()
+    components = effect.get("components", ())
+    width = WIDTH
+    if (sum(bool(value) for value in effect.get("primary", ())) == 4
+            or len(effect.get("resources", ())) == 4):
+        width += EFFECT_CELL
+    if components:
+        row_width = len(components) * (REWARD_ICON + COMPONENT_GAP) - COMPONENT_GAP
+        width = max(width, row_width + 2 * (popup_canvas.meta()["border"] + PAD))
+    card = Card(width).header(icon, artifact_title(artifact),
+                              " · ".join(effect.get("text", ())),
+                              effects=_artifact_effect_icons(effect))
+    if components:
+        card.components(components)
+    return card.image(vertical_pad=card.x)
 
 
 def mine_image(mine, prev=None):
@@ -836,6 +905,8 @@ def town_image(town, prev=None, screen=0):
             for level, spell_ids in enumerate(guild, 1):
                 label = "Уровень %d" % level
                 if spell_ids:
+                    spell_ids = sorted(spell_ids, key=lambda sid: hero_modes.spell_sort_key(
+                        sid, gm1anim.spell_name(sid)))
                     card.skills([{"icon": hero_modes.spell_icon(sid, SKILL_ICON),
                                   "name": gm1anim.spell_name(sid) or "№%d" % sid}
                                  for sid in spell_ids], label)

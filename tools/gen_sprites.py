@@ -164,6 +164,35 @@ OBJECT_NAMES = {
     "avsclvs0": ("Colosseum of the Magi (snow)",
                  "колизей магов (снег)"),
 }
+# На листах входов в монолиты кадры шириной 32 или 64 px идут вплотную.
+MONOLITH_COLORS = "bgrtvwy"
+MONOLITH_ENTRANCE_WIDTHS = {
+    **{f"avxmn1{color}0": 32 for color in MONOLITH_COLORS},
+    "avxmn4i0": 32,
+    **{f"avxmn{variant}i0": 64 for variant in range(5, 9)},
+}
+MONOLITH_EXITS = (
+    *(f"avxmx1{color}0" for color in MONOLITH_COLORS),
+    *(f"avxmn{variant}o0" for variant in range(4, 9)),
+)
+TWO_WAY_MONOLITHS = (
+    "avxmn2b0", "avxmn2bl", "avxmn2g0", "avxmn2o0", "avxmn2p0",
+    "avxmn2pink0", "avxmn2rd", "avxmn2t0", "avxmn2y0",
+    *(f"avxmn{variant}b0" for variant in range(4, 10)),
+    "avxmn9bw", "avxmn10b", "avxmn11b", "avxmn12b", "avxmn19p", "avxmn20b",
+)
+SUBTERRANEAN_GATES = ("avtcave", "avtcave2")
+PORTAL_DEFS = {
+    **dict.fromkeys(MONOLITH_ENTRANCE_WIDTHS,
+                    ("One-way Monolith Entrance", "Вход в односторонний монолит")),
+    **dict.fromkeys(MONOLITH_EXITS,
+                    ("One-way Monolith Exit", "Выход из одностороннего монолита")),
+    **dict.fromkeys(TWO_WAY_MONOLITHS,
+                    ("Two-way Monolith", "Двусторонний монолит")),
+    **dict.fromkeys(SUBTERRANEAN_GATES,
+                    ("Subterranean Gate", "Врата подземного мира")),
+}
+OBJECT_NAMES.update(PORTAL_DEFS)
 # Категории объектов для подсказок.
 BANK_DEFS = ("avxbnk10", "avxbnk20", "avxbnk30", "avxbnk40", "avxbnk50",
              "avxbnk60", "avxbnk70", "avxbnk80", "avxbnk90")
@@ -177,6 +206,8 @@ def object_kind(stem):
         return "utopia"
     if stem == "avxtwngt":
         return "town_gate"
+    if stem in PORTAL_DEFS:
+        return "portal"
     return "booster"
 
 
@@ -442,34 +473,34 @@ def save(img, path):
     return path
 
 
-def sprite_frame(path):
+def sprite_frame(path, frame_width=None):
     """Первый кадр спрайта объекта, обрезанный по альфе.
 
     На вики объекты лежат по-разному: одни одним кадром, другие — полосой
     анимации (флаг машет, дым идёт). Границу первого кадра даёт первая
     полностью прозрачная колонка; если прозрачных колонок нет (тень соседних
     кадров смыкается), шаг берётся из ширины файла — она делится нацело на
-    ширину кадра (96, 128, 160, 192, 224, 256).
+    ширину кадра (96, 128, 160, 192, 224, 256). Если известна точная
+    ширина кадра, используем её напрямую.
     """
     im = Image.open(path).convert("RGBA")
     w, h = im.size
-    alpha = im.split()[3]
-    px = alpha.load()
-    pitch = w
-    for x in range(w):
-        if all(px[x, y] == 0 for y in range(h)):
-            pitch = x + 1
-            break
-    else:
-        for size in (96, 128, 160, 192, 224, 256, 320):
-            if w % size == 0 and w // size > 0:
-                pitch = size
+    pitch = frame_width
+    if pitch is None:
+        px = im.getchannel("A").load()
+        pitch = w
+        for x in range(w):
+            if all(px[x, y] == 0 for y in range(h)):
+                pitch = x + 1
                 break
+        else:
+            for size in (96, 128, 160, 192, 224, 256, 320):
+                if w % size == 0:
+                    pitch = size
+                    break
     frame = im.crop((0, 0, min(pitch, w), h))
-    bbox = frame.split()[3].getbbox()
-    if not bbox:
-        return None
-    return frame.crop(bbox)
+    bbox = frame.getchannel("A").getbbox()
+    return frame.crop(bbox) if bbox else None
 
 
 def flag_anchor(frame):
@@ -1037,7 +1068,8 @@ def build_objects(raw):
         stem = os.path.splitext(name)[0].lower()
         if stem not in OBJECT_NAMES:
             continue            # не «важный объект» — не рисуем
-        frame = sprite_frame(os.path.join(src, name))
+        frame = sprite_frame(os.path.join(src, name),
+                             MONOLITH_ENTRANCE_WIDTHS.get(stem))
         if frame is not None:
             frames[stem] = frame
     if not frames:
@@ -1110,7 +1142,8 @@ def append_frames(raw, kind):
             continue
         if kind == "objects" and stem not in OBJECT_NAMES:
             continue
-        frame = sprite_frame(os.path.join(src, name))
+        frame = sprite_frame(os.path.join(src, name),
+                             MONOLITH_ENTRANCE_WIDTHS.get(stem))
         if frame is None:
             continue
         if frame.width > cell_w or frame.height > cell_h:

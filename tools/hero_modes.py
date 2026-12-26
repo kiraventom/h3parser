@@ -223,6 +223,17 @@ def spell_level(sid):
     return item.get("level"), item.get("school")
 
 
+def spell_sort_key(sid, name):
+    """Порядок заклинаний в списках, неизвестные уровни идут последними."""
+    level, school = spell_level(sid)
+    return (level or 9, str(school), name or "")
+
+
+def spell_name_sort_key(name):
+    ids = name_ids().get(name)
+    return spell_sort_key(ids[0] if ids else None, name)
+
+
 def _spell_seams():
     """Границы клеток иконок в `spells.png`: 71 столбец-«шов» между ними.
 
@@ -328,7 +339,8 @@ def spell_rows(hero):
     levels = hero_school_levels(hero)
     top = best_school_level(levels)
     rows = []
-    for sid, name in enumerate_spells(hero):
+    for sid, name in sorted(enumerate_spells(hero),
+                            key=lambda pair: spell_sort_key(*pair)):
         level, school = spell_level(sid)
         rank = top if school == "all" else levels.get(school)
         rows.append({
@@ -339,8 +351,6 @@ def spell_rows(hero):
             "school_level": rank,
             "word": LEVEL_WORDS.get(rank, ""),
         })
-    rows.sort(key=lambda r: ((r["spell_level"] or 9), str(r["school"]),
-                             r["name"] or ""))
     return rows
 
 
@@ -366,6 +376,8 @@ def name_ids():
         table = {}
         for sid, name in (gm1anim._json_table("spells.json") or {}).items():
             table.setdefault(name, []).append(int(sid))
+        # Заклинание Титана есть в атласе, но отсутствует в обычной книге.
+        table.setdefault("Titan's Lightning Bolt", [57])
         _TABLES["names"] = table
     return _TABLES["names"]
 

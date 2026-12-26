@@ -2017,7 +2017,7 @@ def extract_day(path):
         typ = tpl_types[o["def"]]
         portal_name = PORTAL_NAMES.get(typ)
         if portal_name is not None:
-            # Привязываем символ к клетке входа, а не к краю игрового DEF.
+            # Клетка входа служит центром спрайта и обзорной метки.
             x, y = o["x"], o["y"]
             state = states.get(idx)
             if state is not None and state["class"] == typ:
@@ -2612,23 +2612,21 @@ class Anim:
                 add("monster", a, spr, pos, **extra)
 
         # Переходы, сокровищницы, утопии и качалки входят в слой объектов.
-        # У переходов схемные метки, у остальных объектов на крупном
-        # масштабе — спрайты.
         objects = (scene.get("objects") or ()) if "objects" in self.show else ()
         for o in objects:
             if o["z"] != lvl or not 0 <= o["x"] < w or not 0 <= o["y"] < w:
                 continue
             cx, cy = px(o["x"], o["y"])
+            spr = None if small else object_map_sprite(o.get("def"), k_map)
+            if spr is not None:
+                add("object", o, spr, top_left(spr, cx, cy))
+                continue
             if o["kind"] == "portal":
                 r = max(2, int(round(s * 0.65)))
                 gate = o["type"] == SUBTERRANEAN_GATE
                 mark = self._sprite(("portal", gate, r), 2 * r + 3,
                                     self._paint_portal(r, gate))
                 add("object", o, mark, centered(mark, cx, cy))
-                continue
-            spr = None if small else object_map_sprite(o.get("def"), k_map)
-            if spr is not None:
-                add("object", o, spr, top_left(spr, cx, cy))
                 continue
             if not small:
                 continue

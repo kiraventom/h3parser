@@ -2,7 +2,7 @@
  "anchor": "bottom-center",
  "cell_height": 141,
  "cell_width": 196,
- "count": 28,
+ "count": 75,
  "index": "имя дефа объекта из сейва (нижний регистр, без .def)",
  "kinds": {
   "avsarna0": "booster",
@@ -22,6 +22,8 @@
   "avsutop0": "utopia",
   "avsutopw": "utopia",
   "avswar20": "booster",
+  "avtcave": "portal",
+  "avtcave2": "portal",
   "avxbnk10": "bank",
   "avxbnk20": "bank",
   "avxbnk30": "bank",
@@ -31,6 +33,51 @@
   "avxbnk70": "bank",
   "avxbnk80": "bank",
   "avxbnk90": "bank",
+  "avxmn10b": "portal",
+  "avxmn11b": "portal",
+  "avxmn12b": "portal",
+  "avxmn19p": "portal",
+  "avxmn1b0": "portal",
+  "avxmn1g0": "portal",
+  "avxmn1r0": "portal",
+  "avxmn1t0": "portal",
+  "avxmn1v0": "portal",
+  "avxmn1w0": "portal",
+  "avxmn1y0": "portal",
+  "avxmn20b": "portal",
+  "avxmn2b0": "portal",
+  "avxmn2bl": "portal",
+  "avxmn2g0": "portal",
+  "avxmn2o0": "portal",
+  "avxmn2p0": "portal",
+  "avxmn2pink0": "portal",
+  "avxmn2rd": "portal",
+  "avxmn2t0": "portal",
+  "avxmn2y0": "portal",
+  "avxmn4b0": "portal",
+  "avxmn4i0": "portal",
+  "avxmn4o0": "portal",
+  "avxmn5b0": "portal",
+  "avxmn5i0": "portal",
+  "avxmn5o0": "portal",
+  "avxmn6b0": "portal",
+  "avxmn6i0": "portal",
+  "avxmn6o0": "portal",
+  "avxmn7b0": "portal",
+  "avxmn7i0": "portal",
+  "avxmn7o0": "portal",
+  "avxmn8b0": "portal",
+  "avxmn8i0": "portal",
+  "avxmn8o0": "portal",
+  "avxmn9b0": "portal",
+  "avxmn9bw": "portal",
+  "avxmx1b0": "portal",
+  "avxmx1g0": "portal",
+  "avxmx1r0": "portal",
+  "avxmx1t0": "portal",
+  "avxmx1v0": "portal",
+  "avxmx1w0": "portal",
+  "avxmx1y0": "portal",
   "avxtrek0": "booster",
   "avxtwngt": "town_gate"
  },
@@ -103,6 +150,14 @@
    "en": "School of War",
    "ru": "школа войны"
   },
+  "avtcave": {
+   "en": "Subterranean Gate",
+   "ru": "Врата подземного мира"
+  },
+  "avtcave2": {
+   "en": "Subterranean Gate",
+   "ru": "Врата подземного мира"
+  },
   "avxbnk10": {
    "en": "Cyclops Stockpile",
    "ru": "склады циклопов"
@@ -139,6 +194,186 @@
    "en": "Experimental Shop",
    "ru": "экспериментальная мастерская"
   },
+  "avxmn10b": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn11b": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn12b": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn19p": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn1b0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1g0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1r0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1t0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1v0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1w0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn1y0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn20b": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2bl": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2g0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2o0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2p0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2pink0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2rd": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2t0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn2y0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn4b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn4i0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn4o0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmn5b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn5i0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn5o0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmn6b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn6i0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn6o0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmn7b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn7i0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn7o0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmn8b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn8i0": {
+   "en": "One-way Monolith Entrance",
+   "ru": "Вход в односторонний монолит"
+  },
+  "avxmn8o0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmn9b0": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmn9bw": {
+   "en": "Two-way Monolith",
+   "ru": "Двусторонний монолит"
+  },
+  "avxmx1b0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1g0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1r0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1t0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1v0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1w0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
+  "avxmx1y0": {
+   "en": "One-way Monolith Exit",
+   "ru": "Выход из одностороннего монолита"
+  },
   "avxtrek0": {
    "en": "Tree of Knowledge",
    "ru": "древо знаний"
@@ -166,6 +401,8 @@
   "avsutop0": 13,
   "avsutopw": 14,
   "avswar20": 15,
+  "avtcave": 28,
+  "avtcave2": 29,
   "avxbnk10": 16,
   "avxbnk20": 17,
   "avxbnk30": 18,
@@ -175,6 +412,51 @@
   "avxbnk70": 22,
   "avxbnk80": 23,
   "avxbnk90": 24,
+  "avxmn10b": 30,
+  "avxmn11b": 31,
+  "avxmn12b": 32,
+  "avxmn19p": 33,
+  "avxmn1b0": 34,
+  "avxmn1g0": 35,
+  "avxmn1r0": 36,
+  "avxmn1t0": 37,
+  "avxmn1v0": 38,
+  "avxmn1w0": 39,
+  "avxmn1y0": 40,
+  "avxmn20b": 41,
+  "avxmn2b0": 42,
+  "avxmn2bl": 43,
+  "avxmn2g0": 44,
+  "avxmn2o0": 45,
+  "avxmn2p0": 46,
+  "avxmn2pink0": 47,
+  "avxmn2rd": 48,
+  "avxmn2t0": 49,
+  "avxmn2y0": 50,
+  "avxmn4b0": 51,
+  "avxmn4i0": 52,
+  "avxmn4o0": 53,
+  "avxmn5b0": 54,
+  "avxmn5i0": 55,
+  "avxmn5o0": 56,
+  "avxmn6b0": 57,
+  "avxmn6i0": 58,
+  "avxmn6o0": 59,
+  "avxmn7b0": 60,
+  "avxmn7i0": 61,
+  "avxmn7o0": 62,
+  "avxmn8b0": 63,
+  "avxmn8i0": 64,
+  "avxmn8o0": 65,
+  "avxmn9b0": 66,
+  "avxmn9bw": 67,
+  "avxmx1b0": 68,
+  "avxmx1g0": 69,
+  "avxmx1r0": 70,
+  "avxmx1t0": 71,
+  "avxmx1v0": 72,
+  "avxmx1w0": 73,
+  "avxmx1y0": 74,
   "avxtrek0": 25,
   "avxtwngt": 27
  },

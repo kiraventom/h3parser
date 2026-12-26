@@ -449,7 +449,7 @@ def spell_items(now, prev):
     for name in prev or ():
         if name not in now_names:
             items.append([seg(name, GONE_COLOR)])
-    return items
+    return sorted(items, key=lambda item: hero_modes.spell_name_sort_key(line_text(item)))
 
 
 def stat_segments(now, prev):
@@ -1844,22 +1844,19 @@ class EmptyView(QWidget):
 
 
 class DaySlider(QWidget):
-    """Полоса дней внизу: клик по ней перематывает на этот день.
+    """Полоса дней с перемоткой по клику и шагом по колесу."""
 
-    Заменяет `QProgressBar`, потому что задача — мышиное управление: клик
-    в любом месте полосы ставит таймлапс на соответствующий день.
-    """
-
-    clicked = Signal(int)               # номер дня, 1-based
+    dayRequested = Signal(int)          # номер дня, 1-based
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._maximum = 1
         self._value = 1
+        self._wheel_delta = 0
         self.setFixedHeight(10)
         self.setMinimumWidth(120)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("клик по полосе — перейти на этот день")
+        self.setToolTip("клик — перейти на день, колесо — листать дни")
 
     def setMaximum(self, value):
         self._maximum = max(1, int(value))
@@ -1903,10 +1900,23 @@ class DaySlider(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._maximum > 1:
-            self.clicked.emit(self.day_at(event.position().x()))
+            self.dayRequested.emit(self.day_at(event.position().x()))
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if not delta or self._maximum <= 1:
+            super().wheelEvent(event)
+            return
+        self._wheel_delta += delta
+        steps = int(self._wheel_delta / 120)
+        self._wheel_delta -= steps * 120
+        if steps:
+            day = max(1, min(self._maximum, self._value + steps))
+            self.dayRequested.emit(day)
+        event.accept()
 
 
 class BottomBar(QWidget):
@@ -2003,8 +2013,8 @@ class MainWindow(QMainWindow):
         self.player.playStateChanged.connect(self._sync_bar)
         self.player.layersChanged.connect(self._sync_layers)
         self.bar.set_layers(self.player.show)
-        # мышь: клик по полосе дней и по подписи-ссылке внизу
-        self.bar.progress.clicked.connect(self._seek_day)
+        # мышь: перемотка по полосе дней и ссылки внизу
+        self.bar.progress.dayRequested.connect(self._seek_day)
         self.bar.action.connect(self._bar_action)
 
         # пробел больше не включает проигрывание (см. PLAYBACK_ENABLED):
@@ -2057,7 +2067,7 @@ class MainWindow(QMainWindow):
             player.toggle_layer("objects")
 
     def _seek_day(self, day):
-        """Клик по полосе дней: встать на день `day` (1-based) и на паузу."""
+        """Встать на день `day` (1-based) и на паузу."""
         if self.player.anim is None:
             return
         self.player.pause()
