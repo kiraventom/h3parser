@@ -2008,6 +2008,77 @@ def test_mouse_controls(label, folder):
     pump(0.1)
 
 
+def frame_to_screen(player, fx, fy):
+    """Точка кадра -> точка холста (зум 1:1, без пана)."""
+    return QPoint(int(player._frame_rect.x() + fx * player._factor),
+                  int(player._frame_rect.y() + fy * player._factor_y))
+
+
+def test_cursor_coords(label, folder):
+    """15. Координата клетки под курсором (#45).
+
+    `X`/`Y` — как в сейве, с нуля. На двухуровневой карте колонка уровня
+    учитывается: точка в правой колонке — это клетка уровня 1, а не та же
+    клетка на поверхности. Плашка с координатой рисуется в левом нижнем углу
+    карты и гаснет, когда мышь ушла с карты.
+    """
+    window, loaded = load_window(folder)
+    player = window.player
+    if not loaded:
+        check("[%s] координаты: корпус загрузился" % label, False)
+        window.close()
+        return
+    player.pause()
+    player.set_index(0)
+    pump(0.05)
+    s = player.anim.scale
+    w = player.anim.w
+    hh = player.anim.header_h
+    bad = []
+    for col in range(len(player.anim.shown)):
+        for cx, cy in ((0, 0), (w // 3, w // 2), (w - 1, w - 1)):
+            fx = col * w * s + cx * s + s // 2
+            fy = hh + cy * s + s // 2
+            got = player._cell_at(frame_to_screen(player, fx, fy))
+            if got != (col, cx, cy):
+                bad.append(("колонка %d, (%d,%d)" % (col, cx, cy), got))
+    check("[%s] координаты: клетка под курсором — X/Y с нуля" % label,
+          not bad, str(bad[:3]))
+    check("[%s] координаты: шапка и панель клеток не дают" % label,
+          player._cell_at(QPoint(int(player._frame_rect.x()) + 2,
+                                 int(player._frame_rect.y()) + 2)) is None)
+
+    # плашка: наведение на карту меняет картинку в левом нижнем углу карты
+    blank = player.grab().toImage()
+    point = frame_to_screen(player, (w // 2) * s + s // 2,
+                            hh + (w // 2) * s + s // 2)
+    QTest.mouseMove(player, point)
+    wait_for(lambda: player._pointer == point, timeout=2.0)
+    pump(0.05)
+    check("[%s] координаты: мышь над картой — клетка видна" % label,
+          player._cell_at(player._pointer) == (0, w // 2, w // 2),
+          str(player._cell_at(player._pointer)))
+    shown = player.grab().toImage()
+    rect = player._map_rect()
+    box = (int(rect.x()) + 2, int(rect.bottom()) - 46,
+           int(rect.x()) + 160, int(rect.bottom()) - 2)
+    changed = 0
+    for y in range(box[1], box[3]):
+        for x in range(box[0], box[2]):
+            if blank.pixelColor(x, y) != shown.pixelColor(x, y):
+                changed += 1
+    check("[%s] координаты: плашка в левом нижнем углу карты" % label,
+          changed > 100, "изменённых пикселей: %d в %s" % (changed, box))
+    QTest.mouseMove(player, QPoint(1, 1))
+    wait_for(lambda: player._pointer == QPoint(1, 1), timeout=2.0)
+    pump(0.05)
+    check("[%s] координаты: вне карты плашки нет" % label,
+          player._cell_at(QPoint(1, 1)) is None
+          and image_bytes(player.grab().toImage()) == image_bytes(blank),
+          "картинка вернулась к исходной")
+    window.close()
+
+
 def main():
     print("PySide6: %s, QPA: %s" % (__import__("PySide6").__version__,
                                     os.environ.get("QT_QPA_PLATFORM")))
@@ -2029,6 +2100,7 @@ def main():
         test_animation(label, folder)
         test_live_diff(label, folder)
         test_chart_hover(label, folder)
+        test_cursor_coords(label, folder)
         test_zoom(label, folder)
         test_cursor_coords(label, folder)
         test_hover_on_top(label, folder)

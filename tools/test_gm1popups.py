@@ -591,6 +591,20 @@ def main():
             "spells": ["Magic Arrow", "Ice Bolt", "Fireball", "Bless"],
             "backpack": [{"artifact": 36, "sub": -1, "name": "Helm"}],
             "artifacts": [], "army_stacks": []}
+    day = gm1anim.extract_day(os.path.join(HERE, "..", "examples", "saves",
+                                           "new", "225.GM1"))
+    by_slot = {item["slot"]: item for item in day["heroes"]}
+    haart = by_slot[4]  # надеты свитки Frenzy и уже выученного Shield
+    ivor = by_slot[21]  # надет Tome of Air
+    haart_spells = [row["name"] for row in hero_modes.spell_rows(haart)]
+    ivor_spells = {row["name"] for row in hero_modes.spell_rows(ivor)}
+    check("книга: заклинание с надетого свитка без дубля выученного",
+          "Frenzy" not in haart["spells"] and "Frenzy" in haart_spells
+          and haart_spells.count("Shield") == 1, str(haart_spells))
+    check("книга: заклинания из надетого тома магии",
+          "Chain Lightning" not in ivor["spells"]
+          and {"Chain Lightning", "Dimension Door"} <= ivor_spells,
+          str(sorted(ivor_spells)))
     book = hero_modes.spellbook_image(hero)
     check("книга заклинаний: обрезка до страниц и увеличение в 1.5",
           book is not None and book.size == hero_modes.book_size()
@@ -833,6 +847,18 @@ def main():
           and hero_window._text is popup_canvas.text
           and hero_window._diff_text is popup_canvas.diff_text
           and hero_window._paste is popup_canvas.paste)
+    campaign_portraits = [gm1anim.hero_portrait(hid, 64)
+                          for hid in range(144, 156)]
+    check("портреты: все 12 героев кампаний имеют отдельный кадр",
+          all(icon is not None and icon.getbbox() for icon in campaign_portraits)
+          and len({icon.tobytes() for icon in campaign_portraits}) == 12,
+          "id 144–155")
+    gelu = hero_window.hero_window({"hero_id": 148, "name": "Gelu"})
+    px, py = hero_window.PORTRAIT_POS
+    check("портрет кампании: окно героя показывает портрет Джелу",
+          gelu.crop((px, py, px + 58, py + 64)).convert("RGB").tobytes()
+          == gm1anim.hero_portrait(148, 64).convert("RGB").tobytes(),
+          "кадр 148")
     check("подписи подсказок берутся из sprite_popups",
           sprite_popups.mine_title(MINE).startswith("шахта: ")
           and sprite_popups.owner_line(0).startswith("владелец: ")
