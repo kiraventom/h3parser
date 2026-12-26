@@ -208,6 +208,31 @@ for aid in range(118, 123):
     }
 
 
+# Base gold costs of combination components from the HotA artifact list above.
+COMPONENT_COSTS = {
+    aid: cost
+    for cost, ids in (
+        (500, (73, 76)),
+        (1000, (74, 77)),
+        (1500, (75, 78)),
+        (2000, (37, 41, 45, 54, 57, 60)),
+        (3000, (8, 14, 20, 26)),
+        (4000, (31, 38, 42, 55, 58, 61)),
+        (5000, (10, 16, 22, 28, 66, 67, 68, 94, 95, 109, 110, 111, 113, 117, 118, 119, 120, 121, 122)),
+        (6000, (39, 43, 56, 59, 62)),
+        (7500, (116,)),
+        (8000, (32, 40, 44)),
+        (10000, (12, 18, 24, 30, 71, 96, 115)),
+        (12000, (33,)),
+        (15000, (123,)),
+        (16000, (34,)),
+        (20000, (35,)),
+        (24000, (36,)),
+    )
+    for aid in ids
+}
+
+
 def build_artifact_effects(artifacts):
     stats = metadata.Store.get("artifact_stats", version=hota.NAME)
     granted = metadata.Store.get("artifact_spells", version=hota.NAME)
@@ -220,7 +245,8 @@ def build_artifact_effects(artifacts):
         if modifiers and any(modifiers):
             effect["primary"] = list(modifiers)
         if name in combinations:
-            effect["components"] = [by_name[part] for part in combinations[name]]
+            effect["components"] = sorted(
+                (by_name[part] for part in combinations[name]), key=COMPONENT_COSTS.__getitem__)
         if name in granted:
             effect["spells"] = granted[name]
         if effect:

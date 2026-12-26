@@ -164,7 +164,7 @@ def main():
         (1, 59, "spells", [None]),
         (106, None, "immunity", [None, None]),
         (60, None, "skill", ["+5%"]),
-        (115, None, None, ["+1000"]),
+        (115, None, "resource", ["+1000"]),
     ):
         artifact = {"artifact": aid, "sub": sub, "name": gm1anim.artifact_name(aid, sub)}
         effects = sprite_popups._artifact_effect_icons(sprite_popups._artifact_effect(artifact))
@@ -193,6 +193,9 @@ def main():
         check("артефакт %d: четыре спрайта из крупных атласов в одном ряду" % aid,
               len(rows) == 1 and len(rows[0][1]) == 4
               and all(icon.size == (82, 93) for icon, _, _, _ in effects))
+    goose = sprite_popups._artifact_effect({"artifact": 160})
+    check("артефакт: части Золотого гуся по возрастанию стоимости",
+          goose["components"] == [117, 116, 115], str(goose["components"]))
     dragon = {"artifact": 134, "name": gm1anim.artifact_name(134)}
     components = sprite_popups._artifact_effect(dragon)["components"]
     image = sprite_popups.artifact_image(dragon)

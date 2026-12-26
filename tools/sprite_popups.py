@@ -388,10 +388,14 @@ class Card:
                               fill=DIM, stroke=1)
         effect_y = top + len(sub) * LINE_H
         for height, row in self._effect_rows(draw, data):
+            icon_y = effect_y + (LINE_H if any(item[3] == "enemy" for item in row) else 0)
             for x, icon, labels, mark in row:
+                if mark == "enemy":
+                    popup_canvas.text(draw, (x + EFFECT_ICON // 2, effect_y), "враг",
+                                      size=12, anchor="mt", fill=GONE, stroke=1)
                 if icon is not None:
                     left = x + (EFFECT_ICON - icon.width) // 2
-                    iy = effect_y + (EFFECT_ICON - icon.height) // 2
+                    iy = icon_y + (EFFECT_ICON - icon.height) // 2
                     canvas.paste(icon, (left, iy), icon)
                     right, bottom = left + icon.width - 1, iy + icon.height - 1
                     if mark == "spells":
@@ -401,7 +405,7 @@ class Card:
                         draw.line((left, bottom, right, iy), fill=GONE, width=2)
                 for i, label in enumerate(labels):
                     popup_canvas.text(draw, (x + EFFECT_ICON // 2,
-                                             effect_y + EFFECT_ICON + 4 + i * 14),
+                                             icon_y + EFFECT_ICON + 4 + i * 14),
                                       label, size=12, anchor="mt", fill=TEXT, stroke=1)
             effect_y += height
         flag = data.get("flag")
@@ -430,7 +434,8 @@ class Card:
                                        Image.Resampling.LANCZOS)
                 row.append((x + col * cell + (cell - EFFECT_ICON) // 2,
                             icon, labels, mark))
-            yield EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
+            top_pad = LINE_H if any(item[3] == "enemy" for item in row) else 0
+            yield top_pad + EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
 
     def _header_layout(self, draw, data):
         """Заголовок и подзаголовок шапки: ужать или перенести, но не лезть в рамку.
@@ -754,7 +759,7 @@ def _artifact_effect_icons(effect):
             icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, "primary"))
     for label, value, filename, enemy in _status_effects(effect):
         icon = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
-        icons.append((icon, label, "%+d" % value, None if enemy else "status"))
+        icons.append((icon, label, "%+d" % value, "enemy" if enemy else "status"))
     if effect.get("spells") or effect.get("immunity"):
         spell_ids = hero_modes.name_ids()
         for kind in ("spells", "immunity"):
@@ -770,7 +775,7 @@ def _artifact_effect_icons(effect):
             icons.append((icon, name, "%+.3g%%" % value, "skill"))
     for name, value in effect.get("resources", {}).items():
         icon = _effect_tile("Resour82.png", RESOURCE_ORDER.index(name))
-        icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, None))
+        icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, "resource"))
     return icons
 
 
