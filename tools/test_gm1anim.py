@@ -1128,6 +1128,20 @@ def test_buried_grail():
           all(p["data"] is not grail
               for p in anim.places(scene, 1, 0, 4, 0, 0)))
 
+    dug = dict(day, grail=None)
+    history = gm1anim.Anim([dug, scene, dug, dug], scale=4,
+                           show=("artifacts",))
+    def marks(index):
+        return [p["spr"] for p in history.places(history.days[index], 1,
+                                                 index, 4, 0, 0)
+                if p["data"] is grail]
+    check("выкопанный Грааль остаётся полупрозрачным на следующих кадрах",
+          not marks(0) and len(marks(1)) == 1
+          and all(len(marks(i)) == 1
+                  and marks(i)[0].getchannel("A").getextrema()[1]
+                  < marks(1)[0].getchannel("A").getextrema()[1]
+                  for i in (2, 3)))
+
 
 def run_gm2_names():
     """7b. Отбор файлов: `.GM2` берётся по тому же правилу имени, что `.GM1`.

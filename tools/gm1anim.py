@@ -2073,6 +2073,11 @@ class Anim:
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
                  hold=gm1timeline.HOLD_SEC, show=None, view_factor=1.0):
         self.days = days
+        self._grail_history = []
+        last_grail = None
+        for day in days:
+            last_grail = day.get("grail") or last_grail
+            self._grail_history.append(last_grail)
         _fill_bank_levels(days)
         self.scale = scale
         # Во сколько раз готовый кадр уменьшается при показе. Окно-плеер
@@ -2457,14 +2462,16 @@ class Anim:
                     continue
                 spr, pos = artifact_sprite(a, False)
                 add("artifact", a, spr, pos)
-            # Зарытый Грааль отмечается инвентарной иконкой. Он не входит
-            # в список поднятых артефактов и исчезает сразу после раскопки.
-            grail = scene.get("grail")
+            # После раскопки сохраняем полупрозрачную метку прежнего места.
+            buried = scene.get("grail")
+            grail = buried or self._grail_history[day_no]
             if grail is not None and grail["z"] == lvl:
                 cx, cy = px(grail["x"], grail["y"])
                 spr = artifact_icon(grail["artifact"], max(12, s), crisp=True)
                 if spr is None:
                     spr = self._artifact_mark(icon_size)
+                if buried is None:
+                    spr = ghost_sprite(spr)
                 add("artifact", grail, spr, centered(spr, cx, cy))
 
         if "monsters" in self.show:
