@@ -700,7 +700,7 @@ def _artifact_effect_icons(effect):
     for index, value in enumerate(effect.get("primary", ())):
         if value:
             icon = popup_canvas.icon_cell(primary, index, hero_window.PSKILL_ICON)
-            icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, None))
+            icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, "primary"))
     if effect.get("spells") or effect.get("immunity"):
         spell_ids = {name: sid for sid, name in gm1anim._json_table("spells.json").items()}
         # Особое заклинание отсутствует в списке обычной книги, но есть в атласе.

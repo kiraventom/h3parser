@@ -152,7 +152,7 @@ def main():
           bool(tome) and "Chain Lightning" in tome[0]
           and scroll == ["Даёт заклинание: Berserk"], str(scroll))
     for aid, sub, mark, values in (
-        (12, None, None, ["+12", "-3"]),
+        (12, None, "primary", ["+12", "-3"]),
         (1, 59, "spells", [None]),
         (106, None, "immunity", [None, None]),
         (60, None, "skill", ["+5%"]),
