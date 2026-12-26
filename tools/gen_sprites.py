@@ -55,7 +55,7 @@ ART_SIZE = (40, 40)             # иконка артефакта в инвен�
 # Портреты существ — по одному файлу на существо (`<Name>_portrait.png`),
 # id берётся из `data/creatures.json` (см. `creature_portraits`).
 CREATURE_PORTRAIT_DIR = "creature_portraits"
-HERO_PORTRAITS = 144            # 18 классов × 8 героев
+HERO_PORTRAITS = 156            # 144 обычных героя + 12 героев кампаний
 # Классы героев, для которых на вики есть спрайт на карте (AdventureHero):
 # 0–15 — восемь замков SoD, 16–17 — Conflux, 18–19 — Cove, 20–21 — Factory.
 HERO_MAP_CLASSES = 22
@@ -312,19 +312,33 @@ HERO_PORTRAIT_SUFFIX = ("kn", "cl", "rn", "dr", "al", "wz", "hr", "dm",
                         "dk", "nc", "ov", "wl", "br", "bm", "bs", "wh")
 
 
-def hero_portrait_file(hid):
-    """id героя -> имя файла портрета на вики (None, если портрета нет).
+CAMPAIGN_PORTRAIT_START = 144
+CAMPAIGN_PORTRAITS = (
+    "Hpl002sh.png",   # Sir Mullich
+    "Hpl007sh.png",   # Adrienne
+    "Hpl128qc.png",   # Catherine
+    "Hpl003sh.png",   # Dracon
+    "Hpl004sh.png",   # Gelu
+    "Hpl005sh.png",   # Kilgor
+    "Hpl006sh.png",   # Haart Lich
+    "Hpl000sh.png",   # Mutare
+    "Hpl130kn.png",   # Roland
+    "Hpl008sh.png",   # Mutare Drake
+    "Hpl001sh.png",   # Boragus
+    "Hpl131dm.png",   # Xeron
+)
 
-    Портреты есть только у 144 «обычных» героев: базовые восемь замков плюс
-    Conflux. У кампаний и замков HotA (Cove, Factory, Bulwark) на вики лежат
-    отдельные файлы с другой нумерацией — они сюда не входят.
-    """
+
+def hero_portrait_file(hid):
+    """Имя файла портрета по id героя из базовой игры и кампаний."""
     if 0 <= hid < 128:
         return "Hpl%03d%s.png" % (hid, HERO_PORTRAIT_SUFFIX[hid // 8])
     if 128 <= hid < 136:
         return "Hpl%03dpl.png" % (hid - 128)
-    if 136 <= hid < 144:
+    if 136 <= hid < CAMPAIGN_PORTRAIT_START:
         return "Hpl%03del.png" % (hid - 136)
+    if CAMPAIGN_PORTRAIT_START <= hid < HERO_PORTRAITS:
+        return CAMPAIGN_PORTRAITS[hid - CAMPAIGN_PORTRAIT_START]
     return None
 
 
@@ -1277,7 +1291,7 @@ def build_spell_scroll(raw):
 
 
 def build_hero_portraits(raw):
-    """Портреты героев 58×64: клетка = hero_id (только первые 144 героя)."""
+    """Портреты героев 58×64: клетка = hero_id."""
     cw, ch = CELL_PORTRAIT
     out = Image.new("RGBA", (cw * HERO_PORTRAITS, ch), (0, 0, 0, 0))
     missing = []
@@ -1297,9 +1311,9 @@ def build_hero_portraits(raw):
             "count": HERO_PORTRAITS,
             "per_class": 8,
             "classes": list(HERO_CLASSES),
-            "index": "hero_id = 8 * номер класса + номер героя в классе",
+            "index": "hero_id",
             "source": "heroes.thelazy.net Extracted/Sprites/Portraits",
-            "note": "герои с id >= 144 (кампании, HotA-замки) портретов не имеют",
+            "note": "портреты героев кампаний: id 144–155",
         }, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
     return "портреты героев: %d" % HERO_PORTRAITS

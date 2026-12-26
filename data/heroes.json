@@ -1,7 +1,7 @@
 {
  "cell_width": 58,
  "cell_height": 64,
- "count": 144,
+ "count": 156,
  "per_class": 8,
  "classes": [
   "Knight",
@@ -23,7 +23,7 @@
   "Planeswalker",
   "Elementalist"
  ],
- "index": "hero_id = 8 * номер класса + номер героя в классе",
+ "index": "hero_id",
  "source": "heroes.thelazy.net Extracted/Sprites/Portraits",
- "note": "герои с id >= 144 (кампании, HotA-замки) портретов не имеют"
+ "note": "портреты героев кампаний: id 144–155"
 }

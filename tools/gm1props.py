@@ -1057,6 +1057,7 @@ def parse_hero_record(rec):
          "name": rec[H["name"]:H["name"] + 13].split(b"\0")[0].decode("cp1251", "replace"),
          "skills": _hero_skills(rec),
          "spells_learned": [i for i in range(70) if rec[H["spells_learned"] + i]],
+         "spells_available": [i for i in range(70) if rec[H["spells_available"] + i]],
          "artifacts": [{"slot": i,
                         "artifact": i32(H["artifacts_body"] + 8 * i),
                         "sub": i32(H["artifacts_body"] + 8 * i + 4)}
