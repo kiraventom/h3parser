@@ -186,6 +186,16 @@ def marker_radius(kind, s, small=None):
         return max(2, int(round(s * 1.15)))
     return max(2, int(round(s * 0.95)))
 
+# Классы переходов из шаблона объекта в сейве. Имя DEF зависит от
+# цвета монолита и оформления карты, тип остаётся тем же.
+PORTAL_NAMES = {
+    43: "Вход в односторонний монолит",
+    44: "Выход из одностороннего монолита",
+    45: "Двусторонний монолит",
+    103: "Врата подземного мира",
+}
+SUBTERRANEAN_GATE = 103
+
 TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
 
 # --- ресурсы и существа из data/ -------------------------------------------
@@ -289,6 +299,7 @@ SKILL_LEVELS = ("Basic", "Advanced", "Expert")
 # случайные монстры 1–4 и 5–7 уровня. В корпусе встречается только 54, но
 # остальные разобраны по той же записи (h3save-parser, SOD_OBJECT_TYPES).
 ARTIFACT_OBJECT = 5
+GRAIL_ARTIFACT = 2
 MONSTER_LEVELS = {54: None, 71: None, 72: 1, 73: 2, 74: 3, 75: 4,
                   162: 5, 163: 6, 164: 7}
 # Объект города в таблице прототипов (тип 98). В списке объектов у него лежит
@@ -1327,7 +1338,7 @@ def creature_portrait(cid, size):
 
 
 def hero_portrait(hid, size):
-    """Портрет героя по hero_id; None у кампаний и HotA-замков."""
+    """Портрет героя по hero_id, включая героев кампаний с id 144–155."""
     return _atlas_cell(HERO_PORTRAITS_PATH, hid, PORTRAIT_SIZE, size)
 
 
@@ -1356,6 +1367,11 @@ def _json_table(name):
         except (OSError, ValueError):
             _TABLES[name] = {}
     return _TABLES[name]
+
+
+def hero_specialty(hid):
+    """Название специализации героя HotA по id или None."""
+    return _json_table("hero_specialties.json").get(hid)
 
 
 def creature_name(cid):
@@ -1609,6 +1625,66 @@ def blocked_overlay(img, blocked, lvl):
     return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 
+# Направления выходов дорожного тайла до зеркального отражения (Tile+6,
+# биты 4 и 5). Соседние клетки с дорогой не обязательно соединены.
+_ROAD_N, _ROAD_W, _ROAD_E, _ROAD_S = (0, -1), (-1, 0), (1, 0), (0, 1)
+_ROAD_EXITS = (
+    ((_ROAD_E, _ROAD_S),) * 6
+    + ((_ROAD_N, _ROAD_E, _ROAD_S),) * 2
+    + ((_ROAD_W, _ROAD_E, _ROAD_S),) * 2
+    + ((_ROAD_N, _ROAD_S),) * 2
+    + ((_ROAD_W, _ROAD_E),) * 2
+    + ((_ROAD_S,), (_ROAD_E,))
+)
+_ROAD_COLORS = {1: (166, 112, 63), 2: (175, 161, 130), 3: (169, 169, 169)}
+
+
+def _road_cells(res):
+    """Дорожные тайлы каждого уровня: (x, y, цвет, направления выходов)."""
+    raw = res["raw"]
+    w = res["map_size"]
+    levels = [[] for _ in range(res["levels"])]
+    for i, off in enumerate(res["tiles"]["offsets"]):
+        kind, variant, flags = raw[off + 4:off + 7]
+        if kind == 0:
+            continue
+        z, index = divmod(i, w * w)
+        y, x = divmod(index, w)
+        # Для незнакомого варианта хотя бы отмечаем саму клетку дороги.
+        exits = _ROAD_EXITS[variant] if variant < len(_ROAD_EXITS) else ()
+        sx = -1 if flags & 0x10 else 1
+        sy = -1 if flags & 0x20 else 1
+        levels[z].append((x, y, _ROAD_COLORS.get(kind, _ROAD_COLORS[2]),
+                          tuple((dx * sx, dy * sy) for dx, dy in exits)))
+    return levels
+
+
+def _draw_roads(img, roads, scale, x0, y0, cols, rows):
+    """Рисуем от середины клетки до её края, на том же масштабе, что карта."""
+    draw = ImageDraw.Draw(img)
+    width = max(1, scale // 3)
+    half = scale // 2
+    inset = (width - 1) // 2
+    for x, y, color, exits in roads:
+        if not (x0 <= x < x0 + cols and y0 <= y < y0 + rows):
+            continue
+        left = (x - x0) * scale
+        top = (y - y0) * scale
+        cx, cy = left + half, top + half
+        draw.rectangle((cx - inset, cy - inset,
+                        cx - inset + width - 1, cy - inset + width - 1),
+                       fill=color)
+        for dx, dy in exits:
+            if dx:
+                edge = left + (scale - 1 if dx > 0 else 0)
+                box = (min(cx, edge), cy - inset,
+                       max(cx, edge), cy - inset + width - 1)
+            else:
+                edge = top + (scale - 1 if dy > 0 else 0)
+                box = (cx - inset, min(cy, edge),
+                       cx - inset + width - 1, max(cy, edge))
+            draw.rectangle(box, fill=color)
+
 def _star(cx, cy, r, inner=0.45):
     """Восемь точек четырёхконечной звезды радиуса r вокруг (cx, cy).
 
@@ -1787,15 +1863,16 @@ def extract_day(path):
                              if 1 <= s["level"] <= 3 else "?")}
                   for s in h["skills"]]
         spells = [spell_name(sid) for sid in h["spells_learned"]]
+        spellbook = sorted(set(h["spells_learned"]) | set(h["spells_available"]))
         heroes.append({"slot": h["slot"], "hero_id": h["hero_id"],
                        "owner": h["owner"], "x": h["x"], "y": h["y"],
                        "z": h["z"], "level": h["level"], "army": army,
                        "army_stacks": stacks,
                        "strength": hero_strength(stacks, prim[0], prim[1]),
                        "artifacts": worn, "backpack": backpack,
-                       "machines": machines,
+                       "machines": machines, "locked_slots": h["locked_slots"],
                        "artifacts_total": len(worn) + len(backpack),
-                       "skills": skills, "spells": spells,
+                       "skills": skills, "spells": spells, "spellbook_ids": spellbook,
                        "prim": prim, "power": sum(prim),
                        "experience": h.get("experience"),
                        "mana": h.get("spell_points"),
@@ -1866,6 +1943,7 @@ def extract_day(path):
         key = (d["owner"], info["town"], info["level"])
         ext_by_owner[key] = ext_by_owner.get(key, 0) + 1
 
+    town_hero_names = {h["hero_id"]: h["name"] for h in heroes}
     town_rows = []
     for t in res["towns"]["list"]:
         garrison = [{"creature": s["creature"],
@@ -1887,6 +1965,12 @@ def extract_day(path):
                           "available": list(t.get("available") or ()),
                           "dwelling_rows": town_dwelling_rows(t, ext),
                           "garrison": garrison,
+                          "garrisoned_hero": t["garrisoned_hero"],
+                          "visiting_hero": t["visiting_hero"],
+                          "garrisoned_hero_name": town_hero_names.get(t["garrisoned_hero"]),
+                          "visiting_hero_name": town_hero_names.get(t["visiting_hero"]),
+                          "built_this_turn": t["built_this_turn"],
+                          "guild_spells": t["guild_spells"],
                           "garrison_ai": army_ai(garrison)})
 
     mine_rows = []
@@ -1918,8 +2002,8 @@ def extract_day(path):
     if len(records) == len(monster_idx):
         for idx, rec in zip(monster_idx, records):
             counts[idx] = struct.unpack_from("<I", bytes(rec), 0)[0]
-    # Важные объекты: сокровищницы, утопия драконов и «качалки». Узнаём их по
-    # имени дефа из списка объектов — оно же индекс в `object_sprites.json`;
+    # Переходы узнаём по классу объекта, а сокровищницы, утопии и «качалки»
+    # — по имени дефа из списка объектов, ключу в `object_sprites.json`;
     # тип и подтип — для содержимого: у банков, университетов и древа знаний
     # оно лежит в хвосте сейва, а номер записи — в стейте клетки-входа
     # (`gm1map.object_states`).
@@ -1930,14 +2014,28 @@ def extract_day(path):
     for idx, o in enumerate(res["objects"]["list"]):
         if idx not in present:
             continue
+        typ = tpl_types[o["def"]]
+        portal_name = PORTAL_NAMES.get(typ)
+        if portal_name is not None:
+            # Привязываем символ к клетке входа, а не к краю игрового DEF.
+            x, y = o["x"], o["y"]
+            state = states.get(idx)
+            if state is not None and state["class"] == typ:
+                y, x = divmod(state["tile"] % (w * w), w)
+            elif typ == SUBTERRANEAN_GATE:
+                x -= 1
+            object_rows.append({"x": x, "y": y, "z": o["z"], "idx": idx,
+                                "name": portal_name, "kind": "portal",
+                                "def": tpl_all_names[o["def"]],
+                                "type": typ})
+            continue
         info = object_info(tpl_all_names[o["def"]])
         if info is None:
             continue
         row = {"x": o["x"], "y": o["y"], "z": o["z"], "idx": idx,
                "def": info["def"], "name": info["ru"],
                "name_en": info["en"], "kind": info["kind"]}
-        row.update(_object_contents(tpl_types[o["def"]],
-                                   tpl_subs[o["def"]], states.get(idx),
+        row.update(_object_contents(typ, tpl_subs[o["def"]], states.get(idx),
                                    bank_records, uni_records))
         object_rows.append(row)
 
@@ -1974,6 +2072,12 @@ def extract_day(path):
                                  "level": level, "count": count,
                                  "power": power})
 
+    grail = gm1map.buried_grail(res)
+    if grail is not None:
+        x, y, z = grail
+        grail = {"x": x, "y": y, "z": z,
+                 "artifact": GRAIL_ARTIFACT, "name": "Грааль"}
+
     day = {
         "file": path,
         "stem": os.path.splitext(os.path.basename(path))[0],
@@ -1983,11 +2087,13 @@ def extract_day(path):
         "map_size": w,
         "levels": levels,
         "terrain": res["terrain"],
+        "roads": _road_cells(res),
         # непроходимые клетки из самого сейва (Tile+7, бит 0) — слой препятствий
         "blocked": gm1map.tiles_blocked(res),
         "towns": town_rows,
         "mines": mine_rows,
         "artifacts": artifact_rows,
+        "grail": grail,
         "monsters": monster_rows,
         "objects": object_rows,
         "dwellings": dwelling_rows,
@@ -2064,6 +2170,11 @@ class Anim:
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
                  hold=gm1timeline.HOLD_SEC, show=None, view_factor=1.0):
         self.days = days
+        self._grail_history = []
+        last_grail = None
+        for day in days:
+            last_grail = day.get("grail") or last_grail
+            self._grail_history.append(last_grail)
         _fill_bank_levels(days)
         self.scale = scale
         # Во сколько раз готовый кадр уменьшается при показе. Окно-плеер
@@ -2151,10 +2262,10 @@ class Anim:
         """
         return small_scale(s * self.view_factor)
 
-    def _terrain_image(self, lvl, scale=None):
+    def _terrain_image(self, lvl, scale=None, *, roads=True):
         """Террейн уровня, растянутый на `scale` пикселей на клетку.
 
-        Кешируется по (уровень, масштаб, видны ли препятствия): при зуме окно
+        Кешируется по уровню, масштабу, видимости препятствий и дорог. Окно
         просит террейн в масштабе зума каждый раз, а разбор клеток — одна и та
         же работа. Флаг препятствий в ключе потому, что они запекаются в ту же
         картинку (клавиша `o` в окне должна перерисовывать подложку).
@@ -2164,7 +2275,7 @@ class Anim:
         cache = getattr(self, "_terrain", None)
         if cache is None:
             cache = self._terrain = {}
-        key = (lvl, scale, obstacles)
+        key = (lvl, scale, obstacles, roads)
         if key in cache:
             return cache[key]
         w = self.w
@@ -2177,6 +2288,8 @@ class Anim:
         if obstacles:
             img = blocked_overlay(img, self.days[0].get("blocked"), lvl)
         img = img.resize((w * scale, w * scale), Image.NEAREST)
+        if roads:
+            self._draw_level_roads(img, lvl, scale, 0, 0, w, w)
         if len(cache) > 8:                 # зум 1..8 плюс два вида — хватает
             cache.clear()
         cache[key] = img
@@ -2193,10 +2306,17 @@ class Anim:
         целый, а границы вырезки кратны клетке (это проверяет тест «кусок
         карты в масштабе кадра = кадр пиксель в пиксель»).
         """
-        base = self._terrain_image(lvl, 1)
+        base = self._terrain_image(lvl, 1, roads=False)
         x0, y0 = int(x0), int(y0)
         crop = base.crop((x0, y0, x0 + cols, y0 + rows))   # за картой — чёрное
-        return crop.resize((cols * scale, rows * scale), Image.NEAREST)
+        img = crop.resize((cols * scale, rows * scale), Image.NEAREST)
+        self._draw_level_roads(img, lvl, scale, x0, y0, cols, rows)
+        return img
+
+    def _draw_level_roads(self, img, lvl, scale, x0, y0, cols, rows):
+        roads = self.days[0].get("roads")
+        if roads:
+            _draw_roads(img, roads[lvl], scale, x0, y0, cols, rows)
 
     # --- значки карты как спрайты ------------------------------------------
     def _sprite(self, key, size, paint):
@@ -2274,6 +2394,22 @@ class Anim:
             points = [(c, c - r), (c + r, c), (c, c + r), (c - r, c)]
             draw.polygon(points, outline=ARTIFACT_FILL,
                          width=2 if r >= MARKER_MIN_R else 1)
+        return paint
+
+    def _paint_portal(self, r, gate):
+        """Силуэт арки для врат, кольцо для монолита."""
+        width = max(1, r // 3)
+        color = (235, 187, 111) if gate else (126, 212, 245)
+
+        def paint(img, draw, c):
+            box = (c - r, c - r, c + r, c + r)
+            if gate:
+                draw.rounded_rectangle(box, radius=r, fill=DARK_MARKER)
+                draw.arc(box, 180, 360, fill=color, width=width)
+                draw.line((c - r, c, c - r, c + r), fill=color, width=width)
+                draw.line((c + r, c, c + r, c + r), fill=color, width=width)
+            else:
+                draw.ellipse(box, fill=DARK_MARKER, outline=color, width=width)
         return paint
 
     def _paint_town(self, s, owner, built):
@@ -2448,6 +2584,17 @@ class Anim:
                     continue
                 spr, pos = artifact_sprite(a, False)
                 add("artifact", a, spr, pos)
+            # После раскопки сохраняем полупрозрачную метку прежнего места.
+            buried = scene.get("grail")
+            grail = buried or self._grail_history[day_no]
+            if grail is not None and grail["z"] == lvl:
+                cx, cy = px(grail["x"], grail["y"])
+                spr = artifact_icon(grail["artifact"], max(12, s), crisp=True)
+                if spr is None:
+                    spr = self._artifact_mark(icon_size)
+                if buried is None:
+                    spr = ghost_sprite(spr)
+                add("artifact", grail, spr, centered(spr, cx, cy))
 
         if "monsters" in self.show:
             for a in ghosts.get("monsters") or ():
@@ -2465,14 +2612,21 @@ class Anim:
                                                       px, top_left, centered)
                 add("monster", a, spr, pos, **extra)
 
-        # Важные объекты (сокровищницы с охраной, утопия драконов, качалки) —
-        # отдельным слоем: на крупном масштабе их спрайты занимают по шесть
-        # клеток и закрывают карту.
+        # Переходы, сокровищницы, утопии и качалки входят в слой объектов.
+        # У переходов схемные метки, у остальных объектов на крупном
+        # масштабе — спрайты.
         objects = (scene.get("objects") or ()) if "objects" in self.show else ()
         for o in objects:
-            if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
+            if o["z"] != lvl or not 0 <= o["x"] < w or not 0 <= o["y"] < w:
                 continue
             cx, cy = px(o["x"], o["y"])
+            if o["kind"] == "portal":
+                r = max(2, int(round(s * 0.65)))
+                gate = o["type"] == SUBTERRANEAN_GATE
+                mark = self._sprite(("portal", gate, r), 2 * r + 3,
+                                    self._paint_portal(r, gate))
+                add("object", o, mark, centered(mark, cx, cy))
+                continue
             spr = None if small else object_map_sprite(o.get("def"), k_map)
             if spr is not None:
                 add("object", o, spr, top_left(spr, cx, cy))

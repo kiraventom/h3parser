@@ -95,6 +95,28 @@ def run_corpus(label, saves_dir):
     check("[%s] 7. рендер кадра быстрее 0.3 с" % tag, per_frame <= 0.3,
           "%.3f с/кадр при --scale 4" % per_frame)
 
+    # Направления проверяем по стыкам обоих реальных корпусов, а подложку
+    # зума — по краям вырезки в масштабе снимка.
+    bundled = os.path.realpath(saves_dir).startswith(
+        os.path.join(REPO, "examples", "saves") + os.sep)
+    for lvl, roads in enumerate(days[0]["roads"]):
+        if not roads:
+            continue
+        by_cell = {(x, y): exits for x, y, _, exits in roads}
+        x, y, color, _ = roads[0]
+        base = anim.base[lvl]
+        expected = base.crop((x * 4, y * 4, (x + 1) * 4, (y + 1) * 4))
+        actual = anim._terrain_crop(lvl, 4, x, y, 1, 1)
+        check("[%s] дороги уровня %d на кадре и в зуме" % (tag, lvl),
+              actual.getpixel((2, 2)) == color
+              and ImageChops.difference(actual, expected).getbbox() is None
+              and (not bundled
+                   or all((-dx, -dy) in by_cell.get((tx + dx, ty + dy), ())
+                          for (tx, ty), exits in by_cell.items()
+                          for dx, dy in exits)))
+    if bundled:
+        check("[%s] в примере есть дорожные тайлы" % tag, any(days[0]["roads"]))
+
     # --- различия между днями
     hashes = [hashlib.md5(f.tobytes()).hexdigest() for f in frames]
     check("[%s] 2. кадры различаются между днями" % tag,
@@ -476,7 +498,9 @@ def run_corpus(label, saves_dir):
 
     # 3h8. сокровищницы, утопия и качалки попадают в день и рисуются спрайтом
     kinds = sorted({o["kind"] for day in days for o in day.get("objects") or ()})
-    obj_defs = sorted({o["def"] for day in days for o in day.get("objects") or ()})
+    sprite_objects = [o for day in days for o in day.get("objects") or ()
+                      if o["kind"] != "portal"]
+    obj_defs = sorted({o["def"] for o in sprite_objects})
     obj_drawn = [d for d in obj_defs
                  if gm1anim.object_map_sprite(d, 0.5) is not None]
     check("[%s] 3h8. важные объекты — в дне и со спрайтом" % tag,
@@ -617,7 +641,7 @@ def run_corpus(label, saves_dir):
         spr = gm1anim.dwelling_map_sprite(name, 0.5)
         if spr is not None:
             boxes.append((spr.size, gm1anim.sprite_box(spr)))
-    for name in [o["def"] for day in days for o in day.get("objects") or ()][:4]:
+    for name in [o["def"] for o in sprite_objects[:4]]:
         spr = gm1anim.object_map_sprite(name, 1.0)
         if spr is not None:
             boxes.append((spr.size, gm1anim.sprite_box(spr)))
@@ -1042,6 +1066,33 @@ def run_corpus(label, saves_dir):
     print()
 
 
+def test_portal_markers():
+    path = os.path.join(REPO, "examples", "saves", "new", "111.GM1")
+    day = gm1anim.extract_day(path)
+    portals = [o for o in day["objects"] if o["kind"] == "portal"]
+    expected = {(71, 54, 0), (3, 18, 1), (54, 74, 0), (98, 93, 1)}
+    check("монолиты из сейва на обоих уровнях",
+          {(o["x"], o["y"], o["z"]) for o in portals} == expected
+          and all(o["type"] == 45 for o in portals))
+
+    anim = gm1anim.Anim([day], scale=4, show=("objects",))
+    for scale in (4, BIG):
+        marked = {
+            (p["data"]["x"], p["data"]["y"], lvl)
+            for lvl in anim.shown
+            for p in anim.places(day, lvl, 0, scale, 0, 0)
+            if p["kind"] == "object" and p["data"].get("kind") == "portal"
+            and p["spr"] is not None
+        }
+        check("видны все метки монолитов, %d px/клетку" % scale,
+              marked == expected)
+
+    anim.show.clear()
+    check("слой объектов управляет видимостью переходов",
+          all(p["data"].get("kind") != "portal"
+              for lvl in anim.shown for p in anim.places(day, lvl, 0, 4, 0, 0)))
+
+
 def test_trail_levels():
     """13. Стрелки хода — только на своём уровне, а не на обоих сразу.
 
@@ -1096,6 +1147,53 @@ def test_trail_levels():
           "z=0: %s, z=1: %s (пикселей по уровням)" % (ground, deep))
 
 
+def test_buried_grail():
+    path = os.path.join(REPO, "examples", "saves", "new", "111.GM1")
+    res = gm1map.parse_save(path)
+    day = gm1anim.extract_day(path)
+    check("Грааль читается из сейва", gm1map.buried_grail(res) == (21, 91, 0)
+          and day.get("grail") == {"x": 21, "y": 91, "z": 0,
+                                  "artifact": 2, "name": "Грааль"})
+    raw = bytearray(res["raw"])
+    offset = res["game_tail"]["offset"]
+    raw[offset + 8] = 0
+    check("после раскопки Грааль отсутствует",
+          gm1map.buried_grail(dict(res, raw=raw)) is None)
+    raw[offset + 8] = 1
+    raw[offset + 6] = 2
+    check("уровень Грааля проверяется по карте",
+          gm1map.buried_grail(dict(res, raw=raw)) is None)
+
+    grail = dict(day["grail"], z=1)
+    scene = dict(day, grail=grail)
+    anim = gm1anim.Anim([day], scale=4, show=("artifacts",))
+    places = [p for p in anim.places(scene, 1, 0, 4, 0, 0)
+              if p["data"] is grail]
+    check("иконка Грааля только на своём уровне и в слое артефактов",
+          len(places) == 1
+          and places[0]["spr"] is gm1anim.artifact_icon(2, 12, crisp=True)
+          and all(p["data"] is not grail
+                  for p in anim.places(scene, 0, 0, 4, 0, 0)))
+    anim.show.clear()
+    check("Грааль скрывается вместе со слоем артефактов",
+          all(p["data"] is not grail
+              for p in anim.places(scene, 1, 0, 4, 0, 0)))
+
+    dug = dict(day, grail=None)
+    history = gm1anim.Anim([dug, scene, dug, dug], scale=4,
+                           show=("artifacts",))
+    def marks(index):
+        return [p["spr"] for p in history.places(history.days[index], 1,
+                                                 index, 4, 0, 0)
+                if p["data"] is grail]
+    check("выкопанный Грааль остаётся полупрозрачным на следующих кадрах",
+          not marks(0) and len(marks(1)) == 1
+          and all(len(marks(i)) == 1
+                  and marks(i)[0].getchannel("A").getextrema()[1]
+                  < marks(1)[0].getchannel("A").getextrema()[1]
+                  for i in (2, 3)))
+
+
 def run_gm2_names():
     """7b. Отбор файлов: `.GM2` берётся по тому же правилу имени, что `.GM1`.
 
@@ -1140,8 +1238,10 @@ def main():
             check("найдены сейвы %s" % saves_dir, False, "каталог пуст")
             continue
         run_corpus(label, saves_dir)
+    test_buried_grail()
     test_trail_levels()
     run_gm2_names()
+    test_portal_markers()
     print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))

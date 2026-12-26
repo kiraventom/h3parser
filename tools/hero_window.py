@@ -9,19 +9,18 @@
 
 Что попадает в окно:
 
-  * портрет героя (58×64, по `hero_id`; у кампаний и HotA-замков портретов
-    нет — рамка остаётся пустой, как на фоне);
+  * портрет героя (58×64, по `hero_id`, включая героев кампаний);
   * имя, уровень и класс (`Knight`, `Overlord`, …);
   * четыре первичных навыка с иконками и значениями;
   * ряды ниже — как в окне героя из игры: в первой строке слева место
-    специализации (её пока не рисуем — для неё в сейве нет данных), во
+    специализации, во
     второй — опыт слева и мана (с максимумом) справа от него;
   * восемь вторичных навыков: иконка уровня и две подписи справа —
     уровень (`Basic`/`Advanced`/`Expert`) и название навыка;
   * надетые артефакты по своим местам на кукле (шлем, плащ, амулет,
     оружие, щит, доспех, два кольца, сапоги, четыре misc-слота и `misc5`),
     машины (баллиста, телега, палатка, катапульта) и книга заклинаний —
-    у книги бейдж с числом выученных заклинаний;
+    у книги бейдж с числом доступных заклинаний;
   * рюкзак — в ряду под куклой (пять видимых слотов, дальше «+N»);
   * армия — семь стеков в нижней полосе, портрет + количество.
 
@@ -49,6 +48,7 @@ from popup_canvas import (ADD, CELL,  # noqa: F401
 BG_PATH = os.path.join(gm1anim.HERO_UI_DIR, "heroqscr.png")
 PSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "pskill.png")
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
+LOCK_PATH = os.path.join(gm1anim.DATA_DIR, "art_icons", "lock.png")
 SECSKILL_FIRST = 1                # в таблице Secsk32 первая клетка — пустая
 
 SIZE = (671, 586)                 # размер фона Heroscr3.png
@@ -66,7 +66,8 @@ STAT_LABELS = ("Атака", "Защита", "Магия", "Знания")
 # Строки под первичными навыками: в первой (18,181) в игре стоит
 # специализация героя, во второй (18,227) — опыт слева и мана справа.
 # Раньше опыт рисовался на месте специализации, а мана — на месте опыта.
-SPEC_SLOT = (18, 181)             # зарезервировано под специализацию
+SPEC_SLOT = (18, 181)
+SPEC_TEXT = (SPEC_SLOT[0] + 48, SPEC_SLOT[1] + 6)
 EXP_SLOT = (18, 227)
 MANA_SLOT = (161, 227)            # правая колонка: иконка маны
 EXP_TEXT = (66, 236)
@@ -253,6 +254,11 @@ def hero_window(hero, spells_total=None, prev=None):
                 _text(draw, (slot[0] + CELL - 3, slot[1] + CELL - 2),
                       str(prim[i]), size=15, weight="semibold", anchor="rs")
 
+    specialty = gm1anim.hero_specialty(hero.get("hero_id"))
+    if specialty:
+        _text(draw, SPEC_TEXT, "Специализация", size=11, fill=DIM)
+        _text(draw, (SPEC_TEXT[0], SPEC_TEXT[1] + 15), specialty, size=14)
+
     # опыт — слева, мана (с максимумом) — в правой колонке той же строки
     mana = hero.get("mana")
     mana_max = max_mana(hero)
@@ -332,10 +338,18 @@ def hero_window(hero, spells_total=None, prev=None):
         if slot_no == 17 and icon is not None:
             total = spells_total
             if total is None:
-                total = len(hero.get("spells") or [])
+                total = len(hero.get("spellbook_ids", hero.get("spells")) or [])
             if total:
                 _badge(canvas, draw, (pos[0] + CELL - 14, pos[1] + CELL - 15),
                        str(total))
+
+    locked_slots = hero.get("locked_slots") or []
+    if locked_slots:
+        icon = _sheet(LOCK_PATH)
+        for slot_no in locked_slots:
+            pos = SLOT_POS.get(slot_no)
+            if pos is not None:
+                _paste(canvas, icon, pos)
 
     # --- рюкзак -----------------------------------------------------------
     backpack = hero.get("backpack") or []
