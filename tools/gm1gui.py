@@ -700,6 +700,7 @@ class PlayerView(QWidget):
         self._hover = None
         self._hover_text = None
         self._glow = {}                  # кеш подсветки: (спрайт, толщина)
+        self._sprq = {}                  # кеш QImage спрайтов для подсветки
         # куда лёг кадр в холсте и с каким коэффициентом (окно может быть
         # меньше кадра — тогда кадр показывается уменьшенным)
         self._frame_rect = QRect(0, 0, 0, 0)
@@ -1138,15 +1139,34 @@ class PlayerView(QWidget):
             thickness = max(1, int(round(GLOW_EDGE_PX / per_px)))
             glow = self._glow_image(spr, thickness)
             x, y = item["pos"]
-            step = item.get("step") or 1.0
+            area = QRectF(x, y, spr.width * step, spr.height * step)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
                                   per_px < 1.0)
-            painter.drawImage(QRectF(x, y, spr.width * step,
-                                     spr.height * step), glow)
+            # сначала сам спрайт — поверх всего, что уже нарисовано в кадре:
+            # под курсором объект виден целиком, даже если его перекрывает
+            # сосед, нарисованный позже (тот, что ниже по Y, см. Anim.places)
+            painter.drawImage(area, self._sprite_qimage(spr))
+            painter.drawImage(area, glow)
         else:
             painter.setPen(QPen(QColor(255, 255, 255), 2))
             painter.drawRoundedRect(QRectF(item["rect"]), 3, 3)
         painter.restore()
+
+    def _sprite_qimage(self, spr):
+        """QImage самого спрайта для подсветки — кеш, как у каймы.
+
+        Кешируется по `id(spr)`: пока кеш жив, спрайт не соберётся заново
+        (спрайты приходят из кешей `gm1anim` и живут долго).
+        """
+        key = id(spr)
+        entry = self._sprq.get(key)
+        if entry is not None and entry[0] is spr:
+            return entry[1]
+        image = pil_to_qimage_rgba(spr)
+        self._sprq[key] = (spr, image)
+        if len(self._sprq) > 256:
+            self._sprq.clear()
+        return image
 
     def _glow_image(self, spr, thickness):
         """Картинка подсветки: белая кайма шириной `thickness` + лёгкая заливка.
