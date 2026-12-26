@@ -903,7 +903,8 @@ hero_owner            u8[198]  владелец слота: 0..7, 0x40 (выкл
 hero_can_be_hired_by  u8[198]  1 байт = битмаска игроков, кто может нанять
 game_tail (130 байт):
   +0  u8[2]            +2 i16 grail_x  +4 i16 grail_y  +6 i8 grail_z
-  +7  u8[3]            +10 u8 is_cheater
+  +7  u8                +8 u8 grail_is_present
+  +9  u8               +10 u8 is_cheater
   +11 u16 day          +13 u16 week    +15 u16 month
   +17 u8[32]           +49 int32[7] artifact_merchants
   +77 u8[32] visited_objects   +109 u8[8] keymasters_tents

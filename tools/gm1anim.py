@@ -289,6 +289,7 @@ SKILL_LEVELS = ("Basic", "Advanced", "Expert")
 # случайные монстры 1–4 и 5–7 уровня. В корпусе встречается только 54, но
 # остальные разобраны по той же записи (h3save-parser, SOD_OBJECT_TYPES).
 ARTIFACT_OBJECT = 5
+GRAIL_ARTIFACT = 2
 MONSTER_LEVELS = {54: None, 71: None, 72: 1, 73: 2, 74: 3, 75: 4,
                   162: 5, 163: 6, 164: 7}
 # Объект города в таблице прототипов (тип 98). В списке объектов у него лежит
@@ -2035,6 +2036,12 @@ def extract_day(path):
                                  "level": level, "count": count,
                                  "power": power})
 
+    grail = gm1map.buried_grail(res)
+    if grail is not None:
+        x, y, z = grail
+        grail = {"x": x, "y": y, "z": z,
+                 "artifact": GRAIL_ARTIFACT, "name": "Грааль"}
+
     day = {
         "file": path,
         "stem": os.path.splitext(os.path.basename(path))[0],
@@ -2050,6 +2057,7 @@ def extract_day(path):
         "towns": town_rows,
         "mines": mine_rows,
         "artifacts": artifact_rows,
+        "grail": grail,
         "monsters": monster_rows,
         "objects": object_rows,
         "dwellings": dwelling_rows,
@@ -2126,6 +2134,11 @@ class Anim:
                  title=None, panel_w=None, speed=gm1timeline.SPEED_DEFAULT,
                  hold=gm1timeline.HOLD_SEC, show=None, view_factor=1.0):
         self.days = days
+        self._grail_history = []
+        last_grail = None
+        for day in days:
+            last_grail = day.get("grail") or last_grail
+            self._grail_history.append(last_grail)
         _fill_bank_levels(days)
         self.scale = scale
         # Во сколько раз готовый кадр уменьшается при показе. Окно-плеер
@@ -2519,6 +2532,17 @@ class Anim:
                     continue
                 spr, pos = artifact_sprite(a, False)
                 add("artifact", a, spr, pos)
+            # После раскопки сохраняем полупрозрачную метку прежнего места.
+            buried = scene.get("grail")
+            grail = buried or self._grail_history[day_no]
+            if grail is not None and grail["z"] == lvl:
+                cx, cy = px(grail["x"], grail["y"])
+                spr = artifact_icon(grail["artifact"], max(12, s), crisp=True)
+                if spr is None:
+                    spr = self._artifact_mark(icon_size)
+                if buried is None:
+                    spr = ghost_sprite(spr)
+                add("artifact", grail, spr, centered(spr, cx, cy))
 
         if "monsters" in self.show:
             for a in ghosts.get("monsters") or ():
