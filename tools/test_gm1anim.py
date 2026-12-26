@@ -1132,15 +1132,17 @@ def test_portal_markers():
 
     anim = gm1anim.Anim([day], scale=4, show=("objects",))
     for scale in (4, BIG):
-        marked = {
-            (p["data"]["x"], p["data"]["y"], lvl)
-            for lvl in anim.shown
-            for p in anim.places(day, lvl, 0, scale, 0, 0)
-            if p["kind"] == "object" and p["data"].get("kind") == "portal"
-            and p["spr"] is not None
-        }
-        check("видны все метки монолитов, %d px/клетку" % scale,
-              marked == expected)
+        placements = [p for lvl in anim.shown
+                      for p in anim.places(day, lvl, 0, scale, 0, 0)
+                      if p["kind"] == "object" and p["data"].get("kind") == "portal"]
+        visible = {(p["data"]["x"], p["data"]["y"], p["data"]["z"])
+                   for p in placements if p["spr"] is not None}
+        check("видны все монолиты, %d px/клетку" % scale, visible == expected)
+        sprites = [gm1anim.object_map_sprite(p["data"]["def"], scale / gm1anim.MAP_TILE)
+                   for p in placements]
+        check("спрайты монолитов соответствуют масштабу %d px/клетку" % scale,
+              all(sprite is not None and (p["spr"] is sprite) == (scale == BIG)
+                  for p, sprite in zip(placements, sprites)))
 
     anim.show.clear()
     check("слой объектов управляет видимостью переходов",

@@ -154,8 +154,8 @@ id заклинания для свитка), байты книги заклин
 и уровень 1..3. Подсказка окна должна называть их именами.
 
 Откуда: метаданные вендорного `vendor/h3sed` (MIT, `version/hota.py` —
-`IDS`, `ARTIFACTS`, `SPECIAL_ARTIFACTS`, `SPELLS`, `SKILLS`). Ничего не
-дописано руками; файлы пересобираются одной командой:
+`IDS`, `ARTIFACTS`, `SPECIAL_ARTIFACTS`, `SPELLS`, `SKILLS`). Дополнительные
+эффекты описаны в `tools/gen_tables.py`. Для пересборки таблиц выполните
 
 ```bash
 python3 tools/gen_tables.py
@@ -164,10 +164,14 @@ python3 tools/gen_tables.py
 | файл | что внутри | проверка |
 |---|---|---|
 | `artifacts.json` | 163 записи: id → имя, включая `1 = Spell Scroll` и `146 = Cannon` | все 94 id артефактов на земле и все id в слотах героев нашлись |
-| `artifact_effects.json` | известные эффекты артефактов по id | первичные характеристики и выдаваемые заклинания из h3sed, иммунитеты, бонусы к навыкам, ресурсы и текстовые эффекты из [HotA Wiki](https://wiki.hotameta.com/wiki/List_of_artifacts) |
+| `artifact_effects.json` | известные эффекты артефактов по id | характеристики, заклинания и состав сборных артефактов из h3sed, прочие эффекты по [Heroes 3 Wiki](https://heroes.thelazy.net/index.php/List_of_artifacts) для HotA |
 | `spells.json` | 69 заклинаний: id → имя (id — позиция байта в книге) | имена сходятся с h3sed на 1884 героях |
 | `spells_meta.json` | 70 заклинаний: id → `level` (1–5) и `school` (`air`/`fire`/`earth`/`water`/`all`) | снято с таблицы `List of spells` вики (колонки School и Lvl); в `spells.json` нет 57 (`Titan's Lightning Bolt` — не книжное), здесь он есть |
 | `skills.json` | 30 навыков: 28 базовых + HotA `Interference`, `Runes` | id/уровни сходятся с h3sed на 1884 героях |
+
+В `artifact_effects.json` поле `components` содержит id частей в порядке слотов.
+`morale` и `luck` меняют мораль и удачу своей армии, `enemy_morale` и
+`enemy_luck` — вражеской. Для свитка эффект определяется по `sub` в сейве.
 
 Тонкость: `IDS` — общий словарь на все категории, поэтому «Spell Scroll:
 Berserk» имеет не id артефакта, а упакованное значение `1 | spell << 32`;
@@ -207,13 +211,15 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `building_icons.json` | раскладка иконок построек | `icons`: имя файла → клетка; пары «бит маски зданий → файл» — в `tools/town_buildings.py` |
 | `dwelling_sprites.png` | жилище на карте | одна строка, клетка 160×137, индекс — имя дефа жилища из сейва (`avgpike0`, `avggorg0`, …); спрайт в клетке прижат низом |
 | `dwelling_sprites.json` | раскладка жилищ | `dwellings`: деф → клетка. Пары «существо → деф» (`DWELLING_DEFS` в `gm1anim`) в JSON нет: она выписана руками по сокращениям имён дефов и сверена с сейвами (`test_gm1popups.py`: все пары, которые игра положила в записи жилищ, совпали) |
-| `object_sprites.png` | важный объект: сокровищница, утопия драконов, «качалка» | одна строка, клетка 196×141, индекс — имя дефа объекта из сейва (`avxbnk60`, `avsutop0`, `avsmarl`, …) |
-| `object_sprites.json` | раскладка важных объектов | `objects`: деф → клетка, `names`: деф → английское и русское имя, `kinds`: деф → `bank` / `utopia` / `booster` |
+| `object_sprites.png` | важный объект: сокровищница, утопия драконов, «качалка», переход | одна строка, клетка 196×141, индекс — имя дефа объекта из сейва (`avxbnk60`, `avsutop0`, `avsmarl`, …) |
+| `object_sprites.json` | раскладка важных объектов | `objects`: деф → клетка, `names`: деф → английское и русское имя, `kinds`: деф → `bank` / `utopia` / `booster` / `town_gate` / `portal` |
 | `vwsymbol.png` | иконки «просмотра мира» (`VwSymbol.def`) для мелкого масштаба карты | одна строка, клетка 27×16 (так они лежат на вики — щит с тенью шире, чем выше), индекс = `цвет игрока × 7 + номер ресурса`; последний набор (`players - 1`) — нейтральный |
 | `vwsymbol.json` | раскладка иконок | `icons`: семь шахт по ресурсам, `per_player: 7`, `players: 9` (8 цветов игроков + ничейный) |
 | `vwmarks.png` | значки «просмотра мира» для мелкого масштаба: флаг города, щит героя, звезда артефакта | одна строка, клетка 20×16; пары «флаг, щит» на каждый из девяти цветов (8 игроков + нейтральный), затем одна голубая пятиконечная звезда; в клетке значок прижат низом по центру |
 | `vwmarks.json` | раскладка значков | `kinds: ["flag", "shield", "star"]`, `per_color: 2`, `players: 9`; индекс = `цвет × per_color + (0 — флаг, 1 — щит)`, звезда — последняя клетка (`18`) |
 | `popup_ui/frame.png`, `popup_ui/fill.png` | подложка попапов: рамка диалога и кожа внутри | рамка — `Recq320.png` с вики 320×320 (угол 20×20 с золотым орнаментом, полоса 14 px); кожа — `Diboxbck.png` 256×256, бесшовная (разрыв на стыке 7.0 при среднем шаге текстуры 6.9), тайлится; оба — со страницы `Extracted/UI/Back` |
+| `popup_ui/Pskill.png`, `popup_ui/Resour82.png` | первичные навыки и ресурсы карточки артефакта, ячейки 82×93 | [Pskill](https://heroes.thelazy.net/images/0/0b/Pskill.png), [Resour82](https://heroes.thelazy.net/images/0/0a/Resour82.png), исходные полосы без изменений |
+| `popup_ui/Morale*.gif`, `popup_ui/Luck*.gif` | положительный и отрицательный [боевой дух](https://heroes.thelazy.net/index.php/Morale) и [удача](https://heroes.thelazy.net/index.php/Luck) | с вики, варианты ±1, для штрафа удачи — HotA |
 | `popup_ui/popup_ui.json` | геометрия 9-slice | `corner: 20`, `border: 14`, `tint: 0.72` (яркость центра относительно исходной текстуры: интерьер рамки — (41,21,16), у кожи — (76,49,27)) |
 | `hero_modes/backpack.png` | подложка рюкзака героя | `Bkpack.png` с вики, 369×369 — ровно 8×8 слотов по 46 px |
 | `hero_modes/spellbook.png` | разворот книги заклинаний | `Spelbk2.png` с вики, 800×600; попап собирается только из страниц: `book_box` (68,44)-(737,452) отрезает обложку, мраморную рамку окна и каменный стол, всё увеличивается в 1.5 — на выходе 1004×612. Страницы для записей — (70,46)-(392,450) и (402,46)-(735,450), внутри ещё поля `page_pad` (20,12) от золотого орнамента; внизу исходника четыре закладки школ, в попап они не едут |
@@ -260,6 +266,14 @@ python3 tools/gen_sprites.py --check      # только «файлы на ме�
 добавлены жилища Башни (`avgmage0`, `avggarg0`, `avggrem0`, `avggeni0`,
 `avgnaga0`, `avgtitn0`), колизей HotA (`avsmgarn`) и городские врата (`avxtwngt`,
 [исходный PNG](https://heroes.thelazy.net/images/5/59/Avxtwngt.png)).
+
+Этим же шагом добавлены варианты монолитов и врат подземного мира
+(`Avtcave`, `Avtcave2`). Сложите PNG по именам DEF в `raw/objects/` и
+запустите `python3 tools/gen_sprites.py --raw /path/to/raw --append objects`.
+На крупном масштабе карта выбирает спрайт по DEF, на обзорном масштабе
+использует схематический значок перехода.
+[Монолиты и снежные врата](https://heroes.thelazy.net/index.php/Extracted/Sprites/AdventureObjects3),
+[обычные врата](https://heroes.thelazy.net/images/e/e7/Avtcave.png).
 
 Маски полотна флага считает отдельный скрипт — сырьё вики ему не нужно, он
 читает уже собранные таблицы:

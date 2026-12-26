@@ -135,9 +135,12 @@ def main():
     )
     for title, kind, data in cases:
         img = sprite_popups.popup_image(kind, data)
+        expected_width = sprite_popups.WIDTH
+        if kind == "artifact":  # у шлема четыре первичных характеристики
+            expected_width += sprite_popups.EFFECT_CELL
         check("%s: попап собирается картинкой" % title,
               img is not None and img.mode == "RGB"
-              and img.width == sprite_popups.WIDTH
+              and img.width == expected_width
               and img.height > sprite_popups.HEADER_ICON,
               "%s" % ((img.size if img is not None else None),))
         check("%s: поверх подложки что-то нарисовано" % title,
@@ -151,6 +154,11 @@ def main():
     check("артефакт: том и свиток показывают выдаваемые заклинания",
           bool(tome) and "Chain Lightning" in tome[0]
           and scroll == ["Даёт заклинание: Berserk"], str(scroll))
+    for aid, kind in ((87, "spells"), (106, "immunity")):
+        effect = sprite_popups._artifact_effect({"artifact": aid})
+        levels = [hero_modes.spell_name_sort_key(name)[0] for name in effect[kind]]
+        check("артефакт %d: заклинания по возрастанию уровня" % aid,
+              len(set(levels)) > 1 and levels == sorted(levels), str(levels))
     for aid, sub, mark, values in (
         (12, None, "primary", ["+12", "-3"]),
         (1, 59, "spells", [None]),
@@ -169,6 +177,30 @@ def main():
             colors = image.convert("RGB").getcolors(image.width * image.height)
             check("артефакт %d: цвет отметки заклинания" % aid,
                   any(rgb == color for _, rgb in colors))
+    for aid, values in ((45, ["+1", "+1"]), (154, ["-2"]), (157, ["-2"])):
+        effects = sprite_popups._artifact_effect_icons(
+            sprite_popups._artifact_effect({"artifact": aid}))
+        check("артефакт %d: спрайты морали и удачи со знаком" % aid,
+              [value for _, _, value, _ in effects] == values
+              and all(icon is not None and icon.size == (82, 93)
+                      for icon, _, _, _ in effects))
+    for aid in (36, 140):
+        effects = sprite_popups._artifact_effect_icons(
+            sprite_popups._artifact_effect({"artifact": aid}))
+        card = sprite_popups.Card(sprite_popups.WIDTH + sprite_popups.EFFECT_CELL)
+        draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        rows = list(card._effect_rows(draw, {"effects": effects}))
+        check("артефакт %d: четыре спрайта из крупных атласов в одном ряду" % aid,
+              len(rows) == 1 and len(rows[0][1]) == 4
+              and all(icon.size == (82, 93) for icon, _, _, _ in effects))
+    dragon = {"artifact": 134, "name": gm1anim.artifact_name(134)}
+    components = sprite_popups._artifact_effect(dragon)["components"]
+    image = sprite_popups.artifact_image(dragon)
+    check("артефакт: девять частей Мощи Отца Драконов входят в рамку",
+          len(components) == 9
+          and image.width >= 9 * sprite_popups.REWARD_ICON + 8 * sprite_popups.COMPONENT_GAP
+          + 2 * (geom["border"] + sprite_popups.PAD)
+          and any(line.count(" + ") == 8 for line in sprite_popups.artifact_effect_lines(dragon)))
     titan_bolt = sprite_popups._artifact_effect_icons(
         sprite_popups._artifact_effect({"artifact": 135}))[-1]
     check("артефакт: особое заклинание Грома титана имеет иконку",
