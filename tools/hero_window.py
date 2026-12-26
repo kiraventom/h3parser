@@ -49,6 +49,7 @@ from popup_canvas import (ADD, CELL,  # noqa: F401
 BG_PATH = os.path.join(gm1anim.HERO_UI_DIR, "heroqscr.png")
 PSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "pskill.png")
 SECSKILL_PATH = os.path.join(gm1anim.HERO_UI_DIR, "secskill.png")
+LOCK_PATH = os.path.join(gm1anim.DATA_DIR, "art_icons", "lock.png")
 SECSKILL_FIRST = 1                # в таблице Secsk32 первая клетка — пустая
 
 SIZE = (671, 586)                 # размер фона Heroscr3.png
@@ -336,6 +337,14 @@ def hero_window(hero, spells_total=None, prev=None):
             if total:
                 _badge(canvas, draw, (pos[0] + CELL - 14, pos[1] + CELL - 15),
                        str(total))
+
+    locked_slots = hero.get("locked_slots") or []
+    if locked_slots:
+        icon = _sheet(LOCK_PATH)
+        for slot_no in locked_slots:
+            pos = SLOT_POS.get(slot_no)
+            if pos is not None:
+                _paste(canvas, icon, pos)
 
     # --- рюкзак -----------------------------------------------------------
     backpack = hero.get("backpack") or []

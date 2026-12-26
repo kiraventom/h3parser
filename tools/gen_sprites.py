@@ -499,8 +499,10 @@ def build_art_icons(raw):
     n = 0
     for name in sorted(os.listdir(src)):
         base = name[len("ArtifactsInventory"):-len(".png")]
-        if not base.isdigit():
-            continue                     # ArtifactsInventoryLock.png — не артефакт
+        if name == "ArtifactsInventoryLock.png":
+            base = "lock"
+        elif not base.isdigit():
+            continue
         im = Image.open(os.path.join(src, name)).convert("RGBA")
         save(im, os.path.join(dst, "%s.png" % base))
         n += 1
@@ -1515,7 +1517,7 @@ def main(argv=None):
                 os.path.join(DATA, "hero_modes", "spells.png"),
                 os.path.join(DATA, "hero_modes", "hero_modes.json"),
                 os.path.join(DATA, "spells_meta.json"),
-                os.path.join(DATA, "art_icons"),
+                os.path.join(DATA, "art_icons", "lock.png"),
                 os.path.join(DATA, "units_portraits.png"),
                 os.path.join(DATA, "units_map.png"),
                 os.path.join(DATA, "units_map.json"),

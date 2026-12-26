@@ -1793,7 +1793,7 @@ def extract_day(path):
                        "army_stacks": stacks,
                        "strength": hero_strength(stacks, prim[0], prim[1]),
                        "artifacts": worn, "backpack": backpack,
-                       "machines": machines,
+                       "machines": machines, "locked_slots": h["locked_slots"],
                        "artifacts_total": len(worn) + len(backpack),
                        "skills": skills, "spells": spells,
                        "prim": prim, "power": sum(prim),
