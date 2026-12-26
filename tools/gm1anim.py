@@ -1952,6 +1952,7 @@ def extract_day(path):
                 x -= 1
             object_rows.append({"x": x, "y": y, "z": o["z"], "idx": idx,
                                 "name": portal_name, "kind": "portal",
+                                "def": tpl_all_names[o["def"]],
                                 "type": typ})
             continue
         info = object_info(tpl_all_names[o["def"]])
