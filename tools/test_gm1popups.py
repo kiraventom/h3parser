@@ -151,9 +151,27 @@ def main():
     check("артефакт: том и свиток показывают выдаваемые заклинания",
           bool(tome) and "Chain Lightning" in tome[0]
           and scroll == ["Даёт заклинание: Berserk"], str(scroll))
-    check("артефакт: карточка рисует дополнительную строку эффекта",
-          sprite_popups.artifact_image({"artifact": 12}).height
-          > sprite_popups.artifact_image({"artifact": 2}).height)
+    for aid, sub, mark, values in (
+        (12, None, None, ["+12", "-3"]),
+        (1, 59, "spells", [None]),
+        (106, None, "immunity", [None, None]),
+        (60, None, None, ["+5%"]),
+        (115, None, None, ["+1000"]),
+    ):
+        artifact = {"artifact": aid, "sub": sub, "name": gm1anim.artifact_name(aid, sub)}
+        effects = sprite_popups._artifact_effect_icons(sprite_popups._artifact_effect(artifact))
+        check("артефакт %d: иконки и модификаторы" % aid,
+              [value for _, _, value, _ in effects] == values
+              and all(icon is not None and kind == mark for icon, _, _, kind in effects))
+        if mark:
+            image = sprite_popups.artifact_image(artifact)
+            color = sprite_popups.ADD if mark == "spells" else sprite_popups.GONE
+            colors = image.convert("RGB").getcolors(image.width * image.height)
+            check("артефакт %d: цвет отметки заклинания" % aid,
+                  any(rgb == color for _, rgb in colors))
+    check("артефакт: прирост от рук Легиона отображается текстом",
+          sprite_popups.artifact_effect_lines({"artifact": 121}) ==
+          ["Прирост существ 5-го уровня в городе: +2 в неделю"])
 
     # --- 2b. флаг владельца — только у того, что можно захватить -----------
     # Смотрим, что попап передал в шапку: флаг — отдельная картинка справа,
