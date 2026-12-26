@@ -1060,7 +1060,27 @@ def _save_code_from_name(stem):
     return month, week, day
 
 
+def test_occupied_utopia():
+    # 312.GM2: на разграбленной утопии стоит герой 115. Его ID как
+    # Tile+14 указывал бы на банк №0 с совершенно другой охраной.
+    raw = bytearray(48)
+    raw[gm1map.TILE_ACCESS_OFF] = gm1map.TILE_ACCESS_ENTRANCE
+    struct.pack_into("<HHHI", raw, 8, 34, 0, 0, 115)
+    struct.pack_into("<IBI", raw, 22 + 11, 25, 1, 0xFE06A07F)
+    hero = dict(hero_id=115, on_map=True, offset=22, x=77, y=55, z=0)
+    res = {"raw": raw, "map_size": 144, "heroes": {"list": [hero]},
+           "tiles": {"offsets": [0]},
+           "objects": {"count": 1, "list": [{"def": 0}]},
+           "templates": {"types": [25], "subtypes": [0]}}
+    check("чужой герой не даёт ложный индекс банка", not gm1map.object_states(res))
+    hero.update(x=0, y=0)
+    state = gm1map.object_states(res)[0]
+    check("разграбленная утопия под героем", state["class"] == 25
+          and state["props"] == 0xFE06A07F)
+
+
 def main(argv):
+    test_occupied_utopia()
     tags = [a for a in argv[1:] if not a.startswith("-")] or ["old", "new"]
     for tag in tags:
         if tag not in CORPUS:
