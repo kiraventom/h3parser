@@ -546,11 +546,10 @@ def test_corpus(label, folder):
           town is not None and town["text"].startswith("город")
           and "зданий:" in town["text"],
           (town or {}).get("text", ""))
-    towns_of_day = [t for t in day["towns"] if t["z"] in shown
-                    and t["x"] < size and t["y"] < size]
-    want_faction = gm1anim.town_faction(towns_of_day[0]["type"])
     check("%s: у города в подсказке есть имя и фракция" % label,
-          town is not None and "(%s)" % want_faction in town["text"],
+          town is not None
+          and "(%s)" % gm1anim.town_faction(town["data"]["type"])
+          in town["text"],
           (town or {}).get("text", ""))
 
     # новые поля подсказок: гарнизоны, постройки, артефакты/навыки/заклинания
@@ -1042,10 +1041,11 @@ def test_corpus(label, folder):
     anim = player.anim
     s_disp = anim.display_scale(player.zoom)
     k = anim.scale / float(s_disp)
-    lvl0 = anim.shown[0]
-    day_hero = [h for h in day["heroes"] if h["z"] == lvl0][0]
     hot = player._hotspots()          # список пересобран после слоёв
     hero_item = [h for h in hot if h["kind"] == "hero"][0]
+    # данные — того героя, чья горячая зона: порядок списка теперь по Y
+    # (см. #40), а не в порядке героев дня
+    day_hero = hero_item["data"]
     hero_rect = hero_item["rect"]
     hero_mark = (gm1anim.vw_mark("shield", day_hero.get("owner"),
                                  max(12, int(round(1.6 * s_disp))))
