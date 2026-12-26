@@ -84,7 +84,7 @@ GONE = popup_canvas.GONE
 OBJECT_KIND_WORDS = {"bank": "сокровищница", "utopia": "утопия драконов",
                      "booster": "качалка"}
 # Объекты, у которых имя уже готовое название: «качалка: университет» не надо
-SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw"}
+SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw", "avxtwngt"}
 
 
 def owner_name(owner):

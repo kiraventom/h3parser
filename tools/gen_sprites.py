@@ -126,9 +126,8 @@ RUNES_LEVELS = ("Basic", "Advanced", "Expert")
 DWELLING_DIR = "dwellings"
 OBJECT_DIR = "objects"
 # Какие объекты считаются важными: сокровищницы с охраной (дефы avxbnk10…90),
-# утопия драконов и «качалки» — здания, которые навсегда поднимают статы
-# героя. Имена английские (по ним объект узнаётся на вики) и русские (их
-# показывает подсказка в плеере).
+# утопия драконов, «качалки» и городские врата. Английские имена помогают
+# найти объект на вики, русские используются в подсказках плеера.
 OBJECT_NAMES = {
     "avxbnk10": ("Cyclops Stockpile", "склады циклопов"),
     "avxbnk20": ("Dwarven Treasury", "сокровищница гномов"),
@@ -139,6 +138,7 @@ OBJECT_NAMES = {
     "avxbnk70": ("Dragon Fly Hive", "улей змеиных мух"),
     "avxbnk80": ("Wolf Raider Picket", "волчий пикет"),
     "avxbnk90": ("Experimental Shop", "экспериментальная мастерская"),
+    "avxtwngt": ("Town Gate", "Городские врата"),
     "avsutop0": ("Dragon Utopia", "утопия драконов"),
     "avsutopw": ("Dragon Utopia (snow)", "утопия драконов (снег)"),
     "avslibr0": ("Library of Enlightenment", "библиотека Просвещения"),
@@ -164,10 +164,21 @@ OBJECT_NAMES = {
     "avsclvs0": ("Colosseum of the Magi (snow)",
                  "колизей магов (снег)"),
 }
-# Категории: сокровищница с охраной, утопия драконов, «качалка».
+# Категории объектов для подсказок.
 BANK_DEFS = ("avxbnk10", "avxbnk20", "avxbnk30", "avxbnk40", "avxbnk50",
              "avxbnk60", "avxbnk70", "avxbnk80", "avxbnk90")
 UTOPIA_DEFS = ("avsutop0", "avsutopw")
+
+
+def object_kind(stem):
+    if stem in BANK_DEFS:
+        return "bank"
+    if stem in UTOPIA_DEFS:
+        return "utopia"
+    if stem == "avxtwngt":
+        return "town_gate"
+    return "booster"
+
 
 # --- иконки «просмотра мира» (VwSymbol.def) --------------------------------
 # На вики есть страница `Misc resources`, где иконки «просмотра мира» лежат
@@ -1009,11 +1020,11 @@ def build_dwellings(raw):
 
 
 def build_objects(raw):
-    """Важные объекты карты: сокровищницы, утопия драконов и «качалки».
+    """Важные объекты карты: сокровищницы, утопия, «качалки» и врата.
 
-    Клетка — имя дефа из сейва (`avxbnk60`, `avsmarl`, …). Всё это лежит на
-    странице `AdventureObjects3` (HotA), откуда и снято. Флаг не нужен:
-    у этих объектов нет владельца.
+    Клетка — имя дефа из сейва (`avxbnk60`, `avsmarl`, …). Источники
+    кадров с вики указаны в data/README.md. Флаг не нужен: у этих
+    объектов нет владельца.
     """
     src = os.path.join(raw, OBJECT_DIR)
     if not os.path.isdir(src):
@@ -1041,12 +1052,7 @@ def build_objects(raw):
         index[stem] = i
         en, ru = OBJECT_NAMES[stem]
         names[stem] = {"en": en, "ru": ru}
-        if stem in BANK_DEFS:
-            kinds[stem] = "bank"
-        elif stem in UTOPIA_DEFS:
-            kinds[stem] = "utopia"
-        else:
-            kinds[stem] = "booster"
+        kinds[stem] = object_kind(stem)
     save(out, os.path.join(DATA, "object_sprites.png"))
     with open(os.path.join(DATA, "object_sprites.json"), "w",
               encoding="utf-8") as fh:
@@ -1129,8 +1135,7 @@ def append_frames(raw, kind):
         if kind != "dwellings":
             en, ru = OBJECT_NAMES[stem]
             names[stem] = {"en": en, "ru": ru}
-            kinds[stem] = ("bank" if stem in BANK_DEFS
-                           else "utopia" if stem in UTOPIA_DEFS else "booster")
+            kinds[stem] = object_kind(stem)
     save(out, png)
     meta["count"] = len(index)
     meta[key] = index

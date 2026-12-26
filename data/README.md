@@ -258,7 +258,8 @@ python3 tools/gen_sprites.py --check      # только «файлы на ме�
 `raw/dwellings/` и `raw/objects/` дописываются **в конец** готовой таблицы
 (индексы старых клеток не меняются, имена считаются только для новых). Так
 добавлены жилища Башни (`avgmage0`, `avggarg0`, `avggrem0`, `avggeni0`,
-`avgnaga0`, `avgtitn0`) и колизей HotA (`avsmgarn`).
+`avgnaga0`, `avgtitn0`), колизей HotA (`avsmgarn`) и городские врата (`avxtwngt`,
+[исходный PNG](https://heroes.thelazy.net/images/5/59/Avxtwngt.png)).
 
 Маски полотна флага считает отдельный скрипт — сырьё вики ему не нужно, он
 читает уже собранные таблицы:
