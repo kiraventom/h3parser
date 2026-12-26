@@ -498,7 +498,9 @@ def run_corpus(label, saves_dir):
 
     # 3h8. сокровищницы, утопия и качалки попадают в день и рисуются спрайтом
     kinds = sorted({o["kind"] for day in days for o in day.get("objects") or ()})
-    obj_defs = sorted({o["def"] for day in days for o in day.get("objects") or ()})
+    sprite_objects = [o for day in days for o in day.get("objects") or ()
+                      if o["kind"] != "portal"]
+    obj_defs = sorted({o["def"] for o in sprite_objects})
     obj_drawn = [d for d in obj_defs
                  if gm1anim.object_map_sprite(d, 0.5) is not None]
     check("[%s] 3h8. важные объекты — в дне и со спрайтом" % tag,
@@ -639,7 +641,7 @@ def run_corpus(label, saves_dir):
         spr = gm1anim.dwelling_map_sprite(name, 0.5)
         if spr is not None:
             boxes.append((spr.size, gm1anim.sprite_box(spr)))
-    for name in [o["def"] for day in days for o in day.get("objects") or ()][:4]:
+    for name in [o["def"] for o in sprite_objects[:4]]:
         spr = gm1anim.object_map_sprite(name, 1.0)
         if spr is not None:
             boxes.append((spr.size, gm1anim.sprite_box(spr)))
@@ -1064,6 +1066,33 @@ def run_corpus(label, saves_dir):
     print()
 
 
+def test_portal_markers():
+    path = os.path.join(REPO, "examples", "saves", "new", "111.GM1")
+    day = gm1anim.extract_day(path)
+    portals = [o for o in day["objects"] if o["kind"] == "portal"]
+    expected = {(71, 54, 0), (3, 18, 1), (54, 74, 0), (98, 93, 1)}
+    check("монолиты из сейва на обоих уровнях",
+          {(o["x"], o["y"], o["z"]) for o in portals} == expected
+          and all(o["type"] == 45 for o in portals))
+
+    anim = gm1anim.Anim([day], scale=4, show=("objects",))
+    for scale in (4, BIG):
+        marked = {
+            (p["data"]["x"], p["data"]["y"], lvl)
+            for lvl in anim.shown
+            for p in anim.places(day, lvl, 0, scale, 0, 0)
+            if p["kind"] == "object" and p["data"].get("kind") == "portal"
+            and p["spr"] is not None
+        }
+        check("видны все метки монолитов, %d px/клетку" % scale,
+              marked == expected)
+
+    anim.show.clear()
+    check("слой объектов управляет видимостью переходов",
+          all(p["data"].get("kind") != "portal"
+              for lvl in anim.shown for p in anim.places(day, lvl, 0, 4, 0, 0)))
+
+
 def test_trail_levels():
     """13. Стрелки хода — только на своём уровне, а не на обоих сразу.
 
@@ -1212,6 +1241,7 @@ def main():
     test_buried_grail()
     test_trail_levels()
     run_gm2_names()
+    test_portal_markers()
     print()
     if FAILS:
         print("ИТОГ: %d проверок FAIL -> %s" % (len(FAILS), ", ".join(FAILS)))

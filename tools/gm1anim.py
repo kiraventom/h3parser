@@ -186,6 +186,16 @@ def marker_radius(kind, s, small=None):
         return max(2, int(round(s * 1.15)))
     return max(2, int(round(s * 0.95)))
 
+# Классы переходов из шаблона объекта в сейве. Имя DEF зависит от
+# цвета монолита и оформления карты, тип остаётся тем же.
+PORTAL_NAMES = {
+    43: "Вход в односторонний монолит",
+    44: "Выход из одностороннего монолита",
+    45: "Двусторонний монолит",
+    103: "Врата подземного мира",
+}
+SUBTERRANEAN_GATE = 103
+
 TERRAIN_COLORS = dict(gm1map.TERRAIN_COLORS)
 
 # --- ресурсы и существа из data/ -------------------------------------------
@@ -1980,8 +1990,8 @@ def extract_day(path):
     if len(records) == len(monster_idx):
         for idx, rec in zip(monster_idx, records):
             counts[idx] = struct.unpack_from("<I", bytes(rec), 0)[0]
-    # Важные объекты: сокровищницы, утопия драконов и «качалки». Узнаём их по
-    # имени дефа из списка объектов — оно же индекс в `object_sprites.json`;
+    # Переходы узнаём по классу объекта, а сокровищницы, утопии и «качалки»
+    # — по имени дефа из списка объектов, ключу в `object_sprites.json`;
     # тип и подтип — для содержимого: у банков, университетов и древа знаний
     # оно лежит в хвосте сейва, а номер записи — в стейте клетки-входа
     # (`gm1map.object_states`).
@@ -1992,14 +2002,28 @@ def extract_day(path):
     for idx, o in enumerate(res["objects"]["list"]):
         if idx not in present:
             continue
+        typ = tpl_types[o["def"]]
+        portal_name = PORTAL_NAMES.get(typ)
+        if portal_name is not None:
+            # Привязываем символ к клетке входа, а не к краю игрового DEF.
+            x, y = o["x"], o["y"]
+            state = states.get(idx)
+            if state is not None and state["class"] == typ:
+                y, x = divmod(state["tile"] % (w * w), w)
+            elif typ == SUBTERRANEAN_GATE:
+                x -= 1
+            object_rows.append({"x": x, "y": y, "z": o["z"], "idx": idx,
+                                "name": portal_name, "kind": "portal",
+                                "def": tpl_all_names[o["def"]],
+                                "type": typ})
+            continue
         info = object_info(tpl_all_names[o["def"]])
         if info is None:
             continue
         row = {"x": o["x"], "y": o["y"], "z": o["z"], "idx": idx,
                "def": info["def"], "name": info["ru"],
                "name_en": info["en"], "kind": info["kind"]}
-        row.update(_object_contents(tpl_types[o["def"]],
-                                   tpl_subs[o["def"]], states.get(idx),
+        row.update(_object_contents(typ, tpl_subs[o["def"]], states.get(idx),
                                    bank_records, uni_records))
         object_rows.append(row)
 
@@ -2360,6 +2384,22 @@ class Anim:
                          width=2 if r >= MARKER_MIN_R else 1)
         return paint
 
+    def _paint_portal(self, r, gate):
+        """Силуэт арки для врат, кольцо для монолита."""
+        width = max(1, r // 3)
+        color = (235, 187, 111) if gate else (126, 212, 245)
+
+        def paint(img, draw, c):
+            box = (c - r, c - r, c + r, c + r)
+            if gate:
+                draw.rounded_rectangle(box, radius=r, fill=DARK_MARKER)
+                draw.arc(box, 180, 360, fill=color, width=width)
+                draw.line((c - r, c, c - r, c + r), fill=color, width=width)
+                draw.line((c + r, c, c + r, c + r), fill=color, width=width)
+            else:
+                draw.ellipse(box, fill=DARK_MARKER, outline=color, width=width)
+        return paint
+
     def _paint_town(self, s, owner, built):
         """Город: квадрат 3×3 клетки цветом владельца и число зданий."""
         def paint(img, draw, c):
@@ -2560,14 +2600,21 @@ class Anim:
                                                       px, top_left, centered)
                 add("monster", a, spr, pos, **extra)
 
-        # Важные объекты (сокровищницы с охраной, утопия драконов, качалки) —
-        # отдельным слоем: на крупном масштабе их спрайты занимают по шесть
-        # клеток и закрывают карту.
+        # Переходы, сокровищницы, утопии и качалки входят в слой объектов.
+        # У переходов схемные метки, у остальных объектов на крупном
+        # масштабе — спрайты.
         objects = (scene.get("objects") or ()) if "objects" in self.show else ()
         for o in objects:
-            if o["z"] != lvl or o["x"] >= w or o["y"] >= w:
+            if o["z"] != lvl or not 0 <= o["x"] < w or not 0 <= o["y"] < w:
                 continue
             cx, cy = px(o["x"], o["y"])
+            if o["kind"] == "portal":
+                r = max(2, int(round(s * 0.65)))
+                gate = o["type"] == SUBTERRANEAN_GATE
+                mark = self._sprite(("portal", gate, r), 2 * r + 3,
+                                    self._paint_portal(r, gate))
+                add("object", o, mark, centered(mark, cx, cy))
+                continue
             spr = None if small else object_map_sprite(o.get("def"), k_map)
             if spr is not None:
                 add("object", o, spr, top_left(spr, cx, cy))
