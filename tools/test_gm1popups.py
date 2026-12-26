@@ -315,7 +315,7 @@ def main():
           img is not None and filled(img))
     check("город: заголовок — имя и фракция",
           sprite_popups.town_title(town)
-          == "%s (%s)" % (town["name"], town["faction"]))
+          == "%s (%s)" % (town["name"], sprite_popups.game_name(town["faction"])))
 
     # Ряд жилищ: что именно попап передал в отрисовку (структурно, не по цвету)
     original_dwellings = sprite_popups.Card.dwellings

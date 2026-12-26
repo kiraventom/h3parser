@@ -67,14 +67,23 @@ python3 tools/gm1anim.py examples/saves/old --frames frames/
 
 # окно-плеер (нужен PySide6): папка передаётся аргументом
 python3 tools/gm1gui.py examples/saves/old
+python3 tools/gm1gui.py --lang en examples/saves/old  # English UI
 
 # отчёт по партии: report.md, days.csv/json, графики SVG
 ./run.sh analyze examples/saves/old -o out/my-game
 ```
 
+Язык плеера, PNG-кадров и отчёта выбирается при запуске. По умолчанию
+действует `--lang ru`. Для английской версии используйте `--lang en` у
+`gm1gui.py`, `gm1anim.py` или `./run.sh analyze`. Например, команда
+`./run.sh analyze examples/saves/old -o out/my-game --lang en` пересоберёт
+отчёт и графики из уже созданного `days.json`. Язык не меняет структуру
+CSV и JSON, имена из сохранений и описания карт.
+
 ## Тесты
 
 ```bash
+python3 tools/test_i18n.py        # языки интерфейса и отчёта
 python3 tools/test_gm1map.py      # разбор формата (по умолчанию examples/saves)
 python3 tools/test_gm1anim.py     # кадры таймлапса
 python3 tools/test_gm1gui.py      # окно-плеер, без экрана

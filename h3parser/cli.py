@@ -13,7 +13,8 @@ import sys
 
 from . import AI_VALUES_PATH
 from .archive import collect, staging_dir, unpack
-from .parse import parse_save, totals, COLOR_RU
+from .parse import parse_save, COLOR_RU
+from .i18n import tr, configure, add_language
 from .power import CreatureValues
 from .report import build_all
 
@@ -44,19 +45,19 @@ def cmd_analyze(args):
     cache = os.path.join(outdir, "days.json")
 
     if os.path.exists(cache) and not args.reparse:
-        print(f"Беру кэш {cache} (--reparse, чтобы перечитать сейвы)")
+        print(tr("Беру кэш {} (--reparse, чтобы перечитать сейвы)").format(cache))
         days = _load_days(cache)
         skipped = []
     else:
         if not os.path.exists(args.archive):
-            sys.exit(f"нет такого пути: {args.archive}")
+            sys.exit(tr("нет такого пути: {}").format(args.archive))
         staging = staging_dir(outdir if args.keep_staging else None)
         saves = unpack(args.archive, staging)
         known, skipped = collect(saves)
         if not known:
-            sys.exit("в архиве не нашлось файлов с читаемой датой в имени")
-        print(f"Сейвов к разбору: {len(known)}"
-              + (f", без даты в имени: {len(skipped)}" if skipped else ""))
+            sys.exit(tr("в архиве не нашлось файлов с читаемой датой в имени"))
+        print(tr("Сейвов к разбору: {}").format(len(known))
+              + (tr(", без даты в имени: {}").format(len(skipped)) if skipped else ""))
         cv = CreatureValues(AI_VALUES_PATH)
         days = []
         for pos, (day, path) in enumerate(known, 1):
@@ -64,12 +65,12 @@ def cmd_analyze(args):
             rec["day"] = day
             days.append(rec)
             if sys.stdout.isatty():
-                print(f"\r  разобрано {pos}/{len(known)}", end="", flush=True)
+                print(tr("\r  разобрано {}/{}").format(pos, len(known)), end="", flush=True)
             elif pos % 10 == 0 or pos == len(known):
-                print(f"  разобрано {pos}/{len(known)}", flush=True)
+                print(tr("  разобрано {}/{}").format(pos, len(known)), flush=True)
         print()
         if cv.unknown:
-            print("Незнакомые существа (взял AI value по умолчанию): "
+            print(tr("Незнакомые существа (взял AI value по умолчанию): ")
                   + ", ".join(sorted(cv.unknown)[:12]))
         _save_days(cache, days)
         if not args.keep_staging:
@@ -78,27 +79,32 @@ def cmd_analyze(args):
     ctx = build_all(outdir, days, self_color=args.self, ref=args.ref, skipped=skipped)
 
     print()
-    print(f"Дней: {len(ctx['labels'])}  ({ctx['labels'][0]} – {ctx['labels'][-1]})")
-    print(f"Свой игрок: {COLOR_RU.get(args.self, args.self)}")
-    print(f"Первый день сильнее суммы противников: {ctx['turning']['first_beat_sum']}")
-    print(f"Первый день сильнее каждого по отдельности: {ctx['turning']['first_beat_each']}")
-    print("Готово:")
+    print(tr("Дней: {}  ({} – {})").format(
+        len(ctx['labels']), ctx['labels'][0], ctx['labels'][-1]))
+    print(tr("Свой игрок: {}").format(tr(COLOR_RU.get(args.self, args.self))))
+    print(tr("Первый день сильнее суммы противников: {}").format(
+        ctx['turning']['first_beat_sum'] or tr('не было')))
+    print(tr("Первый день сильнее каждого по отдельности: {}").format(
+        ctx['turning']['first_beat_each'] or tr('не было')))
+    print(tr("Готово:"))
     for name in ("report.md", "days.csv", "power_eff.svg", "power_raw.svg", "towns.svg", "days.json"):
         print("  " + os.path.join(outdir, name))
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="h3parser", description="Разбор серии сейвов HoMM3")
+    configure(argv)
+    parser = argparse.ArgumentParser(prog="h3parser", description=tr("Разбор серии сейвов HoMM3"))
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    analyze = sub.add_parser("analyze", help="архив сейвов → отчёт и графики")
+    analyze = sub.add_parser("analyze", help=tr("архив сейвов → отчёт и графики"))
+    add_language(analyze)
     analyze.add_argument("archive",
-                         help="архив (.tar/.tar.gz/.zip) или каталог с .GM1/.GM2")
-    analyze.add_argument("-o", "--out", default="out", help="каталог вывода")
-    analyze.add_argument("--self", type=int, default=0, help="цвет разбираемого игрока (0 = красный)")
-    analyze.add_argument("--ref", type=int, default=15, help="эталонная защита/атака для множителей")
-    analyze.add_argument("--reparse", action="store_true", help="перечитать сейвы, игнорируя days.json")
-    analyze.add_argument("--keep-staging", action="store_true", help="не удалять распакованные сейвы")
+                         help=tr("архив (.tar/.tar.gz/.zip) или каталог с .GM1/.GM2"))
+    analyze.add_argument("-o", "--out", default="out", help=tr("каталог вывода"))
+    analyze.add_argument("--self", type=int, default=0, help=tr("цвет разбираемого игрока (0 = красный)"))
+    analyze.add_argument("--ref", type=int, default=15, help=tr("эталонная защита/атака для множителей"))
+    analyze.add_argument("--reparse", action="store_true", help=tr("перечитать сейвы, игнорируя days.json"))
+    analyze.add_argument("--keep-staging", action="store_true", help=tr("не удалять распакованные сейвы"))
     analyze.set_defaults(func=cmd_analyze)
 
     args = parser.parse_args(argv)

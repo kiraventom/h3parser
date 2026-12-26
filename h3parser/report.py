@@ -2,7 +2,8 @@
 import csv
 import os
 
-from .events import day_label, all_events
+from .events import all_events
+from .i18n import game_name, tr
 from .metrics import build_series, turning_points, flags
 from .parse import COLOR_RU, totals
 from .svgchart import line_chart
@@ -52,8 +53,8 @@ def write_csv(path, labels, colors, series, self_color):
 def _player_label(color, series, first_record):
     player = first_record["players"].get(color, {})
     towns = player.get("towns") or []
-    kind = (towns[0].get("type_ru") or towns[0]["type_name"]) if towns else "?"
-    name = COLOR_RU.get(color, str(color))
+    kind = game_name(towns[0]["type_name"]) if towns else "?"
+    name = tr(COLOR_RU.get(color, str(color)))
     return f"{name} ({kind})"
 
 
@@ -67,11 +68,11 @@ def write_charts(outdir, labels, colors, series, self_color, days, events):
         except ValueError:
             continue
         if kind == "town_gained" and color == self_color:
-            town_markers.append({"index": idx, "label": "+" + event["text"].split("взят город ")[-1].split(" (")[0]})
+            town_markers.append({"index": idx, "label": "+" + event["town"]})
         elif kind == "player_gone":
-            kill_markers.append({"index": idx, "label": "−игрок " + COLOR_RU.get(color, str(color))})
-        elif kind == "artifact_gained" and "Angelic Alliance" in event["text"]:
-            aa_markers.append({"index": idx, "label": "Ангельский союз"})
+            kill_markers.append({"index": idx, "label": tr("−игрок ") + tr(COLOR_RU.get(color, str(color)))})
+        elif kind == "artifact_gained" and "Angelic Alliance" in event["artifacts"]:
+            aa_markers.append({"index": idx, "label": tr("Ангельский союз")})
 
     markers = town_markers + kill_markers
     markers.sort(key=lambda m: m["index"])
@@ -80,7 +81,7 @@ def write_charts(outdir, labels, colors, series, self_color, days, events):
     for color in colors:
         towns = (days[0]["players"].get(color) or {}).get("towns") or []
         if towns:
-            kind_map[color] = towns[0].get("type_ru") or towns[0].get("type_name")
+            kind_map[color] = game_name(towns[0].get("type_name"))
 
     def build(name, title, y_label, key, with_raw=False):
         items = []
@@ -96,7 +97,7 @@ def write_charts(outdir, labels, colors, series, self_color, days, events):
             })
         if with_raw and self_color in series:
             items.append({
-                "name": "свой: без статов",
+                "name": tr("свой: без статов"),
                 "values": [None if row is None else round(row["raw"]) for row in series[self_color]],
                 "color": PALETTE[0],
                 "width": 1.2,
@@ -108,19 +109,19 @@ def write_charts(outdir, labels, colors, series, self_color, days, events):
         charts[key] = path
         return path
 
-    charts["eff"] = build("power_eff.svg", "Эффективная сила: армия + гарнизоны × статы героя",
-                          "сила, AI value", "eff", with_raw=True)
-    charts["raw"] = build("power_raw.svg", "Сила без статов героя (только AI value армий и гарнизонов)",
-                          "сила, AI value", "raw")
-    charts["towns"] = build("towns.svg", "Города по дням", "городов", "towns")
+    charts["eff"] = build("power_eff.svg", tr("Эффективная сила: армия + гарнизоны × статы героя"),
+                          tr("сила, AI value"), "eff", with_raw=True)
+    charts["raw"] = build("power_raw.svg", tr("Сила без статов героя (только AI value армий и гарнизонов)"),
+                          tr("сила, AI value"), "raw")
+    charts["towns"] = build("towns.svg", tr("Города по дням"), tr("городов"), "towns")
     return charts
 
 
 def _legend(color, self_color, colors, kind_map=None):
     if color == self_color:
-        return "свой"
+        return tr("свой")
     kind = (kind_map or {}).get(color)
-    return f"{COLOR_RU.get(color, color)} ({kind})" if kind else f"{COLOR_RU.get(color, color)}"
+    return f"{tr(COLOR_RU.get(color, color))} ({kind})" if kind else f"{tr(COLOR_RU.get(color, color))}"
 
 
 def _bands(series, colors, self_color):
@@ -165,125 +166,124 @@ def write_markdown(path, ctx):
     lines = []
     add = lines.append
 
-    add("# Разбор серии сейвов Heroes III")
+    add(tr("# Разбор серии сейвов Heroes III"))
     add("")
-    add("## Что на входе")
+    add(tr("## Что на входе"))
     add("")
-    add(f"- Карта: **{meta.get('name')}**")
-    add(f"- Шаблон/описание: {meta.get('desc')}")
-    add(f"- Игра: {meta.get('game')} (версия сейва: {meta.get('version')})")
-    add(f"- Сейвов разобрано: **{len(days)}**, диапазон `{labels[0]}` – `{labels[-1]}` "
-        f"(формат имени: месяц/неделя/день)")
+    add(tr("- Карта: **{}**").format(meta.get('name')))
+    add(tr("- Шаблон/описание: {}").format(meta.get('desc')))
+    add(tr("- Игра: {} (версия сейва: {})").format(meta.get('game'), meta.get('version')))
+    add(tr("- Сейвов разобрано: **{}**, диапазон `{}` – `{}` (формат имени: месяц/неделя/день)").format(
+        len(days), labels[0], labels[-1]))
     if ctx["skipped"]:
-        add(f"- Пропущено файлов без читаемой даты: {len(ctx['skipped'])}")
-    add(f"- Разбираемый игрок: **{_player_label(self_color, series, first)}** "
-        f"(цвет {self_color}); остальные считаются противниками")
-    add(f"- Модель силы: AI value армии × множители атаки и защиты героя (эталон {ctx['ref']}/{ctx['ref']}), "
-        f"гарнизоны городов — без множителя")
+        add(tr("- Пропущено файлов без читаемой даты: {}").format(len(ctx['skipped'])))
+    add(tr("- Разбираемый игрок: **{}** (цвет {}); остальные считаются противниками").format(
+        _player_label(self_color, series, first), self_color))
+    add(tr("- Модель силы: AI value армии × множители атаки и защиты героя (эталон {}/{}), гарнизоны городов — без множителя").format(
+        ctx['ref'], ctx['ref']))
     add("")
 
-    add("## Итог по игрокам")
+    add(tr("## Итог по игрокам"))
     add("")
     rows = []
     for color in colors:
         player = last["players"].get(color)
         if player is None:
-            rows.append([_player_label(color, series, first), 0, "-", "-", "-", "-", "-", "выбыл"])
+            rows.append([_player_label(color, series, first), 0, "-", "-", "-", "-", "-", tr("выбыл")])
             continue
         t = totals(player)
         peak = info["peaks"].get(color, {})
         rows.append([_player_label(color, series, first), t["towns"], t["gold"], t["level"],
                      _stats_str(player["heroes"]), round(t["raw"]), round(t["eff"]),
                      f"{peak.get('eff', 0)} ({peak.get('day', '-')})"])
-    add(_table(["игрок", "города", "золото", "уровень", "статы", "raw", "eff", "пик eff (день)"], rows))
+    add(_table([tr("игрок"), tr("города"), tr("золото"), tr("уровень"), tr("статы"), "raw", "eff", tr("пик eff (день)")], rows))
     add("")
 
-    add("## Переломные точки")
+    add(tr("## Переломные точки"))
     add("")
-    add(f"- Первый день, когда «свой» сильнее **каждого** отдельного противника: "
-        f"**{info['first_beat_each'] or 'не было'}**; без отставаний после — "
-        f"**{info['stable_from_best'] or 'не наступил'}**")
-    add(f"- Первый день, когда «свой» сильнее **суммы** живых противников: "
-        f"**{info['first_beat_sum'] or 'не было'}**; без отставаний после — "
-        f"**{info['stable_from_sum'] or 'не наступил'}**")
+    add(tr("- Первый день, когда «свой» сильнее **каждого** отдельного противника: **{}**; без отставаний после — **{}**").format(
+        info['first_beat_each'] or tr('не было'), info['stable_from_best'] or tr('не наступил')))
+    add(tr("- Первый день, когда «свой» сильнее **суммы** живых противников: **{}**; без отставаний после — **{}**").format(
+        info['first_beat_sum'] or tr('не было'), info['stable_from_sum'] or tr('не наступил')))
     if info["jumps"]:
-        add("- Самые большие суточные скачки (eff, раз): " +
+        add(tr("- Самые большие суточные скачки (eff, раз): ") +
             ", ".join(f"{d} ×{r}" for r, d, _a, _b in info["jumps"][:4]))
     if info["drops"]:
-        add("- Обвалы армии (>50 % за день): " +
+        add(tr("- Обвалы армии (>50 % за день): ") +
             "; ".join(f"{d['day']} {d['before']} → {d['after']}" for d in info["drops"]))
     if info["weaker_than_sum"]:
-        add(f"- Периоды, когда «свой» слабее суммы противников: {', '.join(info['weaker_than_sum'])}")
+        add(tr("- Периоды, когда «свой» слабее суммы противников: {}").format(
+            ', '.join(info['weaker_than_sum'])))
     if info["weaker_than_best"]:
-        add(f"- Периоды, когда «свой» слабее сильнейшего противника: {', '.join(info['weaker_than_best'])}")
+        add(tr("- Периоды, когда «свой» слабее сильнейшего противника: {}").format(
+            ', '.join(info['weaker_than_best'])))
     add("")
 
-    add("## Хронология ключевых событий")
+    add(tr("## Хронология ключевых событий"))
     add("")
     rows = []
     for event in events:
         kind, is_self = event["kind"], event["color"] == self_color
         if kind in ("town_gained", "town_lost", "player_gone", "hero_lost", "hero_new"):
             pass
-        elif kind == "artifact_gained" and is_self and "Spell Scroll" not in event["text"]:
+        elif kind == "artifact_gained" and is_self and not any(
+                "Spell Scroll" in a for a in event["artifacts"]):
             pass
         elif kind == "skill_new" and is_self:
             pass
         else:
             continue
-        who = "свой" if is_self else _player_label(event["color"], series, first)
+        who = tr("свой") if is_self else _player_label(event["color"], series, first)
         rows.append([event["day"], who, event["text"]])
-    add(_table(["день", "игрок", "событие"], rows))
+    add(_table([tr("день"), tr("игрок"), tr("событие")], rows))
     add("")
 
-    add("## Сигналы «похоже на ошибку» (эвристики, не приговоры)")
+    add(tr("## Сигналы «похоже на ошибку» (эвристики, не приговоры)"))
     add("")
     dead = flag["dead_skills"]
     if dead:
-        add("- Сомнительные навыки: " + "; ".join(f"{d['day']} {d['skill']}={d['level']}" for d in dead))
+        add(tr("- Сомнительные навыки: ") + "; ".join(f"{d['day']} {game_name(d['skill'])}={game_name(d['level'])}" for d in dead))
     else:
-        add("- Сомнительных навыков не найдено")
+        add(tr("- Сомнительных навыков не найдено"))
     ns = flag["no_spellbook"]
-    add(f"- Книга магии: первые заклинания — {ns['first_day_with_spellbook'] or 'так и не появились'} "
-        f"({ns['days_without']} дней без магии)")
+    add(tr("- Книга магии: первые заклинания — {} ({} дней без магии)").format(
+        ns['first_day_with_spellbook'] or tr('так и не появились'), ns['days_without']))
     if flag["gold_hoard"]:
         days_hoard = [x["day"] for x in flag["gold_hoard"]]
         top = max(flag["gold_hoard"], key=lambda x: x["gold"])
-        add(f"- Золото лежало без дела (армия не росла при живых противниках): "
-            f"{len(days_hoard)} дн., максимум в казне {top['gold']} ({top['day']})")
+        add(tr("- Золото лежало без дела (армия не росла при живых противниках): {} дн., максимум в казне {} ({})").format(
+            len(days_hoard), top['gold'], top['day']))
     if flag["expansion_gap"]:
-        add("- Паузы без новых городов: " +
-            "; ".join(f"{g['start']} – {g['end']} ({g['days']} дн.)" for g in flag["expansion_gap"]))
+        add(tr("- Паузы без новых городов: ") +
+            "; ".join(tr("{} – {} ({} дн.)").format(g['start'], g['end'], g['days']) for g in flag["expansion_gap"]))
     if flag["army_wipes"]:
-        add("- Обвалы армии: " +
+        add(tr("- Обвалы армии: ") +
             "; ".join(f"{d['day']} ({d['before']} → {d['after']})" for d in flag["army_wipes"]))
     if flag["missing_key_skills"]:
-        add("- К концу партии нет: " + ", ".join(flag["missing_key_skills"]))
+        add(tr("- К концу партии нет: ") + ", ".join(map(game_name, flag["missing_key_skills"])))
     if flag["garrisonless"]:
         g = flag["garrisonless"]
-        add(f"- Города без гарнизонов: {g['days']} из {g['of']} дней с 6+ городами "
-            f"({g['share']} %) — для JO это норма, но это же и окно для контрудара")
+        add(tr("- Города без гарнизонов: {} из {} дней с 6+ городами ({} %) — для JO это норма, но это же и окно для контрудара").format(
+            g['days'], g['of'], g['share']))
     for note in flag["notes"]:
         add(f"- {note}")
     add("")
 
-    add("## Файлы")
+    add(tr("## Файлы"))
     add("")
     for key, file in ctx["charts"].items():
-        add(f"- `{os.path.basename(file)}` — график ({key})")
-    add("- `days.csv` — таблица по дням (города, золото, статы, raw и eff по каждому игроку)")
-    add("- `days.json` — полный разбор сейвов (герои, армии, навыки, артефакты)")
+        add(tr("- `{}` — график ({})").format(os.path.basename(file), key))
+    add(tr("- `days.csv` — таблица по дням (города, золото, статы, raw и eff по каждому игроку)"))
+    add(tr("- `days.json` — полный разбор сейвов (герои, армии, навыки, артефакты)"))
     add("")
 
-    add("## Чек-лист для текстового разбора")
+    add(tr("## Чек-лист для текстового разбора"))
     add("")
-    add("1. Разбить партию на 3 фазы по кривой eff и появлению городов.")
-    add("2. Назвать перелом: не «когда стало больше армии», а когда противник потерял "
-        "возможность отвечать (экономика, артефакт, гибель героя).")
-    add("3. Проверить сигналы выше глазами: сверить с хронологией, не является ли «обвал» "
-        "перекладыванием армии в гарнизон или обычным разменом.")
-    add("4. Для каждого обвинения указать день, числа и чем это подтверждается в сейвах.")
-    add("5. Отметить, что сделано правильно (защита от ретрита, блокеры, тайминги артефактов).")
+    add(tr("1. Разбить партию на 3 фазы по кривой eff и появлению городов."))
+    add(tr("2. Назвать перелом: не «когда стало больше армии», а когда противник потерял возможность отвечать (экономика, артефакт, гибель героя)."))
+    add(tr("3. Проверить сигналы выше глазами: сверить с хронологией, не является ли «обвал» перекладыванием армии в гарнизон или обычным разменом."))
+    add(tr("4. Для каждого обвинения указать день, числа и чем это подтверждается в сейвах."))
+    add(tr("5. Отметить, что сделано правильно (защита от ретрита, блокеры, тайминги артефактов)."))
     add("")
 
     with open(path, "w", encoding="utf-8") as fh:
