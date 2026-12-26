@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""gen_tables — собирает `data/artifacts.json`, `data/spells.json` и
-`data/skills.json` из метаданных вендорного h3sed.
+"""Собирает имена артефактов, заклинаний и навыков, а также известные
+эффекты артефактов из метаданных вендорного h3sed.
 
 Зачем: в сейве лежат только числовые id — артефакт в слоте героя, свиток
 (`artifact 1` + id заклинания в поле `sub`), заклинание в книге, вторичный
@@ -74,6 +74,69 @@ def build_artifacts():
     return dict(sorted(table.items()))
 
 
+# HotA effects beyond the primary stats and spell lists supplied by h3sed.
+# https://wiki.hotameta.com/wiki/List_of_artifacts
+EXTRA_ARTIFACT_EFFECTS = {
+    54: {"skills": {"Necromancy": 2.5}},
+    55: {"skills": {"Necromancy": 5}},
+    56: {"skills": {"Necromancy": 7.5}},
+    60: {"skills": {"Archery": 5}},
+    61: {"skills": {"Archery": 10}},
+    62: {"skills": {"Archery": 15}},
+    63: {"skills": {"Eagle Eye": 5}},
+    64: {"skills": {"Eagle Eye": 10}},
+    65: {"skills": {"Eagle Eye": 15}},
+    92: {"immunity": ["Dispel"]},
+    100: {"immunity": ["Berserk"]},
+    101: {"immunity": ["Blind"]},
+    102: {"immunity": ["Curse"]},
+    103: {"immunity": ["Death Ripple"]},
+    104: {"immunity": ["Destroy Undead"]},
+    105: {"immunity": ["Hypnotize"]},
+    106: {"immunity": ["Lightning Bolt", "Chain Lightning"]},
+    107: {"immunity": ["Forgetfulness"]},
+    109: {"resources": {"crystal": 1}},
+    110: {"resources": {"gem": 1}},
+    111: {"resources": {"mercury": 1}},
+    112: {"resources": {"ore": 1}},
+    113: {"resources": {"sulfur": 1}},
+    114: {"resources": {"wood": 1}},
+    115: {"resources": {"gold": 1000}},
+    116: {"resources": {"gold": 750}},
+    117: {"resources": {"gold": 500}},
+    123: {"spells": ["Summon Boat", "Scuttle Boat"]},
+    130: {"skills": {"Necromancy": 15}},
+    133: {"text": ["Прирост существ во всех городах: +50%"]},
+    136: {"spells": ["Summon Boat", "Scuttle Boat"]},
+    137: {"skills": {"Archery": 30},
+          "text": ["Стрельба без штрафов за расстояние и препятствия, даже в ближнем бою"]},
+    140: {"resources": {"mercury": 5, "sulfur": 5, "crystal": 5, "gem": 5}},
+    160: {"resources": {"gold": 7000}},
+}
+
+for aid in range(118, 123):
+    EXTRA_ARTIFACT_EFFECTS[aid] = {
+        "text": ["Прирост существ %d-го уровня в городе: +%d в неделю"
+                 % (aid - 116, 123 - aid)],
+    }
+
+
+def build_artifact_effects(artifacts):
+    stats = metadata.Store.get("artifact_stats", version=hota.NAME)
+    granted = metadata.Store.get("artifact_spells", version=hota.NAME)
+    effects = {}
+    for aid, name in artifacts.items():
+        effect = dict(EXTRA_ARTIFACT_EFFECTS.get(aid, {}))
+        modifiers = stats.get(name)
+        if modifiers and any(modifiers):
+            effect["primary"] = list(modifiers)
+        if name in granted:
+            effect["spells"] = granted[name]
+        if effect:
+            effects[aid] = effect
+    return effects
+
+
 def write(name, table):
     path = os.path.join(DATA, name)
     lines = ["{"]
@@ -91,7 +154,9 @@ def main():
     artifacts = build_artifacts()
     spells = build_simple(metadata.Store.get("spells", version=hota.NAME))
     skills = build_simple(metadata.Store.get("skills", version=hota.NAME))
+    effects = build_artifact_effects(artifacts)
     for name, table in (("artifacts.json", artifacts),
+                        ("artifact_effects.json", effects),
                         ("spells.json", spells),
                         ("skills.json", skills)):
         path, count = write(name, table)

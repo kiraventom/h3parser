@@ -143,6 +143,40 @@ def main():
         check("%s: поверх подложки что-то нарисовано" % title,
               img is not None and filled(img))
 
+    bonus = sprite_popups.artifact_effect_lines({"artifact": 12})
+    tome = sprite_popups.artifact_effect_lines({"artifact": 87})
+    scroll = sprite_popups.artifact_effect_lines({"artifact": 1, "sub": 59})
+    check("артефакт: положительные и отрицательные характеристики",
+          bonus == ["+12 атака, -3 защита"], str(bonus))
+    check("артефакт: том и свиток показывают выдаваемые заклинания",
+          bool(tome) and "Chain Lightning" in tome[0]
+          and scroll == ["Даёт заклинание: Berserk"], str(scroll))
+    for aid, sub, mark, values in (
+        (12, None, "primary", ["+12", "-3"]),
+        (1, 59, "spells", [None]),
+        (106, None, "immunity", [None, None]),
+        (60, None, "skill", ["+5%"]),
+        (115, None, None, ["+1000"]),
+    ):
+        artifact = {"artifact": aid, "sub": sub, "name": gm1anim.artifact_name(aid, sub)}
+        effects = sprite_popups._artifact_effect_icons(sprite_popups._artifact_effect(artifact))
+        check("артефакт %d: иконки и модификаторы" % aid,
+              [value for _, _, value, _ in effects] == values
+              and all(icon is not None and kind == mark for icon, _, _, kind in effects))
+        if mark in ("spells", "immunity"):
+            image = sprite_popups.artifact_image(artifact)
+            color = sprite_popups.ADD if mark == "spells" else sprite_popups.GONE
+            colors = image.convert("RGB").getcolors(image.width * image.height)
+            check("артефакт %d: цвет отметки заклинания" % aid,
+                  any(rgb == color for _, rgb in colors))
+    titan_bolt = sprite_popups._artifact_effect_icons(
+        sprite_popups._artifact_effect({"artifact": 135}))[-1]
+    check("артефакт: особое заклинание Грома титана имеет иконку",
+          titan_bolt[0] is not None and titan_bolt[3] == "spells")
+    check("артефакт: прирост от рук Легиона отображается текстом",
+          sprite_popups.artifact_effect_lines({"artifact": 121}) ==
+          ["Прирост существ 5-го уровня в городе: +2 в неделю"])
+
     # --- 2b. флаг владельца — только у того, что можно захватить -----------
     # Смотрим, что попап передал в шапку: флаг — отдельная картинка справа,
     # и видно его только по цвету, а цвет легко спутать с антиалиасингом
