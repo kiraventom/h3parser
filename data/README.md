@@ -164,6 +164,7 @@ python3 tools/gen_tables.py
 | файл | что внутри | проверка |
 |---|---|---|
 | `artifacts.json` | 163 записи: id → имя, включая `1 = Spell Scroll` и `146 = Cannon` | все 94 id артефактов на земле и все id в слотах героев нашлись |
+| `artifact_effects.json` | известные эффекты артефактов по id | модификаторы атаки, защиты, силы магии и знаний, выдаваемые заклинания из метаданных h3sed |
 | `spells.json` | 69 заклинаний: id → имя (id — позиция байта в книге) | имена сходятся с h3sed на 1884 героях |
 | `spells_meta.json` | 70 заклинаний: id → `level` (1–5) и `school` (`air`/`fire`/`earth`/`water`/`all`) | снято с таблицы `List of spells` вики (колонки School и Lvl); в `spells.json` нет 57 (`Titan's Lightning Bolt` — не книжное), здесь он есть |
 | `skills.json` | 30 навыков: 28 базовых + HotA `Interference`, `Runes` | id/уровни сходятся с h3sed на 1884 героях |

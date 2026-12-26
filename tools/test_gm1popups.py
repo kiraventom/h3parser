@@ -143,6 +143,18 @@ def main():
         check("%s: поверх подложки что-то нарисовано" % title,
               img is not None and filled(img))
 
+    bonus = sprite_popups.artifact_effect_lines({"artifact": 12})
+    tome = sprite_popups.artifact_effect_lines({"artifact": 87})
+    scroll = sprite_popups.artifact_effect_lines({"artifact": 1, "sub": 59})
+    check("артефакт: положительные и отрицательные характеристики",
+          bonus == ["+12 атака, -3 защита"], str(bonus))
+    check("артефакт: том и свиток показывают выдаваемые заклинания",
+          bool(tome) and "Chain Lightning" in tome[0]
+          and scroll == ["Даёт заклинание: Berserk"], str(scroll))
+    check("артефакт: карточка рисует дополнительную строку эффекта",
+          sprite_popups.artifact_image({"artifact": 12}).height
+          > sprite_popups.artifact_image({"artifact": 2}).height)
+
     # --- 2b. флаг владельца — только у того, что можно захватить -----------
     # Смотрим, что попап передал в шапку: флаг — отдельная картинка справа,
     # и видно его только по цвету, а цвет легко спутать с антиалиасингом

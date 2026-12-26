@@ -1251,6 +1251,8 @@ class PlayerView(QWidget):
                     popup = hero_popup(data, prev)
                 elif kind == "artifact":
                     popup = Popup().add(seg(sprite_popups.artifact_title(data)))
+                    for line in sprite_popups.artifact_effect_lines(data):
+                        popup.add(seg(line))
                 else:
                     popup = monster_popup(data)
                 spr = place.get("spr")

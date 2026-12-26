@@ -613,10 +613,33 @@ def monster_image(monster):
     return card.image()
 
 
+def artifact_effect_lines(artifact):
+    """Известные эффекты артефакта для карточки и текстовой подсказки."""
+    aid = artifact.get("artifact")
+    if aid == 1:
+        sub = artifact.get("sub", -1)
+        if sub is not None and sub in gm1anim._json_table("spells.json"):
+            return ["Даёт заклинание: " + gm1anim.spell_name(sub)]
+        return []
+
+    effect = gm1anim._json_table("artifact_effects.json").get(aid) or {}
+    stats = ("атака", "защита", "сила магии", "знания")
+    modifiers = ["%+d %s" % (value, label)
+                 for label, value in zip(stats, effect.get("primary", ())) if value]
+    lines = [", ".join(modifiers)] if modifiers else []
+    spells = effect.get("spells")
+    if spells:
+        label = "Даёт заклинание: " if len(spells) == 1 else "Даёт заклинания: "
+        lines.append(label + ", ".join(spells))
+    return lines
+
+
 def artifact_image(artifact):
     aid = artifact.get("artifact")
     icon = gm1anim.artifact_icon(aid, HEADER_ICON, artifact.get("sub", -1))
     card = Card().header(icon, artifact_title(artifact))
+    for line in artifact_effect_lines(artifact):
+        card.line(line)
     return card.image()
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""gen_tables — собирает `data/artifacts.json`, `data/spells.json` и
-`data/skills.json` из метаданных вендорного h3sed.
+"""Собирает имена артефактов, заклинаний и навыков, а также известные
+эффекты артефактов из метаданных вендорного h3sed.
 
 Зачем: в сейве лежат только числовые id — артефакт в слоте героя, свиток
 (`artifact 1` + id заклинания в поле `sub`), заклинание в книге, вторичный
@@ -74,6 +74,22 @@ def build_artifacts():
     return dict(sorted(table.items()))
 
 
+def build_artifact_effects(artifacts):
+    stats = metadata.Store.get("artifact_stats", version=hota.NAME)
+    granted = metadata.Store.get("artifact_spells", version=hota.NAME)
+    effects = {}
+    for aid, name in artifacts.items():
+        effect = {}
+        modifiers = stats.get(name)
+        if modifiers and any(modifiers):
+            effect["primary"] = list(modifiers)
+        if name in granted:
+            effect["spells"] = granted[name]
+        if effect:
+            effects[aid] = effect
+    return effects
+
+
 def write(name, table):
     path = os.path.join(DATA, name)
     lines = ["{"]
@@ -91,7 +107,9 @@ def main():
     artifacts = build_artifacts()
     spells = build_simple(metadata.Store.get("spells", version=hota.NAME))
     skills = build_simple(metadata.Store.get("skills", version=hota.NAME))
+    effects = build_artifact_effects(artifacts)
     for name, table in (("artifacts.json", artifacts),
+                        ("artifact_effects.json", effects),
                         ("spells.json", spells),
                         ("skills.json", skills)):
         path, count = write(name, table)
