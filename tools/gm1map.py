@@ -83,6 +83,7 @@ MONSTER_TILE_DX = -1
 # 16 — сокровищницы HotA/SoD, 25 — утопия драконов (у обоих запись в
 # `tail.creature_banks`), 104 — университет (`tail.universities`), 102 — древо
 # знаний (в битах стейта — чем платить за уровень).
+HERO_OBJECT_TYPE = 34
 BANK_OBJECT_TYPES = (16, 25)
 UNIVERSITY_OBJECT_TYPE = 104
 TREE_OBJECT_TYPE = 102
@@ -789,6 +790,8 @@ def object_states(res):
     """
     raw = res["raw"]
     count = res["objects"]["count"]
+    heroes = {h["hero_id"]: h for h in res["heroes"]["list"] if h["on_map"]}
+    w = res["map_size"]
     out = {}
     for n, off in enumerate(res["tiles"]["offsets"]):
         if not raw[off + TILE_ACCESS_OFF] & TILE_ACCESS_ENTRANCE:
@@ -796,10 +799,26 @@ def object_states(res):
         oid = u16(raw, off + 12)
         if oid >= count or oid in out:
             continue
-        out[oid] = {"props": u32(raw, off + 14),
-                    "class": u16(raw, off + 8),
-                    "subtype": u16(raw, off + 10),
-                    "tile": n}
+        cls = u16(raw, off + 8)
+        subtype = u16(raw, off + 10)
+        props = u32(raw, off + 14)
+        if cls == HERO_OBJECT_TYPE:
+            # На занятом входе Tile+14 хранит ID героя. Игра переносит
+            # состояние объекта под ним в запись героя до его ухода.
+            tpl = res["objects"]["list"][oid]["def"]
+            if res["templates"]["types"][tpl] != HERO_OBJECT_TYPE:
+                hero = heroes.get(props)
+                if not hero or hero["x"] + w * (hero["y"] + w * hero["z"]) != n:
+                    continue
+                start = hero["offset"]
+                fields = gm1props.HERO_FIELDS
+                cls = u32(raw, start + fields["object_type_under"])
+                if (not raw[start + fields["object_below"]]
+                        or cls != res["templates"]["types"][tpl]):
+                    continue
+                props = u32(raw, start + fields["object_below_setup"])
+                subtype = res["templates"]["subtypes"][tpl]
+        out[oid] = {"props": props, "class": cls, "subtype": subtype, "tile": n}
     return out
 
 
