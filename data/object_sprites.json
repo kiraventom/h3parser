@@ -2,7 +2,7 @@
  "anchor": "bottom-center",
  "cell_height": 141,
  "cell_width": 196,
- "count": 27,
+ "count": 28,
  "index": "имя дефа объекта из сейва (нижний регистр, без .def)",
  "kinds": {
   "avsarna0": "booster",
@@ -31,7 +31,8 @@
   "avxbnk70": "bank",
   "avxbnk80": "bank",
   "avxbnk90": "bank",
-  "avxtrek0": "booster"
+  "avxtrek0": "booster",
+  "avxtwngt": "town_gate"
  },
  "names": {
   "avsarna0": {
@@ -141,6 +142,10 @@
   "avxtrek0": {
    "en": "Tree of Knowledge",
    "ru": "древо знаний"
+  },
+  "avxtwngt": {
+   "en": "Town Gate",
+   "ru": "Городские врата"
   }
  },
  "objects": {
@@ -170,7 +175,8 @@
   "avxbnk70": 22,
   "avxbnk80": 23,
   "avxbnk90": 24,
-  "avxtrek0": 25
+  "avxtrek0": 25,
+  "avxtwngt": 27
  },
  "source": "heroes.thelazy.net Extracted/Sprites/AdventureObjects3 (HotA)"
 }
