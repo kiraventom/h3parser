@@ -519,3 +519,10 @@ Ubisoft), на вики она выложена для иллюстрации с
 Привязка к байту `hero_id` сверена по таблице `HOTA_HEROES` проекта
 h3save-parser. Исходная таблица содержала 200 героев, для которых найдено
 соответствие по имени.
+
+## Курсоры и кнопка окна героя
+
+* `cursors/arrow.png` и `cursors/helmet.png` — первый и третий кадры
+  [Cradvntr](https://heroes.thelazy.net/images/5/5f/Cradvntr.png).
+* `hero_ui/Iokay32.png` — [полоса кнопок ОК](https://heroes.thelazy.net/images/d/d8/Iokay32.png),
+  первый кадр 66×32 используется в закреплённом окне.

@@ -598,11 +598,20 @@ def spellbook_image(hero):
         popup_canvas.text(draw, (areas[0][0], areas[0][1] + _px(4)),
                           "заклинаний нет", size=_px(13), fill=INK, stroke=0)
         return canvas
+    for row, (x, y, w, h) in spellbook_entries(rows):
+        _draw_entry(canvas, draw, row, (x, y), (w, h))
+    return canvas
+
+
+def spellbook_entries(rows):
+    """Координаты записей для отрисовки и подсказок в окне."""
+    if not rows:
+        return
     cw, ch, cols, rows_per_page = _layout(len(rows))
     pages_slices = _page_slices(len(rows), cols * rows_per_page, cols)
     gap_x, gap_y = _px(GAP_X), _px(GAP_Y)
     for page, (start, stop) in enumerate(pages_slices):
-        x0, y0, x1, y1 = areas[page]
+        x0, y0, x1, y1 = _text_areas()[page]
         chunk = rows[start:stop]
         if not chunk:
             continue
@@ -614,8 +623,7 @@ def spellbook_image(hero):
         for i, row in enumerate(chunk):
             cx = left + (i % cols) * (cw + gap_x)
             cy = top + (i // cols) * (ch + gap_y)
-            _draw_entry(canvas, draw, row, (cx, cy), (cw, ch))
-    return canvas
+            yield row, (cx, cy, cw, ch)
 
 
 def backpack_image(hero):
