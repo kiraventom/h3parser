@@ -250,7 +250,7 @@ class Card:
         if kind == "header":
             lines, size, sub = self._header_layout(draw, data)
             title_h = len(lines) * (size + 4)
-            body = title_h + 2 + len(sub) * LINE_H
+            body = title_h + 4 + len(sub) * LINE_H
             body += sum(height for height, _ in self._effect_rows(draw, data))
             return max(HEADER_ICON, body) + 8
         if kind in ("label", "line"):
@@ -438,10 +438,10 @@ class Card:
             yield top_pad + EFFECT_ICON + 8 + 14 * max(len(item[2]) for item in row), row
 
     def _header_layout(self, draw, data):
-        """Заголовок и подзаголовок шапки: ужать или перенести, но не лезть в рамку.
+        """Перенести заголовок и подзаголовок в пределах шапки.
 
         Имена артефактов и сокровищниц длинные («Breastplate of Brimstone»,
-        «склады циклопов»), а справа ещё стоит флаг владельца: без ужимания
+        «склады циклопов»), а справа ещё стоит флаг владельца: без переноса
         заголовок уезжал прямо на золотую рамку.
         """
         tx = self.x + HEADER_ICON + 8
@@ -450,13 +450,7 @@ class Card:
         avail = max(48, self.right - tx - reserve)
         title = data.get("title") or ""
         size = 15
-        while size > 11 and draw.textlength(
-                title, font=gm1anim._font(size, "semibold")) > avail:
-            size -= 1
-        lines = [title]
-        if draw.textlength(
-                title, font=gm1anim._font(size, "semibold")) > avail:
-            lines = _wrap(draw, title, size, avail, "semibold")
+        lines = _wrap(draw, title, size, avail, "semibold")
         sub = _wrap(draw, data.get("subtitle"), 12, avail) \
             if data.get("subtitle") else []
         return lines, size, sub
@@ -582,9 +576,34 @@ class Card:
                               str(value), size=11, anchor="ma", stroke=1,
                               fill=item.get("color") or TEXT)
 
-    def image(self, vertical_pad=PAD):
+    def _fit_width(self, draw):
+        """Сжать карточку до самого широкого блока в пределах текущей ширины."""
+        inner = self.right - self.x
+        widths = []
+        for kind, data in self.blocks:
+            if kind == "header":
+                title = draw.textlength(data["title"], font=gm1anim._font(15, "semibold"))
+                subtitle = draw.textlength(data["subtitle"] or "", font=gm1anim._font(12))
+                effects = EFFECT_CELL * len(data["effects"])
+                widths.append(HEADER_ICON + 8 + max(title, subtitle, effects))
+            elif kind in ("grid", "icons"):
+                step = ROW_CELL if kind == "grid" else REWARD_CELL
+                label = draw.textlength(data["label"] or "", font=gm1anim._font(12))
+                widths.append(max(step * len(data["items"]), label))
+            elif kind == "components":
+                widths.append(len(data) * (REWARD_ICON + COMPONENT_GAP) - COMPONENT_GAP)
+            elif kind == "skills":
+                widths.append(inner)
+            else:
+                widths.append(draw.textlength(data["text"], font=gm1anim._font(12)))
+        self.width = math.ceil(min(inner, max(widths))) + 2 * self.x
+        self.right = self.width - self.x
+
+    def image(self, vertical_pad=PAD, *, fit_width=False):
         """Собрать картинку попапа; None — если подложки нет."""
         scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        if fit_width and self.blocks:
+            self._fit_width(scratch)
         height = 0
         for block in self.blocks:
             height += self._block_height(scratch, block)
@@ -771,7 +790,13 @@ def _artifact_effect_icons(effect):
         skill_ids = {name: sid for sid, name in gm1anim._json_table("skills.json").items()}
         for name, value in effect["skills"].items():
             sid = skill_ids.get(name)
-            icon = _skill_icon(sid) if sid is not None else None
+            icon = None
+            if sid is not None:
+                index = 1 + 3 * int(sid)
+                sheet = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, "Secsk82.png"))
+                icon = (_effect_tile("Secsk82.png", index)
+                        if sheet is not None and (index + 1) * 82 <= sheet.width
+                        else _skill_icon(sid))
             icons.append((icon, name, "%+.3g%%" % value, "skill"))
     for name, value in effect.get("resources", {}).items():
         icon = _effect_tile("Resour82.png", RESOURCE_ORDER.index(name))
@@ -796,7 +821,7 @@ def artifact_image(artifact):
                               effects=_artifact_effect_icons(effect))
     if components:
         card.components(components)
-    return card.image(vertical_pad=card.x)
+    return card.image(vertical_pad=card.x, fit_width=True)
 
 
 def mine_image(mine, prev=None):
@@ -969,6 +994,27 @@ def _resources_items(resources, alpha=None):
     return items
 
 
+# Порядок: атака, защита, сила магии, знания.
+BOOSTER_STATS = {
+    "avsaxis0": ((0, 0, 1, 0), False),
+    "avsgrdn0": ((0, 0, 0, 1), False),
+    "avsmarl": ((0, 1, 0, 0), False),
+    "avsmerc0": ((1, 0, 0, 0), False),
+    "avsarna0": ((2, 2, 0, 0), True),
+    "avswar20": ((1, 1, 0, 0), True),
+    "avsschm0": ((0, 0, 1, 1), True),
+    "avsschm1": ((0, 0, 1, 1), True),
+    "avslibr0": ((2, 2, 2, 2), False),
+    "avslibs0": ((2, 2, 2, 2), False),
+    **dict.fromkeys(("avsclvd0", "avsclvg0", "avsclvs0", "avsmgarn"),
+                    ((0, 0, 2, 2), True)),
+}
+
+
+def booster_effect(obj):
+    return BOOSTER_STATS.get(obj.get("def"), ((), False))
+
+
 def object_image(obj, prev=None):
     """Сокровищница, утопия драконов или качалка: содержимое картинками."""
     bank = dict(obj.get("bank") or {})
@@ -987,7 +1033,12 @@ def object_image(obj, prev=None):
         parts.append("уровень %d" % bank["level"])
     if bank.get("cleared"):
         parts.append("разграблена")
-    card = Card().header(icon, object_title(obj), " · ".join(parts))
+    primary, choose = booster_effect(obj)
+    if choose:
+        parts.append("одна характеристика на выбор")
+    card = Card(WIDTH + EFFECT_CELL if sum(map(bool, primary)) == 4 else WIDTH)
+    card.header(icon, object_title(obj), " · ".join(parts),
+                effects=_artifact_effect_icons({"primary": primary}))
     guards = bank.get("guards") or []
     if guards:
         card.grid(_stack_items(guards), "охрана:")
@@ -1020,7 +1071,7 @@ def object_image(obj, prev=None):
                     "навыки:")
     if obj.get("tree_cost"):
         card.line("уровень даётся за: %s" % obj["tree_cost"], TEXT)
-    return card.image()
+    return card.image(vertical_pad=card.x, fit_width=True)
 
 
 def _skill_icon(sid):
