@@ -12,7 +12,7 @@
                                    data/creatures.json; см. build_units_portraits)
   UnitsMap/<замок>/Avw*.png       существа на карте        -> data/units_map.png
                                   (первый кадр как есть)
-  Mini_Portrait_<существо>.png   существа Bulwark 32×32   -> data/units_map.png
+  units_map_bulwark/Avw*.png    кадры DEF существ Bulwark -> data/units_map.png
                                   (карточных спрайтов у вики нет)
   Spellbon.png                    свиток с заклинанием     -> data/spell_scroll.png
                                   (клетка = id заклинания)
@@ -64,7 +64,7 @@ HERO_MAP_CLASSES = 22
 # заглушка «картинки нет» (цветная сетка).
 TOWN_PREFIXES = ("avccas", "avcram", "avctow", "avcinf", "avcnec", "avcdun",
                 "avcstr", "avcfor", "avcftr", "avchfo", "avchfc", "avccov",
-                "avcfac", "avcbul")
+                "avcfac", "avcbul", "avcblwr")
 
 # --- шахты по террейнам ----------------------------------------------------
 # Имена дефов шахт на вики (`AdventureObjects2`) — это игровые имена с
@@ -315,15 +315,11 @@ UNITS_MAP = {
     171: "hbom", 172: "mech", 173: "engn", 174: "almb", 175: "almd",
     176: "auto", 177: "auth", 178: "worm", 179: "olgo", 180: "guns",
     181: "bhun", 182: "coatl", 183: "radc", 184: "dred", 185: "jugg",
-    # Bulwark (Кронверк, HotA 1.8). Спрайтов на карте у вики нет вообще —
-    # ни страницы UnitsMap/bulwark, ни adventure map webp на страницах
-    # существ, поэтому взяты их **мини-портреты** (`Mini_Portrait_<существо>.png`,
-    # те, что игра показывает по правой кнопке мыши: 32×32). Они мельче
-    # остальных спрайтов на карте (те 46×60) — так и задумано, см. data/README.
-    186: "kobold", 187: "kobold_foreman", 188: "mountain_ram", 189: "argali",
-    190: "snow_elf", 191: "steel_elf", 192: "yeti", 193: "yeti_runemaster",
-    194: "shaman", 195: "great_shaman", 196: "mammoth", 197: "war_mammoth",
-    198: "jotunn", 199: "jotunn_warlord",
+    # Bulwark (Кронверк, HotA 1.8): имена DEF из VCMI Horn of the Abyss.
+    186: "kobol", 187: "fkobl", 188: "mtram", 189: "argal",
+    190: "snelf", 191: "stelf", 192: "yeti", 193: "msprt",
+    194: "shamn", 195: "gshmn", 196: "mamth", 197: "wmamt",
+    198: "jotun", 199: "jotnw",
 }
 
 # файл на вики -> каталог страницы UnitsMap
@@ -646,7 +642,13 @@ def build_units_map(raw):
             if os.path.exists(candidate):
                 path = candidate
                 break
-        frame = first_frame(path) if path is not None else None
+        if path is not None and d == "bulwark":
+            with Image.open(path) as image:
+                frame = image.convert("RGBA")
+                bbox = frame.getbbox()
+                frame = frame.crop(bbox) if bbox else None
+        else:
+            frame = first_frame(path) if path is not None else None
         if frame is None:
             missing.append((cid, stem))
             continue
@@ -658,14 +660,15 @@ def build_units_map(raw):
     out = Image.new("RGBA", (cell_w * max_id, cell_h), (0, 0, 0, 0))
     for cid, frame in frames.items():
         out.paste(frame, (cid * cell_w + (cell_w - frame.width) // 2,
-                          cell_h - frame.height), frame)
+                          cell_h - frame.height), frame if cid < 186 else None)
     save(out, os.path.join(DATA, "units_map.png"))
     with open(os.path.join(DATA, "units_map.json"), "w", encoding="utf-8") as fh:
         json.dump({"cell_width": cell_w, "cell_height": cell_h,
                    "count": max_id,
                    "anchor": "bottom-center",
                    "index": "id существа из сейва",
-                   "source": "heroes.thelazy.net Extracted/Sprites/UnitsMap/*",
+                   "source": "heroes.thelazy.net Extracted/Sprites/UnitsMap/*; "
+                             "vcmi-mods/horn-of-the-abyss (Bulwark)",
                    "files": {str(k): "Avw%s.png" % v
                              for k, v in sorted(UNITS_MAP.items())}},
                   fh, ensure_ascii=False, indent=1, sort_keys=True)
@@ -854,7 +857,13 @@ def build_town_sprites(raw):
             stem = os.path.splitext(name)[0].lower()
             if not stem.startswith(TOWN_PREFIXES):
                 continue        # avcran*/avcneut* — не города (заглушки вики)
-            frame = town_frame(os.path.join(src, name))
+            path = os.path.join(src, name)
+            if stem.startswith(("avcbul", "avcblwr")):
+                # Один полный кадр из DEF, с исходной опорной точкой.
+                with Image.open(path) as image:
+                    frame = image.convert("RGBA")
+            else:
+                frame = town_frame(path)
             if frame is not None:
                 frames[stem] = frame
     if not frames:
@@ -866,7 +875,8 @@ def build_town_sprites(raw):
     index = {}
     for i, (stem, frame) in enumerate(sorted(frames.items())):
         oy = cell_h - frame.height
-        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), frame)
+        mask = None if stem.startswith(("avcbul", "avcblwr")) else frame
+        out.paste(frame, (i * cell_w + (cell_w - frame.width) // 2, oy), mask)
         index[stem] = i
     save(out, os.path.join(DATA, "town_sprites.png"))
     with open(os.path.join(DATA, "town_sprites.json"), "w",
@@ -877,7 +887,7 @@ def build_town_sprites(raw):
                    "index": "имя дефа города из сейва (нижний регистр, без .def)",
                    "source": "heroes.thelazy.net Extracted/Sprites/"
                              "AdventureObjects1 и Extracted/Unknown (Factory); "
-                             "файлы Avc<замок><форт>0.png",
+                             "файлы Avc<замок><форт>0.png; VCMI (Bulwark)",
                    "towns": index}, fh, ensure_ascii=False, indent=1,
                   sort_keys=True)
         fh.write("\n")
