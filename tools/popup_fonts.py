@@ -3,20 +3,58 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import struct
+import zlib
 
 from PIL import Image, ImageFilter
 
 import gm1anim
 
 
-@lru_cache(maxsize=6)
-def _load(directory, name):
+MAX_FONT = 4128 + 256 * 64 * 64
+
+
+def _read_lod(directory, name):
+    """Ищем одну запись в H3bitmap.lod. Читаем только каталог и нужный FNT."""
+    path = next(p for p in directory.iterdir() if p.name.lower() == "h3bitmap.lod")
+    with path.open("rb") as stream:
+        header = stream.read(92)
+        if len(header) != 92 or header[:4] != b"LOD\0":
+            return b""
+        count = struct.unpack_from("<I", header, 8)[0]
+        if count > 100_000:
+            return b""
+        target = (name + ".fnt").lower().encode("ascii")
+        for _ in range(count):
+            entry = stream.read(32)
+            if len(entry) != 32:
+                break
+            key, offset, size, _, packed = struct.unpack("<16sIIII", entry)
+            if key.split(b"\0", 1)[0].lower() != target:
+                continue
+            if not 4128 <= size <= MAX_FONT or packed > MAX_FONT * 2:
+                break
+            stream.seek(offset)
+            data = stream.read(packed or size)
+            if packed:
+                decoder = zlib.decompressobj()
+                data = decoder.decompress(data, size + 1)
+                if not decoder.eof:
+                    break
+            return data if len(data) == size else b""
+    return b""
+
+
+@lru_cache(maxsize=9)
+def _load(directory, name, lod=False):
     """32 байта заголовка, 256 троек метрик, 256 смещений, растры."""
     try:
-        path = next(p for p in Path(directory).iterdir()
-                    if p.name.upper() == name + ".FNT")
-        with path.open("rb") as stream:
-            data = stream.read(4128 + 256 * 64 * 64)
+        if lod:
+            data = _read_lod(directory, name)
+        else:
+            path = next(p for p in directory.iterdir()
+                        if p.name.upper() == name + ".FNT")
+            with path.open("rb") as stream:
+                data = stream.read(MAX_FONT)
         if len(data) < 4128 or not 1 <= data[5] <= 64:
             return None
         height = data[5]
@@ -37,7 +75,7 @@ def _load(directory, name):
             if advance > 0 and (i == 32 or mask.getbbox()):
                 glyphs[i] = left, advance, mask
         return height, glyphs
-    except (OSError, StopIteration):
+    except (OSError, StopIteration, zlib.error):
         return None
 
 
@@ -91,12 +129,22 @@ class BitmapFont:
 def font(size, weight="regular", number=False):
     fallback = gm1anim._font(size, weight)
     directory = os.getenv("H3_FONT_DIR")
+    game = os.getenv("H3_GAME_DIR")
+    english = os.getenv("H3_FONT_LANG") == "en"
+    name = "TIMES08R" if number else "BIGFONT" if size >= 15 else "SMALFONT"
     if directory:
-        name = "TIMES08R" if number else "BIGFONT" if size >= 15 else "SMALFONT"
-        face = _load(directory, name)
-        if face:
-            encoding = "ascii" if os.getenv("H3_FONT_LANG") == "en" else "cp1251"
-            return BitmapFont(face, size, fallback, encoding)
+        face = _load(Path(directory), name)
+    elif game:
+        face = None
+        if not english:
+            face = _load(Path(game) / "_HD3_Data/Common/Rus.Fonts", name)
+        if not face:
+            face = _load(Path(game) / "Data", name, lod=True)
+            english = True
+    else:
+        return fallback
+    if face:
+        return BitmapFont(face, size, fallback, "ascii" if english else "cp1251")
     return fallback
 
 

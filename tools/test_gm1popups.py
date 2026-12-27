@@ -107,6 +107,7 @@ def check_fonts():
     """Компактный искусственный FNT, без ресурсов игры."""
     import struct
     import tempfile
+    import zlib
     from pathlib import Path
     from unittest.mock import patch
     from PIL import Image, ImageDraw
@@ -123,6 +124,19 @@ def check_fonts():
     with tempfile.TemporaryDirectory() as directory, patch.dict(
             os.environ, H3_FONT_DIR=directory, H3_FONT_LANG="ru"):
         root = Path(directory)
+        os.environ["H3_GAME_DIR"] = directory
+        rus = root / "_HD3_Data/Common/Rus.Fonts"
+        rus.mkdir(parents=True)
+        (rus / "SMALFONT.FNT").write_bytes(fixture(6))
+        (root / "Data").mkdir()
+        raw = fixture(7)
+        compressed = zlib.compress(raw)
+        header = struct.pack("<4s4xI80x", b"LOD\0", 2)
+        entries = (struct.pack("<16sIIII", b"smalfont.fnt", 156, len(raw),
+                               0, len(compressed))
+                   + struct.pack("<16sIIII", b"TIMES08R.FNT", 156 + len(compressed),
+                                 len(raw), 0, 0))
+        (root / "Data/H3Bitmap.lod").write_bytes(header + entries + compressed + raw)
         (root / "smalfont.fnt").write_bytes(fixture(4))
         (root / "TIMES08R.FNT").write_bytes(fixture(5))
         (root / "BIGFONT.FNT").write_bytes(b"bad")
@@ -147,6 +161,17 @@ def check_fonts():
                   sprite_popups._wrap(draw, "Ёё Ёё", 13, 16) == ["Ёё", "Ёё"]
                   and hero_modes._wrap(draw, "ЁёЁёЁё", 13, 16) == ["ЁёЁё", "Ёё"]
                   and hero_modes._ellipsis(draw, "ЁёЁёЁё", 13, 16) == "ЁёЁ…")
+            del os.environ["H3_FONT_DIR"]
+            popup_fonts.font.cache_clear()
+            check("FNT: каталог игры, приоритет Rus.Fonts",
+                  popup_fonts.font(13).getlength("Ёё") == 12)
+            os.environ["H3_FONT_LANG"] = "en"
+            popup_fonts.font.cache_clear()
+            english = popup_fonts.font(13)
+            check("FNT: сжатая и обычная записи H3bitmap.lod, резерв для кириллицы",
+                  english.getlength("12") == 14
+                  and popup_fonts.font(13, number=True).getlength("12") == 14
+                  and english.getlength("Ёё") == gm1anim._font(13).getlength("Ёё"))
         finally:
             popup_fonts.font.cache_clear()
 
