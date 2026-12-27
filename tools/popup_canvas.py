@@ -25,6 +25,7 @@
 """
 import json
 import os
+import re
 
 from PIL import Image, ImageChops, ImageEnhance
 
@@ -236,9 +237,16 @@ def fit(img, box, crisp=False):
     return img.resize(size, Image.NEAREST if crisp else Image.LANCZOS)
 
 
+def display_text(value):
+    """Убирает знаки, которые игровой шрифт рисует мечом."""
+    value = re.sub(r"(?<=\d)\.(?=\d)", ",", str(value))
+    return value.replace(".", "").replace("·", "/").replace("•", "/")
+
+
 def text(draw, xy, value, size=13, fill=TEXT, weight="regular", anchor=None,
          stroke=2, number=False):
     """Подпись с тёмной обводкой."""
+    value = display_text(value)
     popup_fonts.paint(draw, xy, value, popup_fonts.font(size, weight, number),
                       fill, anchor, stroke)
 

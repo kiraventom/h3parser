@@ -137,7 +137,7 @@ def font(size, weight="regular", number=False):
 def _font(size, weight, number, lang, directory, game):
     fallback = gm1anim._font(size, weight)
     english = lang == "en"
-    name = "TIMES08R" if number else "BIGFONT" if size >= 15 else "SMALFONT"
+    name = "BIGFONT" if number else "SMALFONT"
     if directory:
         face = _load(Path(directory), name)
     elif game:

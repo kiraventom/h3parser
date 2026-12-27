@@ -39,16 +39,21 @@ class Localization(unittest.TestCase):
         monster = {"name": "Pikeman"}
         set_language("ru")
         self.assertEqual(cards.town_title(town), "Ардон (Фабрика)")
-        self.assertEqual(cards.monster_title(monster), "монстр: Копейщик")
+        self.assertEqual(cards.monster_title(monster), "Копейщик")
+        self.assertEqual(cards.dwelling_title({"creature": 110}), "Пруд гидр")
+        self.assertEqual(cards.mine_title({"resource": "wood"}), "Лесопилка")
+        self.assertEqual(cards.mine_owner_line(255), "владелец: нет")
         self.assertEqual(tr("Cannon"), "Пушка")
         set_language("en")
         self.assertEqual(cards.town_title(town), "Ardon (Factory)")
-        self.assertEqual(cards.monster_title(monster), "monster: Pikeman")
+        self.assertEqual(cards.monster_title(monster), "Pikeman")
+        self.assertEqual(cards.dwelling_title({"creature": 110}), "Hydra Pond")
+        self.assertEqual(cards.mine_title({"resource": "wood"}), "Sawmill")
         self.assertEqual(cards.owner_name(0), "Red")
         self.assertEqual(tr("Мой Ардон"), "Мой Ардон")
         self.assertEqual(monster["name"], "Pikeman")
         set_language(None)
-        self.assertEqual(cards.monster_title(monster), "монстр: Pikeman")
+        self.assertEqual(cards.monster_title(monster), "Pikeman")
 
 
 if __name__ == "__main__":

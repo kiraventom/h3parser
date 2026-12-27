@@ -575,14 +575,14 @@ def test_corpus(label, folder):
         return None
 
     dwell = hover("dwelling")
-    check("%s: у жилища в подсказке имя существа и уровень" % label,
-          dwell is not None and dwell["text"].startswith("жилище:")
-          and "уровень" in dwell["text"],
+    check("%s: у жилища в подсказке имя постройки" % label,
+          dwell is not None and dwell["text"].startswith(
+              gm1gui.sprite_popups.dwelling_title(dwell["data"])),
           (dwell or {}).get("text", ""))
     mine = hover("mine")
-    check("%s: у шахты в подсказке ресурс" % label,
-          mine is not None and mine["text"].startswith("шахта:")
-          and any(r in mine["text"] for r in gm1anim.MINE_RESOURCES.values()),
+    check("%s: у шахты в подсказке название" % label,
+          mine is not None and mine["text"].startswith(
+              gm1gui.sprite_popups.mine_title(mine["data"])),
           (mine or {}).get("text", ""))
     town = hover("town")
     check("%s: у города в подсказке число зданий" % label,
@@ -601,7 +601,7 @@ def test_corpus(label, folder):
           and "\nпостройки: " in town["text"],
           (town or {}).get("text", "").replace("\n", " / ")[:90])
     check("%s: у шахты в подсказке гарнизон" % label,
-          mine is not None and "гарнизон: " in mine["text"],
+          mine is not None and "гарнизон: пусто" not in mine["text"],
           (mine or {}).get("text", "").replace("\n", " / "))
     if heroes:
         hero_text = heroes[0]["text"]
@@ -613,12 +613,11 @@ def test_corpus(label, folder):
 
     art = hover("artifact")
     check("%s: у артефакта на карте есть имя в подсказке" % label,
-          art is not None and art["text"].startswith("артефакт: ")
-          and len(art["text"]) > len("артефакт: "),
+          art is not None and art["text"].startswith(art["data"]["name"]),
           (art or {}).get("text", ""))
     mon = hover("monster")
     check("%s: у монстра в подсказке имя и число существ" % label,
-          mon is not None and mon["text"].startswith("монстр: ")
+          mon is not None and mon["text"].startswith(mon["data"]["name"])
           and "существ" in mon["text"],
           (mon or {}).get("text", ""))
     check("%s: у монстра в подсказке мощь (AI value × число)" % label,
@@ -1544,7 +1543,7 @@ def test_popup_diff():
                      "creature_reward": None, "artifacts": []}}
     popup = gm1gui.object_popup(bank)
     check("подсказки: у сокровищницы уровень, охрана и награда",
-          popup.text.startswith("сокровищница: кладовые медуз · уровень 2")
+          popup.text.startswith("кладовые медуз · уровень 2")
           and "6 Medusa" in popup.text
           and "сила 5040" in popup.text
           and "6 серы" in popup.text and "3000 золота" in popup.text,
@@ -1604,7 +1603,7 @@ def test_popup_diff():
              "owner": 255, "available": 2}
     popup = gm1gui.dwelling_popup(dwell)
     check("подсказки: у жилища видно, сколько существ доступно для найма",
-          popup.text == "жилище: Stone Golem (уровень 3) · владелец: "
+          popup.text == "Фабрика големов · владелец: "
           "нейтральный\nдоступно для найма: 2", popup.text)
     popup = gm1gui.dwelling_popup({"creature_name": "Stone Golem",
                                    "creature_level": 3, "owner": 0,

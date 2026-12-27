@@ -74,6 +74,7 @@ from h3parser.i18n import add_language, select_language, tr  # noqa: E402
 import gm1timeline                                                # noqa: E402
 import hero_modes                                                 # noqa: E402
 import hero_window                                                # noqa: E402
+import popup_canvas                                               # noqa: E402
 import sprite_popups                                              # noqa: E402
 
 from PIL import Image, ImageChops, ImageFilter                # noqa: E402
@@ -274,7 +275,7 @@ def line_text(line):
 def line_html(line):
     out = []
     for text, color, strike in line:
-        piece = escape(text)
+        piece = escape(popup_canvas.display_text(text))
         if color:
             piece = '<span style="color:%s">%s</span>' % (color, piece)
         if strike:
@@ -315,7 +316,7 @@ class Popup:
 
     @property
     def html(self):
-        return ("<div>%s</div>"
+        return ('<div style="font-size:200%%">%s</div>'
                 % "<br>".join(line_html(line) for line in self.lines))
 
 
@@ -512,19 +513,14 @@ def town_popup(town, prev=None):
 def mine_popup(mine, prev=None):
     """Подсказка шахты: ресурс, владелец, заброшенность, гарнизон."""
     popup = Popup().add(seg("%s · %s" % (sprite_popups.mine_title(mine),
-                                          sprite_popups.owner_line(
+                                          sprite_popups.mine_owner_line(
                                               mine["owner"]))))
-    popup.extend(stack_lines(tr("гарнизон: "), mine.get("guards"),
-                             None if prev is None else prev.get("guards")))
+    if mine.get("guards") or (prev and prev.get("guards")):
+        popup.extend(stack_lines(tr("гарнизон: "), mine.get("guards"),
+                                 None if prev is None else prev.get("guards")))
     if mine.get("abandoned"):
         popup.append_last(seg(tr(" · заброшена")))
     return popup
-
-
-OBJECT_KIND_WORDS = sprite_popups.OBJECT_KIND_WORDS
-# Объекты, у которых имя в `object_sprites.json` — уже готовое название:
-# подставлять «качалка: университет» к ним не надо.
-SELF_NAMED_OBJECTS = sprite_popups.SELF_NAMED_OBJECTS
 
 
 def reward_words(bank):
@@ -743,7 +739,7 @@ class HeroOverlay(QWidget):
                     image = sprite_popups.popup_image(kind, data)
                 if image is not None:
                     self.cards[self.active] = pil_to_qimage(image)
-        self.setToolTip(hint)
+        self.setToolTip(popup_canvas.display_text(hint))
         self.update()
 
     def leaveEvent(self, event):
@@ -777,6 +773,7 @@ class SpritePopup(QWidget):
         # без рамки: ToolTip-окно на части платформ получает рамку в 2 px,
         # и тогда окно, прижатое к краю экрана, вылезает за него
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self._shown_key = None
         self.label = QLabel(self)
         self.label.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(self)
@@ -784,14 +781,21 @@ class SpritePopup(QWidget):
         layout.setSpacing(0)
         layout.addWidget(self.label)
 
-    def show_image(self, image, at):
+    def show_image(self, image, at, scale=1):
         """Показать картинку у точки `at` (глобальные координаты)."""
-        self.label.setPixmap(QPixmap.fromImage(image))
-        # размер задаём руками, а не adjustSize(): тот считает его без учёта
-        # реальной рамки, и окно на пиксель вылезало за край экрана
-        self.setFixedSize(image.width(), image.height())
         screen = QApplication.screenAt(at) or QApplication.primaryScreen()
         area = screen.availableGeometry()
+        # У героя фон и координаты слотов фиксированы, поэтому увеличиваем
+        # весь экран. Карточки объектов уже нарисованы крупными шрифтами.
+        target = (image.size() * scale).boundedTo(area.size())
+        key = image.cacheKey(), target
+        if key != self._shown_key:
+            self._shown_key = key
+            if target != image.size():
+                image = image.scaled(target, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            self.label.setPixmap(QPixmap.fromImage(image))
+            self.setFixedSize(image.size())
         # окно не должно вылезать за экран: прижимаем к его краю
         x = max(area.left(),
                 min(at.x() + self.OFFSET, area.right() - self.width() + 1))
@@ -1653,7 +1657,7 @@ class PlayerView(QWidget):
             return False
         if self._sprite_popup is None:
             self._sprite_popup = SpritePopup(self)
-        self._sprite_popup.show_image(image, at)
+        self._sprite_popup.show_image(image, at, scale=2 if item["kind"] == "hero" else 1)
         return True
 
     def mouseMoveEvent(self, event):
