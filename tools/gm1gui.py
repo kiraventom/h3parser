@@ -662,7 +662,7 @@ class HeroDialog(QDialog):
         self.back = QPushButton("К герою")
         self.back.clicked.connect(self.show_hero)
         self.back.hide()
-        close = QPushButton("ОК")
+        close = QPushButton("ОК", self.picture)
         close.setAccessibleName("Закрыть окно героя")
         close.setToolTip("Закрыть окно героя")
         sheet = QPixmap(os.path.join(gm1anim.HERO_UI_DIR, "Iokay32.png"))
@@ -670,15 +670,17 @@ class HeroDialog(QDialog):
             close.setText("")
             close.setIcon(QIcon(sheet.copy(0, 0, 66, 32)))
             close.setIconSize(QSize(66, 32))
+            close.setStyleSheet("QPushButton { background: transparent; border: 0; }"
+                                "QPushButton:hover, QPushButton:focus { border: 1px solid #d5ab50; }")
+        close.setGeometry(image.width - 92, image.height - 68, 68, 34)
         close.clicked.connect(self.accept)
         buttons = QHBoxLayout()
         buttons.addWidget(self.back)
         buttons.addStretch()
-        buttons.addWidget(close)
         layout = QVBoxLayout(self)
         layout.addWidget(self.pages)
         layout.addLayout(buttons)
-        self.resize(image.width + 26, image.height + 70)
+        self.resize(image.width + 26, image.height + 30)
 
     def add_page(self, label, image):
         label.setPixmap(QPixmap.fromImage(pil_to_qimage(image)))
