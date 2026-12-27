@@ -118,8 +118,7 @@ class BitmapFont:
             pen += step
         if self.size == self.height:
             return raw
-        return raw.resize((width, self.size), Image.Resampling.LANCZOS
-                          if self.size < self.height else Image.Resampling.NEAREST)
+        return raw.resize((width, self.size), Image.Resampling.BILINEAR)
 
     def getbbox(self, value):
         mask = self.mask(value)
