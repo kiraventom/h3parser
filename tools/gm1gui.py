@@ -581,6 +581,11 @@ def object_popup(obj, prev=None):
     skills = obj.get("skills") or []
     if skills:
         popup.extend(stacked("навыки: ", [s.get("name") for s in skills]))
+    primary, choose = sprite_popups.booster_effect(obj)
+    if primary:
+        bonuses = ["%s %+d" % (name, value)
+                   for name, value in zip(sprite_popups.ARTIFACT_STATS, primary) if value]
+        popup.add(seg(("на выбор: " if choose else "") + ", ".join(bonuses)))
     if obj.get("tree_cost"):
         popup.add(seg("уровень даётся за: %s" % obj["tree_cost"]))
     return popup

@@ -9,8 +9,8 @@
   1. подложка: 9-slice даёт картинку ровно нужного размера, рамка на месте,
      внутри кожа, результат кешируется по размеру;
   2. каждый вид (отряд, артефакт, шахта, жилище, сокровищница, утопия,
-     качалка) собирается, ширина постоянная, поверх подложки что-то нарисовано;
-  3. длинный заголовок ужимается или переносится, но не уезжает за рамку и
+     качалка) собирается, ширина соответствует типу и содержимому, поверх подложки что-то нарисовано;
+  3. длинный заголовок переносится, но не уезжает за рамку и
      не залезает под флаг владельца;
   4. дифф отряда: «старое → новое» красным при потере, зелёным при приросте,
      погибший отряд — призрачный портрет и «было → 0»;
@@ -140,11 +140,20 @@ def main():
             expected_width += sprite_popups.EFFECT_CELL
         check("%s: попап собирается картинкой" % title,
               img is not None and img.mode == "RGB"
-              and img.width == expected_width
+              and (img.width <= expected_width if kind == "object"
+                   else img.width == expected_width)
               and img.height > sprite_popups.HEADER_ICON,
               "%s" % ((img.size if img is not None else None),))
         check("%s: поверх подложки что-то нарисовано" % title,
               img is not None and filled(img))
+
+    speculum = sprite_popups.artifact_image({"artifact": 52, "name": "Speculum"})
+    utopia = sprite_popups.object_image(UTOPIA)
+    check("короткие карточки: рамка поджимается по ширине",
+          speculum.width < sprite_popups.WIDTH and utopia.width < sprite_popups.WIDTH)
+    stats, choice = sprite_popups.booster_effect({"def": "avsclvd0"})
+    check("колизей: сила магии или знания +2",
+          stats == (0, 0, 2, 2) and choice)
 
     bonus = sprite_popups.artifact_effect_lines({"artifact": 12})
     tome = sprite_popups.artifact_effect_lines({"artifact": 87})
@@ -220,9 +229,9 @@ def main():
     flags = {}
     current = [None]
 
-    def header_spy(self, icon, title, subtitle=None, flag=None):
+    def header_spy(self, icon, title, subtitle=None, flag=None, effects=()):
         flags[current[0]] = flag
-        return original_header(self, icon, title, subtitle, flag)
+        return original_header(self, icon, title, subtitle, flag, effects)
 
     sprite_popups.Card.header = header_spy
     try:
@@ -258,8 +267,8 @@ def main():
     avail = card.right - right
     widths = [scratch.textlength(part, font=gm1anim._font(size, "semibold"))
               for part in lines]
-    check("заголовок: ужимается/переносится и влезает в ширину",
-          all(w <= avail for w in widths) and size < 15,
+    check("заголовок: переносится без уменьшения шрифта",
+          all(w <= avail for w in widths) and size == 15 and len(lines) > 1,
           "размер %d, строк %d, %.0f из %.0f"
           % (size, len(lines), max(widths), avail))
     flag = popup_canvas.owner_flag(0, 20)
@@ -639,9 +648,9 @@ def main():
     subs = {}
     original_header = sprite_popups.Card.header
 
-    def header_spy(self, icon, title, subtitle=None, flag=None):
+    def header_spy(self, icon, title, subtitle=None, flag=None, effects=()):
         subs["subtitle"] = subtitle
-        return original_header(self, icon, title, subtitle, flag)
+        return original_header(self, icon, title, subtitle, flag, effects)
 
     sprite_popups.Card.header = header_spy
     try:

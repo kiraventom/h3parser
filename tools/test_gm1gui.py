@@ -961,7 +961,10 @@ def test_corpus(label, folder):
     check("%s: попапы отряда, артефакта, шахты, жилища и сокровищницы — картинкой"
           % label,
           len(made) >= 4
-          and all(v.width() == sprite_popups.WIDTH for v in made.values()),
+          and all((0 < image.width() <= sprite_popups.WIDTH + sprite_popups.EFFECT_CELL
+                   if kind in ("artifact", "object")
+                   else image.width() == sprite_popups.WIDTH)
+                  for kind, image in made.items()),
           ", ".join("%s %dx%d" % (k, v.width(), v.height())
                     for k, v in sorted(made.items())) or "ничего не собралось")
     check("%s: попап картинкой меняется от объекта к объекту" % label,
