@@ -507,7 +507,14 @@ Ubisoft), на вики она выложена для иллюстрации с
 
 # `hero_specialties.json` — специализации героев HotA
 
+Таблица дополнена специализациями 15 героев кампаний по их страницам
+[Heroes 3 Wiki](https://heroes.thelazy.net/index.php/List_of_campaign_heroes).
+`hero_ui/specialties.png` содержит 129 иконок по 44×44, включая поля вокруг
+исходных картинок. `hero_ui/specialties.json` сопоставляет название
+специализации с индексом ячейки. Основной источник иконок — [список
+специализаций](https://heroes.thelazy.net/index.php/List_of_hero_specialties).
+
 Названия взяты из локальной копии страницы `List of heroes` Heroes 3 Wiki.
 Привязка к байту `hero_id` сверена по таблице `HOTA_HEROES` проекта
-h3save-parser. Таблица содержит 200 героев, для которых найдено
+h3save-parser. Исходная таблица содержала 200 героев, для которых найдено
 соответствие по имени.

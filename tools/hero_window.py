@@ -31,7 +31,9 @@
 
 Ничего не рисуется поверх, если данных нет: пустой слот остаётся фоном.
 """
+import json
 import os
+from functools import lru_cache
 
 from PIL import Image, ImageDraw
 
@@ -152,6 +154,28 @@ def _bg():
     return _bg.bg
 
 
+@lru_cache(maxsize=1)
+def _specialty_indices():
+    path = os.path.join(gm1anim.HERO_UI_DIR, "specialties.json")
+    try:
+        with open(path, encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return {}
+
+
+def _specialty_icon(name):
+    index = _specialty_indices().get(name)
+    if index is None:
+        return None
+    sheet = _sheet(os.path.join(gm1anim.HERO_UI_DIR, "specialties.png"))
+    if sheet is None:
+        return None
+    cols = sheet.width // CELL
+    x, y = index % cols * CELL, index // cols * CELL
+    return sheet.crop((x, y, x + CELL, y + CELL))
+
+
 def _secskill_cell(sid, level):
     """Клетка таблицы `Secsk32` для навыка `sid` уровня `level`.
 
@@ -256,6 +280,7 @@ def hero_window(hero, spells_total=None, prev=None):
 
     specialty = gm1anim.hero_specialty(hero.get("hero_id"))
     if specialty:
+        _paste(canvas, _specialty_icon(specialty), SPEC_SLOT)
         _text(draw, SPEC_TEXT, "Специализация", size=11, fill=DIM)
         _text(draw, (SPEC_TEXT[0], SPEC_TEXT[1] + 15), specialty, size=14)
 
