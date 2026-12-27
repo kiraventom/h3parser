@@ -115,6 +115,7 @@ SLOT_POS = {
 }
 # рюкзак — ряд под куклой: в игре видно пять слотов, остальное за стрелками
 BACKPACK_SLOTS = tuple((338 + 46 * i, 357) for i in range(5))
+BACKPACK_BUTTON = (427, 426, 52, 36)
 BACKPACK_BADGE = (521, 404)       # «+N», если предметов в рюкзаке больше пяти
 
 # армия: семь слотов 68×72 с шагом 72, начиная с x=12 (геометрия фона)
@@ -223,6 +224,25 @@ def max_mana(hero):
         if skill.get("id") == INTELLIGENCE_SKILL:
             bonus = max(bonus, INTELLIGENCE_BONUS.get(skill.get("level"), 0.0))
     return int(round(total * (1.0 + bonus)))
+
+
+def army_slots(hero, prev):
+    stacks = (hero.get("army_stacks") or [])[:ARMY_COUNT]
+    # Отряды вчерашнего дня — списком, а не словарём: в армии бывают два
+    # стека одного и того же существа. Текущий стек ищет среди вчерашних
+    # первое совпадение по существу, оставшиеся вчерашние — погибшие.
+    pool = list(prev.get("army_stacks") or []) if prev else []
+    for stack in stacks:
+        cid = stack.get("creature")
+        was = None
+        for j, old in enumerate(pool):
+            if old.get("creature") == cid:
+                was = old.get("count") or 0
+                pool.pop(j)
+                break
+        yield stack, was, False
+    for old in pool[:ARMY_COUNT - len(stacks)]:
+        yield old, old.get("count") or 0, True
 
 
 def hero_window(hero, spells_total=None, prev=None):
@@ -379,6 +399,10 @@ def hero_window(hero, spells_total=None, prev=None):
                 _paste(canvas, icon, pos)
 
     # --- рюкзак -----------------------------------------------------------
+    buttons = _sheet(os.path.join(gm1anim.HERO_UI_DIR, "Bckpck.png"))
+    if buttons is not None:
+        x, y, w, h = BACKPACK_BUTTON
+        canvas.paste(buttons.crop((0, 0, w, h)), (x, y))
     backpack = hero.get("backpack") or []
     for art, slot in zip(backpack, BACKPACK_SLOTS):
         _paste(canvas, gm1anim.artifact_icon(art.get("artifact"), ART_SIZE,
@@ -388,24 +412,21 @@ def hero_window(hero, spells_total=None, prev=None):
                "+%d" % (len(backpack) - len(BACKPACK_SLOTS)), size=12)
 
     # --- армия ------------------------------------------------------------
-    stacks = (hero.get("army_stacks") or [])[:ARMY_COUNT]
-    # Отряды вчерашнего дня — списком, а не словарём: в армии бывают два
-    # стека одного и того же существа. Текущий стек ищет среди вчерашних
-    # первое совпадение по существу, оставшиеся вчерашние — погибшие.
-    pool = list(prev.get("army_stacks") or []) if prev else []
-    for i, stack in enumerate(stacks):
+    for i, (stack, was, died) in enumerate(army_slots(hero, prev)):
         left = ARMY_LEFT + i * ARMY_STEP
         portrait = gm4_portrait(stack.get("creature"))
+        if died:
+            if portrait is not None:
+                ghost = portrait.copy()
+                ghost.putalpha(ghost.getchannel("A").point(lambda v: int(v * 0.35)))
+                canvas.paste(ghost, (left + (ARMY_STEP - ghost.width) // 2,
+                                     ARMY_TOP), ghost)
+            _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, was, 0,
+                       size=20, max_width=ARMY_STEP - 16)
+            continue
         if portrait is not None:
             canvas.paste(portrait, (left + (ARMY_STEP - portrait.width) // 2,
                                     ARMY_TOP), portrait)
-        cid = stack.get("creature")
-        was = None
-        for j, old in enumerate(pool):
-            if old.get("creature") == cid:
-                was = old.get("count") or 0
-                pool.pop(j)
-                break
         count = stack.get("count") or 0
         if prev is not None and was is None:
             # отряда вчера не было — он новый: зачёркнутый 0 → число зелёным
@@ -419,18 +440,6 @@ def hero_window(hero, spells_total=None, prev=None):
         elif count:
             _text(draw, (left + ARMY_STEP - 8, ARMY_COUNT_Y), str(count),
                   size=20, weight="semibold", anchor="rb", number=True)
-    # погибшие отряды: спрайт полупрозрачный и «старое → 0» красным
-    died = [(old.get("creature"), old.get("count") or 0) for old in pool]
-    for offset, (cid, cnt) in enumerate(died[:ARMY_COUNT - len(stacks)]):
-        left = ARMY_LEFT + (len(stacks) + offset) * ARMY_STEP
-        portrait = gm4_portrait(cid)
-        if portrait is not None:
-            ghost = portrait.copy()
-            ghost.putalpha(ghost.getchannel("A").point(lambda v: int(v * 0.35)))
-            canvas.paste(ghost, (left + (ARMY_STEP - ghost.width) // 2,
-                                 ARMY_TOP), ghost)
-        _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, cnt, 0,
-                   size=20, max_width=ARMY_STEP - 16)
     return canvas
 
 

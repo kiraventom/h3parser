@@ -404,12 +404,12 @@ def _entry_metrics(cw, scale=1.0, max_h=None):
     pad = _px(1)
     font = max(NAME_MIN, min(NAME_MAX,
                              int(round(cw * scale / NAME_CHAR_PX))))
-    word_font = max(8, int(round(font * 0.85)))
+    font = max(8, int(round(font * 0.85)))
     line_h = font + _px(1)
     icon_w = max(12, int(round((cw - 2 * pad) * scale)))
     icon_h = max(12, int(round(icon_w / ICON_ASPECT)))
     cap = popup_fonts.font(font).getbbox("Ag")
-    word = popup_fonts.font(word_font).getbbox("Эксп.")
+    word = popup_fonts.font(font).getbbox("Эксп")
     # чернила блока: две строки названия, под ними уровень; `pad` снизу —
     # чтобы последняя строка не липла к медальону следующей строки
     text_h = max(line_h + cap[3], 2 * line_h + word[3]) - cap[1]
@@ -418,7 +418,7 @@ def _entry_metrics(cw, scale=1.0, max_h=None):
         icon_h = max(12, max_h - 2 * pad - text_h)
         icon_w = max(12, int(round(icon_h * ICON_ASPECT)))
         height = icon_h + 2 * pad + text_h
-    return {"font": font, "word_font": word_font, "line_h": line_h,
+    return {"font": font, "line_h": line_h,
             "icon_w": icon_w, "icon_h": icon_h, "text_h": text_h,
             "height": height}
 
@@ -497,7 +497,7 @@ def _draw_entry(canvas, draw, row, xy, size):
     Просьба 2026-12-09: спрайт и текст под спрайтом (раньше было «спрайт
     слева, текст справа» двумя столбцами). Запись занимает всю ширину
     колонки, поэтому название переносится по словам (до двух строк) и
-    центрируется по иконке, а под ним мельче идёт уровень владения школой
+    центрируется по иконке, под ним тем же шрифтом идёт уровень владения школой
     («Баз./Продв./Эксп.»).
 
     Медальон прижат к верху ячейки (то же замечание: «выровнять заклинания
@@ -512,10 +512,10 @@ def _draw_entry(canvas, draw, row, xy, size):
     icon_w, icon_h = metrics["icon_w"], metrics["icon_h"]
     text_w = w - 2 * pad
     name = tr(row.get("name")) or ""
-    word = row.get("word") or ""
+    word = (row.get("word") or "").replace(".", "")
     base = metrics["font"]
 
-    def span_of(lines, font, word_font, line_h):
+    def span_of(lines, font, line_h):
         """Верх и низ блока по чернилам — относительно точки отрисовки.
 
         Считаются ровно те y, по которым потом рисуются строки: `i * line_h`
@@ -526,25 +526,24 @@ def _draw_entry(canvas, draw, row, xy, size):
         top = boxes[0][1]
         bottom = (len(lines) - 1) * line_h + max(b[3] for b in boxes)
         if word:
-            bottom = max(bottom, len(lines) * line_h + popup_fonts.font(word_font).getbbox(word)[3])
+            bottom = max(bottom, len(lines) * line_h + popup_fonts.font(font).getbbox(word)[3])
         return top, bottom
 
     # название — до двух строк; шрифт от базового к мелкому, пока блок
     # влезает под иконкой (в ужатой сетке может остаться одна строка)
     font = base
     lines, need = [""], []
-    for size_opt in range(base, 8, -1):
+    for size_opt in range(base, 7, -1):
         need = _wrap(draw, name, size_opt, text_w)
         lines = need[:2] or [""]
-        word_font = max(8, int(round(size_opt * 0.85)))
         line_h = size_opt + _px(1)
-        top, bottom = span_of(lines, size_opt, word_font, line_h)
+        top, bottom = span_of(lines, size_opt, line_h)
         font = size_opt
         if len(need) <= 2 and bottom - top <= h - icon_h - pad:
             break
     if len(need) > len(lines):             # в две строки не влезло — многоточие
         lines[-1] = _ellipsis(draw, lines[-1], font, text_w)
-    top, _bottom = span_of(lines, font, word_font, line_h)
+    top, _bottom = span_of(lines, font, line_h)
     icon = spell_icon(row.get("id"), icon_w, icon_h)
     if icon is not None:
         canvas.paste(icon, (x + (w - icon.width) // 2, y), icon)
@@ -556,9 +555,9 @@ def _draw_entry(canvas, draw, row, xy, size):
                           part, size=font, fill=INK, stroke=0)
     if word:
         popup_canvas.text(draw,
-                          (x + (w - popup_fonts.font(word_font).getlength(word)) / 2.0,
+                          (x + (w - popup_fonts.font(font).getlength(word)) / 2.0,
                            text_y + len(lines) * line_h),
-                          word, size=word_font, fill=INK, stroke=0)
+                          word, size=font, fill=INK, stroke=0)
 
 def _page_slices(count, per_page, cols):
     """Границы записей по страницам: две страницы заполняются поровну.

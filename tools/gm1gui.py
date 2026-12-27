@@ -80,11 +80,11 @@ from PIL import Image, ImageChops, ImageFilter                # noqa: E402
 
 from PySide6.QtCore import (QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             QThread, QTimer, Signal)
-from PySide6.QtGui import (QCursor, QIcon, QColor, QFont, QFontMetrics, QImage, QKeySequence,
+from PySide6.QtGui import (QCursor, QColor, QFont, QFontMetrics, QImage, QKeySequence,
                            QPainter, QPalette, QPen, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QStackedWidget, QToolTip,
+                               QSizePolicy, QStackedWidget, QToolTip,
                                QVBoxLayout, QWidget)
 
 BG = gm1anim.BG
@@ -632,99 +632,133 @@ def adventure_cursor(hero=False):
     return QCursor(pixmap, pixmap.width() // 2, pixmap.height() // 2) if hero else QCursor(pixmap, 0, 0)
 
 
-class HeroDialog(QDialog):
-    def __init__(self, parent, hero, image):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(tr(hero.get("name")) or tr("Герой"))
-        self.setCursor(adventure_cursor())
-        self.hero = hero
-        self.picture = QLabel()
-        self.pages = QStackedWidget()
-        self.add_page(self.picture, image)
-        self.book_page = None
+class HeroOverlay(QWidget):
+    """Постоянная карточка внутри PlayerView. Координаты слотов — в пикселях фона."""
 
+    CLOSE = QRect(526, 501, 66, 32)
+
+    def __init__(self, parent, hero, image, prev=None):
+        super().__init__(parent)
+        self.setGeometry(parent.rect())
+        self.setMouseTracking(True)
+        self.setCursor(adventure_cursor())
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
+        self.picture = pil_to_qimage(image)
+        self.close_icon = QPixmap(os.path.join(gm1anim.HERO_UI_DIR, "Iokay32.png"))
+        self.regions = []
+        self.cards = {}
+        self.active = None
+        self.pointer = QPoint()
+        esc = QShortcut(QKeySequence("Esc"), self)
+        esc.activated.connect(parent.close_hero)
+
+        for i, (stack, _, _) in enumerate(hero_window.army_slots(hero, prev)):
+            x = hero_window.ARMY_LEFT + hero_window.ARMY_STEP * i
+            rect = QRect(x, hero_window.ARMY_TOP, hero_window.ARMY_STEP,
+                         hero_window.ARMY_COUNT_Y - hero_window.ARMY_TOP + 1)
+            data = dict(stack, level=gm1anim.creature_level(stack["creature"]),
+                        power=round(gm1anim.army_ai([stack])))
+            self.regions.append((rect, "monster", data))
         for art, pos in zip(hero.get("backpack") or (), hero_window.BACKPACK_SLOTS):
-            self.artifact_hint(art, pos)
+            self.add_slot(pos, "artifact", art)
         for art in (hero.get("artifacts") or []) + (hero.get("machines") or []):
             slot = art.get("slot")
             if slot in hero_window.SLOT_POS and slot != 17:
-                self.artifact_hint(art, hero_window.SLOT_POS[slot])
-        for skill, (x, y) in zip(hero.get("skills") or (), hero_window.SKILL_SLOTS):
-            level = skill.get("level")
-            text = "%s · %s" % (tr(skill.get("name")) or "", tr(hero_window.SKILL_LEVEL_WORDS.get(level, level)))
-            self.add_hint(self.picture, (x, y, 132, hero_window.CELL), text)
-
+                self.add_slot(hero_window.SLOT_POS[slot], "artifact", art)
         if hero_modes.enumerate_spells(hero) or any(
                 art.get("slot") == 17 for art in hero.get("machines") or ()):
-            book = QPushButton(self.picture)
-            book.setAccessibleName(tr("Книга заклинаний"))
-            book.setToolTip(tr("Книга заклинаний"))
-            book.setStyleSheet("background: transparent; border: 0;")
-            book.setGeometry(*hero_window.SLOT_POS[17], hero_window.CELL, hero_window.CELL)
-            book.clicked.connect(self.open_book)
+            self.add_slot(hero_window.SLOT_POS[17], "book", hero)
+        self.regions.append((QRect(*hero_window.BACKPACK_BUTTON), "backpack", hero))
+        for skill, (x, y) in zip(hero.get("skills") or (), hero_window.SKILL_SLOTS):
+            level = skill.get("level")
+            text = "%s · %s" % (tr(skill.get("name")) or "",
+                                tr(hero_window.SKILL_LEVEL_WORDS.get(level, level)))
+            self.regions.append((QRect(x, y, 132, hero_window.CELL), "skill", text))
 
-        self.back = QPushButton(tr("К герою"))
-        self.back.clicked.connect(self.show_hero)
-        self.back.hide()
-        close = QPushButton(tr("ОК"), self.picture)
-        close.setAccessibleName(tr("Закрыть окно героя"))
-        close.setToolTip(tr("Закрыть окно героя"))
-        sheet = QPixmap(os.path.join(gm1anim.HERO_UI_DIR, "Iokay32.png"))
-        if not sheet.isNull():
-            close.setText("")
-            close.setIcon(QIcon(sheet.copy(0, 0, 66, 32)))
-            close.setIconSize(QSize(66, 32))
-            close.setStyleSheet("QPushButton { background: transparent; border: 0; }"
-                                "QPushButton:hover, QPushButton:focus { border: 1px solid #d5ab50; }")
-        close.setGeometry(image.width - 92, image.height - 68, 68, 34)
-        close.clicked.connect(self.accept)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.back)
-        buttons.addStretch()
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.pages)
-        layout.addLayout(buttons)
-        self.resize(image.width + 26, image.height + 30)
+    def add_slot(self, pos, kind, data):
+        self.regions.append((QRect(*pos, hero_window.CELL, hero_window.CELL), kind, data))
 
-    def add_page(self, label, image):
-        label.setPixmap(QPixmap.fromImage(pil_to_qimage(image)))
-        label.setFixedSize(*image.size)
-        scroll = QScrollArea()
-        scroll.setWidget(label)
-        self.pages.addWidget(scroll)
-        return scroll
+    def fitted(self, image, max_scale=2):
+        size = (image.size() * max_scale).boundedTo(self.size())
+        rect = QRect(QPoint(), image.size().scaled(size, Qt.AspectRatioMode.KeepAspectRatio))
+        rect.moveCenter(self.rect().center())
+        return rect
 
-    @staticmethod
-    def add_hint(label, rect, text):
-        region = QWidget(label)
-        region.setGeometry(*rect)
-        region.setToolTip(text)
+    def local_point(self, point):
+        box = self.fitted(self.picture)
+        return QPoint((point.x() - box.x()) * self.picture.width() // max(1, box.width()),
+                      (point.y() - box.y()) * self.picture.height() // max(1, box.height()))
 
-    def artifact_hint(self, art, pos):
-        name = art.get("name") or gm1anim.artifact_name(art.get("artifact"))
-        lines = [tr(name), *sprite_popups.artifact_effect_lines(art)]
-        self.add_hint(self.picture, (*pos, hero_window.CELL, hero_window.CELL),
-                      "\n".join(lines))
+    def region_at(self, point):
+        return next((i for i, (rect, _, _) in enumerate(self.regions)
+                     if rect.contains(point)), None)
 
-    def open_book(self):
-        if self.book_page is None:
-            image = hero_modes.spellbook_image(self.hero)
-            if image is None:
-                return
-            label = QLabel()
-            self.book_page = self.add_page(label, image)
-            for row, rect in hero_modes.spellbook_entries(hero_modes.spell_rows(self.hero)):
-                text = tr("%s · уровень %s") % (tr(row["name"]), row["spell_level"])
-                if row["word"]:
-                    text += " · " + row["word"]
-                self.add_hint(label, rect, text)
-        self.pages.setCurrentWidget(self.book_page)
-        self.back.show()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        box = self.fitted(self.picture)
+        painter.drawImage(box, self.picture)
+        painter.save()
+        painter.translate(box.topLeft())
+        painter.scale(box.width() / self.picture.width(), box.height() / self.picture.height())
+        if self.close_icon.isNull():
+            painter.setPen(Qt.GlobalColor.white)
+            painter.drawText(self.CLOSE, Qt.AlignmentFlag.AlignCenter, tr("ОК"))
+        else:
+            painter.drawPixmap(self.CLOSE, self.close_icon, QRect(0, 0, 66, 32))
+        painter.restore()
+        card = self.cards.get(self.active)
+        if card is not None:
+            painter.drawImage(self.card_rect(card), card)
 
-    def show_hero(self):
-        self.pages.setCurrentIndex(0)
-        self.back.hide()
+    def card_rect(self, card):
+        kind = self.regions[self.active][1]
+        rect = self.fitted(card, 2 if kind in ("book", "backpack") else 1)
+        # У края переносим карточку на другую сторону курсора.
+        # Если ни одна сторона не подходит, оставляем её по центру.
+        for pos, length, limit, move in (
+                (self.pointer.x(), rect.width(), self.width(), rect.moveLeft),
+                (self.pointer.y(), rect.height(), self.height(), rect.moveTop)):
+            if pos + 18 + length <= limit:
+                move(pos + 18)
+            elif pos - 18 >= length:
+                move(pos - 18 - length)
+        return rect
+
+    def mouseMoveEvent(self, event):
+        self.pointer = event.position().toPoint()
+        point = self.local_point(self.pointer)
+        self.active = self.region_at(point)
+        hint = tr("Закрыть окно героя") if self.CLOSE.contains(point) else ""
+        if self.active is not None:
+            _, kind, data = self.regions[self.active]
+            if kind == "skill":
+                hint = data
+            elif self.active not in self.cards:
+                if kind == "book":
+                    image = hero_modes.spellbook_image(data)
+                elif kind == "backpack":
+                    image = hero_modes.backpack_image(data)
+                else:
+                    image = sprite_popups.popup_image(kind, data)
+                if image is not None:
+                    self.cards[self.active] = pil_to_qimage(image)
+        self.setToolTip(hint)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.active = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        point = self.local_point(event.position().toPoint())
+        if self.CLOSE.contains(point) or not self.picture.rect().contains(point):
+            self.parentWidget().close_hero()
+
+    def wheelEvent(self, event):
+        event.accept()
 
 
 class SpritePopup(QWidget):
@@ -780,7 +814,7 @@ class PlayerView(QWidget):
     def __init__(self, fps=ANIM_FPS, level="both", scale=None,
                  speed=DAY_SPEED, hold=DAY_HOLD, show=None, parent=None):
         super().__init__(parent)
-        self._hero_dialog = None
+        self._hero_overlay = None
         self._sprite_popup = None          # окно героя картинкой (создаётся лениво)
         self._sprite_key = None            # для чего собрана текущая картинка
         self._sprite_img = None
@@ -846,6 +880,7 @@ class PlayerView(QWidget):
 
     # --- данные ------------------------------------------------------------
     def set_days(self, days):
+        self.close_hero()
         self.days = days
         self.pos = 0.0
         self.anim = None
@@ -969,6 +1004,8 @@ class PlayerView(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self._hero_overlay is not None:
+            self._hero_overlay.setGeometry(self.rect())
         self._refit_timer.start()
 
     # --- кадр --------------------------------------------------------------
@@ -1688,13 +1725,12 @@ class PlayerView(QWidget):
                 hero = item.get("hero") or {}
                 image = hero_window.hero_window(hero, prev=item.get("prev"))
                 if image is not None:
-                    if self._hero_dialog is not None:
-                        self._hero_dialog.close()
+                    self.pause()
+                    self.close_hero()
                     self._hide_tooltip()
                     self._hide_sprite_popup()
-                    self._hero_dialog = HeroDialog(self, hero, image)
-                    self._hero_dialog.finished.connect(self._hero_closed)
-                    self._hero_dialog.show()
+                    self._hero_overlay = HeroOverlay(self, hero, image, item.get("prev"))
+                    self._hero_overlay.show()
                     event.accept()
                     return
         if event.button() == Qt.MouseButton.LeftButton and self.zoom > 1.0:
@@ -1709,8 +1745,11 @@ class PlayerView(QWidget):
                 return
         super().mousePressEvent(event)
 
-    def _hero_closed(self):
-        self._hero_dialog = None
+    def close_hero(self):
+        if self._hero_overlay is not None:
+            self._hero_overlay.hide()
+            self._hero_overlay.deleteLater()
+            self._hero_overlay = None
 
     def mouseReleaseEvent(self, event):
         if self._dragging and event.button() == Qt.MouseButton.LeftButton:
@@ -1755,6 +1794,7 @@ class PlayerView(QWidget):
             return
         idx = max(0, min(len(self.days) - 1, int(idx)))
         if float(idx) != self.pos:
+            self.close_hero()
             self.pos = float(idx)
             self._hover = None
             self._hide_sprite_popup()    # герой уехал из-под курсора
@@ -1768,6 +1808,7 @@ class PlayerView(QWidget):
         last = len(self.days) - 1
         pos = max(0.0, min(float(last), float(pos)))
         if pos != self.pos:
+            self.close_hero()
             self.pos = pos
             self._hover = None
             self._hide_sprite_popup()    # герой уехал из-под курсора

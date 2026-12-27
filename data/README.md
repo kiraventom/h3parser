@@ -527,3 +527,5 @@ h3save-parser. Исходная таблица содержала 200 герое
   [Cradvntr](https://heroes.thelazy.net/images/5/5f/Cradvntr.png).
 * `hero_ui/Iokay32.png` — [полоса кнопок ОК](https://heroes.thelazy.net/images/d/d8/Iokay32.png),
   первый кадр 66×32 используется в закреплённом окне.
+* `hero_ui/Bckpck.png` — [полоса кнопок рюкзака](https://heroes.thelazy.net/images/b/b8/Bckpck.png),
+  первый кадр 52×36 используется под куклой героя.
