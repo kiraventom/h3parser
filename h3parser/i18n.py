@@ -20,14 +20,14 @@ def set_language(value):
     _language = value
 
 
-def select_language(argv):
+def select_language(argv, default=None):
     """Select the language before argparse renders even --help."""
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     add_language(parser)
     args, _ = parser.parse_known_args(argv)
     if args.lang not in (None, "ru", "en"):
         parser.error("H3PARSER_LANG: ru / en")
-    set_language(args.lang)
+    set_language(args.lang or default)
 
 
 def ui(ru, en):

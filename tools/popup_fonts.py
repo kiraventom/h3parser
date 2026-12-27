@@ -8,6 +8,9 @@ import zlib
 from PIL import Image, ImageFilter
 
 import gm1anim
+from h3parser.i18n import language
+
+FONT_ROOT = Path(__file__).resolve().parent / "fonts"
 
 
 MAX_FONT = 4128 + 256 * 64 * 64
@@ -125,12 +128,16 @@ class BitmapFont:
         return mask.getbbox() or (0, 0, mask.width, 0)
 
 
-@lru_cache(maxsize=64)
 def font(size, weight="regular", number=False):
+    lang = os.getenv("H3_FONT_LANG") or language() or "ru"
+    return _font(size, weight, number, lang, os.getenv("H3_FONT_DIR"),
+                 os.getenv("H3_GAME_DIR"))
+
+
+@lru_cache(maxsize=64)
+def _font(size, weight, number, lang, directory, game):
     fallback = gm1anim._font(size, weight)
-    directory = os.getenv("H3_FONT_DIR")
-    game = os.getenv("H3_GAME_DIR")
-    english = os.getenv("H3_FONT_LANG") == "en"
+    english = lang == "en"
     name = "TIMES08R" if number else "BIGFONT" if size >= 15 else "SMALFONT"
     if directory:
         face = _load(Path(directory), name)
@@ -142,7 +149,7 @@ def font(size, weight="regular", number=False):
             face = _load(Path(game) / "Data", name, lod=True)
             english = True
     else:
-        return fallback
+        face = _load(FONT_ROOT / ("en" if english else "ru"), name)
     if face:
         return BitmapFont(face, size, fallback, "ascii" if english else "cp1251")
     return fallback

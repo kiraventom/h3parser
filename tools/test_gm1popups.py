@@ -140,7 +140,7 @@ def check_fonts():
         (root / "smalfont.fnt").write_bytes(fixture(4))
         (root / "TIMES08R.FNT").write_bytes(fixture(5))
         (root / "BIGFONT.FNT").write_bytes(b"bad")
-        popup_fonts.font.cache_clear()
+        popup_fonts._font.cache_clear()
         try:
             face = popup_fonts.font(13)
             sample = "Ёё 0123456789 +15% -3 / (7)"
@@ -162,18 +162,18 @@ def check_fonts():
                   and hero_modes._wrap(draw, "ЁёЁёЁё", 13, 16) == ["ЁёЁё", "Ёё"]
                   and hero_modes._ellipsis(draw, "ЁёЁёЁё", 13, 16) == "ЁёЁ…")
             del os.environ["H3_FONT_DIR"]
-            popup_fonts.font.cache_clear()
+            popup_fonts._font.cache_clear()
             check("FNT: каталог игры, приоритет Rus.Fonts",
                   popup_fonts.font(13).getlength("Ёё") == 12)
             os.environ["H3_FONT_LANG"] = "en"
-            popup_fonts.font.cache_clear()
+            popup_fonts._font.cache_clear()
             english = popup_fonts.font(13)
             check("FNT: сжатая и обычная записи H3bitmap.lod, резерв для кириллицы",
                   english.getlength("12") == 14
                   and popup_fonts.font(13, number=True).getlength("12") == 14
                   and english.getlength("Ёё") == gm1anim._font(13).getlength("Ёё"))
         finally:
-            popup_fonts.font.cache_clear()
+            popup_fonts._font.cache_clear()
 
 
 def main():
