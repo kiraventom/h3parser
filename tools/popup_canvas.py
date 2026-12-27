@@ -29,6 +29,7 @@ import os
 from PIL import Image, ImageChops, ImageEnhance
 
 import gm1anim
+import popup_fonts
 
 UI_DIR = os.path.join(gm1anim.DATA_DIR, "popup_ui")
 UI_JSON = os.path.join(UI_DIR, "popup_ui.json")
@@ -236,10 +237,10 @@ def fit(img, box, crisp=False):
 
 
 def text(draw, xy, value, size=13, fill=TEXT, weight="regular", anchor=None,
-         stroke=2):
-    """Подпись с тёмной обводкой: читается и на коже, и на золоте."""
-    draw.text(xy, value, font=gm1anim._font(size, weight), fill=fill,
-              anchor=anchor, stroke_width=stroke, stroke_fill=(12, 8, 6))
+         stroke=2, number=False):
+    """Подпись с тёмной обводкой."""
+    popup_fonts.paint(draw, xy, value, popup_fonts.font(size, weight, number),
+                      fill, anchor, stroke)
 
 
 def diff_text(draw, right, bottom, old, new, size=12, arrow="→",
@@ -251,29 +252,18 @@ def diff_text(draw, right, bottom, old, new, size=12, arrow="→",
     """
     color = ADD if new > old else GONE
     limit = (CELL - 6) if max_width is None else max_width
-    font = gm1anim._font(size, "semibold")
-    while size > 8:
-        font = gm1anim._font(size, "semibold")
-        w_old = draw.textlength(str(old), font=font)
-        w_arr = draw.textlength(arrow, font=font)
-        w_new = draw.textlength(str(new), font=font)
+    for current in range(size, 7, -1):
+        font = popup_fonts.font(current, "semibold", number=True)
+        w_old, w_arr, w_new = map(font.getlength, (str(old), arrow, str(new)))
         if w_old + w_arr + w_new <= limit:
             break
-        size -= 1
-    font = gm1anim._font(size, "semibold")
-    w_old = draw.textlength(str(old), font=font)
-    w_arr = draw.textlength(arrow, font=font)
-    x = right - (w_old + w_arr
-                 + draw.textlength(str(new), font=font))
+    x = right - (w_old + w_arr + w_new)
     y = bottom - font.size - 1
-    draw.text((x, y), str(old), font=font, fill=DIM,
-              stroke_width=1, stroke_fill=(12, 8, 6))
+    popup_fonts.paint(draw, (x, y), str(old), font, DIM, stroke=1)
     mid = y + font.size * 0.55
     draw.line([(x, mid), (x + w_old, mid)], fill=DIM, width=1)
-    draw.text((x + w_old, y), arrow, font=font, fill=color,
-              stroke_width=1, stroke_fill=(12, 8, 6))
-    draw.text((x + w_old + w_arr, y), str(new), font=font, fill=color,
-              stroke_width=1, stroke_fill=(12, 8, 6))
+    popup_fonts.paint(draw, (x + w_old, y), arrow, font, color, stroke=1)
+    popup_fonts.paint(draw, (x + w_old + w_arr, y), str(new), font, color, stroke=1)
 
 
 def paste(canvas, icon, slot, cell=CELL):
@@ -288,13 +278,13 @@ def paste(canvas, icon, slot, cell=CELL):
 
 def badge(canvas, draw, xy, value, size=11):
     """Маленькая плашка с числом (число в книге заклинаний, «+N» рюкзака)."""
-    font = gm1anim._font(size)
-    box = draw.textbbox((0, 0), value, font=font)
+    font = popup_fonts.font(size)
+    box = font.getbbox(value)
     w, h = box[2] - box[0] + 4, box[3] - box[1] + 2
     draw.rectangle([xy[0], xy[1], xy[0] + w, xy[1] + h], fill=BADGE_BG,
                    outline=(120, 100, 60))
-    draw.text((xy[0] + 2 - box[0], xy[1] + 1 - box[1]), value, font=font,
-              fill=TEXT)
+    popup_fonts.paint(draw, (xy[0] + 2 - box[0], xy[1] + 1 - box[1]),
+                      value, font, TEXT)
 
 
 def slot(draw, xy, size):
