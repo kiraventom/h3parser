@@ -151,6 +151,12 @@ def check_fonts():
             check("FNT: битый файл и символ вне CP1251",
                   popup_fonts.font(15) is gm1anim._font(15)
                   and face.getlength("→") == gm1anim._font(13).getlength("→"))
+            shades = [{alpha for _, alpha in
+                       popup_fonts.font(size, number=True).mask("12").getcolors()}
+                      for size in (8, 13, 20)]
+            check("FNT: сглаживание при уменьшении и увеличении",
+                  bool(shades[0] - {0, 255}) and shades[1] == {0, 255}
+                  and bool(shades[2] - {0, 255}))
             image = Image.new("L", (40, 30))
             draw = ImageDraw.Draw(image)
             popup_canvas.text(draw, (20, 20), "Ёё", fill=255, anchor="rb", stroke=0)
@@ -268,6 +274,18 @@ def main():
               [value for _, _, value, _ in effects] == values
               and all(icon is not None and icon.size == (82, 93)
                       for icon, _, _, _ in effects))
+    for key in ("morale", "luck"):
+        variants = []
+        for value in (-3, -2, -1, 1, 2, 3):
+            field = "enemy_" + key if value < 0 else key
+            [(icon, _, caption, kind)] = sprite_popups._artifact_effect_icons({field: value})
+            check("%s %+d: спрайт и числовой эффект" % (key, value),
+                  icon is not None and icon.size == (82, 93)
+                  and caption == "%+d" % value
+                  and kind == ("enemy" if value < 0 else "status"))
+            if icon is not None:
+                variants.append(icon.tobytes())
+        check("%s: разные спрайты для шести величин" % key, len(set(variants)) == 6)
     for aid in (36, 140):
         effects = sprite_popups._artifact_effect_icons(
             sprite_popups._artifact_effect({"artifact": aid}))

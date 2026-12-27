@@ -220,7 +220,7 @@ id заклинания в `sub`). В `spells.json` нет id 57: в HotA это
 | `popup_ui/frame.png`, `popup_ui/fill.png` | подложка попапов: рамка диалога и кожа внутри | рамка — `Recq320.png` с вики 320×320 (угол 20×20 с золотым орнаментом, полоса 14 px); кожа — `Diboxbck.png` 256×256, бесшовная (разрыв на стыке 7.0 при среднем шаге текстуры 6.9), тайлится; оба — со страницы `Extracted/UI/Back` |
 | `popup_ui/Pskill.png`, `popup_ui/Resour82.png` | первичные навыки и ресурсы карточки артефакта, ячейки 82×93 | [Pskill](https://heroes.thelazy.net/images/0/0b/Pskill.png), [Resour82](https://heroes.thelazy.net/images/0/0a/Resour82.png), исходные полосы без изменений |
 | `popup_ui/Secsk82.png` | вторичные навыки в карточках артефактов, ячейки 82×93 | [Secsk82](https://heroes.thelazy.net/images/d/db/Secsk82.png), пустая ячейка и по три уровня на навык. Для отсутствующих в полосе навыков используется Secsk32. |
-| `popup_ui/Morale*.gif`, `popup_ui/Luck*.gif` | положительный и отрицательный [боевой дух](https://heroes.thelazy.net/index.php/Morale) и [удача](https://heroes.thelazy.net/index.php/Luck) | с вики, варианты ±1, для штрафа удачи — HotA |
+| `popup_ui/Imrl82.png`, `popup_ui/Luck*.gif` | боевой дух и удача в карточке артефакта, ячейки 82×93 | [Imrl82](https://heroes.thelazy.net/images/0/07/Imrl82.png) — полоса от −3 до +3, [Luck](https://heroes.thelazy.net/index.php/Luck) — отдельные GIF для ±1, ±2 и ±3, штрафы удачи из HotA |
 | `popup_ui/popup_ui.json` | геометрия 9-slice | `corner: 20`, `border: 14`, `tint: 0.72` (яркость центра относительно исходной текстуры: интерьер рамки — (41,21,16), у кожи — (76,49,27)) |
 | `hero_modes/backpack.png` | подложка рюкзака героя | `Bkpack.png` с вики, 369×369 — ровно 8×8 слотов по 46 px |
 | `hero_modes/spellbook.png` | разворот книги заклинаний | `Spelbk2.png` с вики, 800×600; попап собирается только из страниц: `book_box` (68,44)-(737,452) отрезает обложку, мраморную рамку окна и каменный стол, всё увеличивается в 1.5 — на выходе 1004×612. Страницы для записей — (70,46)-(392,450) и (402,46)-(735,450), внутри ещё поля `page_pad` (20,12) от золотого орнамента; внизу исходника четыре закладки школ, в попап они не едут |
@@ -535,3 +535,5 @@ h3save-parser. Исходная таблица содержала 200 герое
   [Cradvntr](https://heroes.thelazy.net/images/5/5f/Cradvntr.png).
 * `hero_ui/Iokay32.png` — [полоса кнопок ОК](https://heroes.thelazy.net/images/d/d8/Iokay32.png),
   первый кадр 66×32 используется в закреплённом окне.
+* `hero_ui/Bckpck.png` — [полоса кнопок рюкзака](https://heroes.thelazy.net/images/b/b8/Bckpck.png),
+  первый кадр 52×36 используется под куклой героя.

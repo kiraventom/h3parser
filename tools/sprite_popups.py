@@ -703,9 +703,14 @@ def monster_image(monster):
 
 
 RESOURCE_ORDER = ("wood", "mercury", "ore", "sulfur", "crystal", "gem", "gold")
-STATUS_ICONS = {
-    "morale": ("боевой дух", "Morale.gif", "Morale-1.gif"),
-    "luck": ("удача", "Luck.gif", "Luck-1_HotA.gif"),
+STATUS_LABELS = {"morale": "боевой дух", "luck": "удача"}
+LUCK_ICONS = {
+    -3: "Luck-3_HotA.gif",
+    -2: "Luck-2_HotA.gif",
+    -1: "Luck-1_HotA.gif",
+    1: "Luck.gif",
+    2: "Luck+2.gif",
+    3: "Luck+3.gif",
 }
 ARTIFACT_STATS = ("атака", "защита", "сила магии", "знания")
 RESOURCE_LABELS = {
@@ -727,11 +732,11 @@ def _artifact_effect(artifact):
 
 def _status_effects(effect):
     for prefix in ("", "enemy_"):
-        for key, (label, positive, negative) in STATUS_ICONS.items():
+        for key, label in STATUS_LABELS.items():
             value = effect.get(prefix + key)
             if value:
                 yield (tr(label) + (tr(" врага") if prefix else ""), value,
-                       positive if value > 0 else negative, bool(prefix))
+                       key, bool(prefix))
 
 
 def artifact_effect_lines(artifact):
@@ -759,11 +764,19 @@ def artifact_effect_lines(artifact):
 
 
 def _effect_tile(filename, index):
-    """Атласы Pskill и Resour82 — горизонтальные полосы ячеек 82×93."""
+    """Горизонтальная полоса ячеек 82×93."""
     sheet = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
     if sheet is None:
         return None
     return sheet.crop((index * 82, 0, (index + 1) * 82, 93))
+
+
+def _status_icon(key, value):
+    # При бонусе за пределами шкалы спрайта число в подписи остаётся точным.
+    level = max(-3, min(3, value))
+    if key == "morale":
+        return _effect_tile("Imrl82.png", 3 + level)
+    return popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, LUCK_ICONS[level]))
 
 
 def _artifact_effect_icons(effect):
@@ -772,8 +785,8 @@ def _artifact_effect_icons(effect):
         if value:
             icon = _effect_tile("Pskill.png", index)
             icons.append((icon, tr(ARTIFACT_STATS[index]), "%+d" % value, "primary"))
-    for label, value, filename, enemy in _status_effects(effect):
-        icon = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
+    for label, value, key, enemy in _status_effects(effect):
+        icon = _status_icon(key, value)
         icons.append((icon, label, "%+d" % value, "enemy" if enemy else "status"))
     if effect.get("spells") or effect.get("immunity"):
         spell_ids = hero_modes.name_ids()
