@@ -312,6 +312,40 @@ def shape_point(item):
     return item["rect"].center()
 
 
+def test_hero_overlay():
+    hero = {"hero_id": 0, "army_stacks": [{"creature": 0, "name": "Pikeman", "count": 12}],
+            "artifacts": [{"slot": 0, "artifact": 7, "name": "Centaur's Axe"}]}
+    player = gm1gui.PlayerView()
+    player._hit = lambda point: {"kind": "hero", "hero": hero}
+    player.resize(1000, 750)
+    player.setVisible(True)
+    QTest.mouseClick(player, Qt.MouseButton.LeftButton)
+    overlay = player._hero_overlay
+    check("ЛКМ закрепляет героя внутри холста", overlay and not overlay.isWindow())
+
+    def screen(rect):
+        box = overlay.fitted(overlay.picture)
+        return box.topLeft() + QPoint(round(rect.center().x() * box.width() / overlay.picture.width()),
+                                     round(rect.center().y() * box.height() / overlay.picture.height()))
+
+    for size in [(1000, 750), (440, 350)]:
+        player.resize(*size)
+        APP.processEvents()
+        check("Герой помещается в холст %s" % (size,),
+              player.rect() == overlay.geometry()
+              and player.rect().contains(overlay.fitted(overlay.picture)))
+        for index, (rect, kind, _) in enumerate(overlay.regions):
+            QTest.mouseMove(overlay, screen(rect))
+            APP.processEvents()
+            check("Вложенный попап %s при %s" % (kind, size),
+                  index == overlay.active and overlay.cards.get(index) is not None)
+        QTest.mouseMove(overlay, screen(overlay.CLOSE))
+        check("Уход со слота сохраняет героя", overlay.active is None and overlay.isVisible())
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=screen(overlay.CLOSE))
+    check("Галочка закрывает героя", player._hero_overlay is None and not overlay.isVisible())
+    player.close()
+
+
 def test_fonts():
     """Шрифт кадра: встроенный Inter с кириллицей, а не квадратики tofu."""
     from PIL import Image, ImageDraw
@@ -2075,6 +2109,7 @@ def main():
                                     os.environ.get("QT_QPA_PLATFORM")))
     test_list_saves()
     test_fonts()
+    test_hero_overlay()
     test_data_rules()
     test_cli()
     test_empty_window()
