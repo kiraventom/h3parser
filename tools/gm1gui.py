@@ -2389,7 +2389,7 @@ def build_parser():
 
 
 def main(argv=None):
-    select_language(argv)
+    select_language(argv, default="ru")
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
