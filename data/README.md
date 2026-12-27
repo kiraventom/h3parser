@@ -527,3 +527,12 @@ h3save-parser. Исходная таблица содержала 200 герое
   [Cradvntr](https://heroes.thelazy.net/images/5/5f/Cradvntr.png).
 * `hero_ui/Iokay32.png` — [полоса кнопок ОК](https://heroes.thelazy.net/images/d/d8/Iokay32.png),
   первый кадр 66×32 используется в закреплённом окне.
+
+
+## Названия жилищ и шахт
+
+В `dwelling_names.json` ключ — ID базового существа, значение — пара названий
+жилища на русском и английском языках. Источники — таблицы `CRGEN1.TXT`,
+`CRGEN4.TXT` в обеих версиях `HotA_lng.lod` и раздел внешних жилищ в `HotA.dat`
+(подтипы 91–117). Названия шахт в `sprite_popups.MINE_NAMES` взяты из
+`MINENAME.TXT`. В русских подписях с заглавной буквы пишется первое слово.

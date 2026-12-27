@@ -215,7 +215,7 @@ def main():
             expected_width += sprite_popups.EFFECT_CELL
         check("%s: попап собирается картинкой" % title,
               img is not None and img.mode == "RGB"
-              and (img.width <= expected_width if kind == "object"
+              and (img.width <= expected_width if kind in ("object", "artifact")
                    else img.width == expected_width)
               and img.height > sprite_popups.HEADER_ICON,
               "%s" % ((img.size if img is not None else None),))
@@ -304,9 +304,9 @@ def main():
     flags = {}
     current = [None]
 
-    def header_spy(self, icon, title, subtitle=None, flag=None, effects=()):
+    def header_spy(self, icon, title, subtitle=None, flag=None, effects=(), **kwargs):
         flags[current[0]] = flag
-        return original_header(self, icon, title, subtitle, flag, effects)
+        return original_header(self, icon, title, subtitle, flag, effects, **kwargs)
 
     sprite_popups.Card.header = header_spy
     try:
@@ -314,6 +314,8 @@ def main():
             current[0] = title
             sprite_popups.popup_image(kind, data)
         # контроль: у ничейной шахты значок не исчезает, а становится серым
+        current[0] = "ничейное жилище"
+        sprite_popups.popup_image("dwelling", dict(DWELLING, owner=255))
         current[0] = "ничейная шахта"
         sprite_popups.popup_image("mine", dict(MINE, owner=255))
     finally:
@@ -326,15 +328,49 @@ def main():
           flags.get("ничейная шахта") is not None
           and has_color(flags["ничейная шахта"],
                         gm1anim._neutral_flag_color()))
-    for title in ("жилище", "сокровищница", "утопия", "качалка"):
+    check("жилище: флаг захватившего игрока",
+          flags["жилище"] is not None and has_color(flags["жилище"], gm1anim.flag_color(2)))
+    check("ничейное жилище: флага нет", flags["ничейное жилище"] is None)
+    for title in ("сокровищница", "утопия", "качалка"):
         check("%s: флага владельца в шапке нет (не захватывается)" % title,
               title in flags and flags[title] is None,
               "%r" % (flags.get(title),))
 
+    check("шахта: флаг 40 px, без гарнизона только шапка",
+          max(mine_flag.size) == 40
+          and sprite_popups.mine_image(dict(MINE, guards=[])).height
+          == sprite_popups.Card().header(None, "Золотая шахта").image().height)
+    check("шрифт: точки убраны, десятичные доли сохранены",
+          popup_canvas.display_text("Продв. +2.5%") == "Продв +2,5%")
+    check("названия без категорий",
+          sprite_popups.object_title(BANK) == BANK["name"]
+          and sprite_popups.object_title(BOOSTER) == BOOSTER["name"]
+          and sprite_popups.artifact_title(ARTIFACT) == ARTIFACT["name"])
+    for count in (1, 123, 65535, 1234567):
+        a = sprite_popups.monster_image(dict(MONSTER, count=count))
+        b = sprite_popups.monster_image(dict(MONSTER, count=None))
+        box = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox()
+        edge = sprite_popups.Card().x + sprite_popups.HEADER_ICON
+        check("отряд: %d помещается справа внизу портрета" % count,
+              box and box[0] >= sprite_popups.Card().x and box[1] > edge - 45
+              and edge - 12 <= box[2] <= edge and edge - 12 <= box[3] <= edge, str(box))
+
+    from unittest.mock import patch
+    for power in (0, 5040, 4294967295):
+        with patch.object(popup_canvas, "text", wraps=popup_canvas.text) as render:
+            image = sprite_popups.object_image(dict(BANK, bank=dict(BANK["bank"], guards_ai=power)))
+        labels = {call.args[2]: call.args[1] for call in render.call_args_list}
+        strength = "Сила: %d" % power
+        left, right = labels["Охрана"], labels[strength]
+        font = popup_fonts.font(24)
+        check("охрана: сила %d на одной строке справа" % power,
+              left[1] == right[1] and right[0] == image.width - left[0]
+              and left[0] + font.getlength("Охрана") < right[0] - font.getlength(strength))
+
     # --- 3. длинный заголовок не уезжает за рамку -------------------------
     card = sprite_popups.Card()
     scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    long_art = dict(ARTIFACT, name="Breastplate of Brimstone and Doom")
+    long_art = dict(ARTIFACT, name="Breastplate of Brimstone and Doom of the Fire Lord")
     lines, size, _sub = card._header_layout(
         scratch, {"title": sprite_popups.artifact_title(long_art),
                   "subtitle": None, "flag": None})
@@ -343,7 +379,7 @@ def main():
     widths = [popup_fonts.font(size, "semibold").getlength(part)
               for part in lines]
     check("заголовок: переносится без уменьшения шрифта",
-          all(w <= avail for w in widths) and size == 15 and len(lines) > 1,
+          all(w <= avail for w in widths) and size == 30 and len(lines) > 1,
           "размер %d, строк %d, %.0f из %.0f"
           % (size, len(lines), max(widths), avail))
     flag = popup_canvas.owner_flag(0, 20)
@@ -395,8 +431,8 @@ def main():
     empty_dwell = dict(DWELLING, available=0)
     with_hire = sprite_popups.popup_image("dwelling", DWELLING)
     no_hire = sprite_popups.popup_image("dwelling", empty_dwell)
-    check("жилище: «доступно для найма» добавляет строку",
-          with_hire.height > no_hire.height,
+    check("жилище: запас меняет только портрет",
+          with_hire.size == no_hire.size and differs(with_hire, no_hire),
           "%s → %s" % (no_hire.size, with_hire.size))
 
     no_guards = sprite_popups.popup_image(
@@ -722,9 +758,9 @@ def main():
     subs = {}
     original_header = sprite_popups.Card.header
 
-    def header_spy(self, icon, title, subtitle=None, flag=None, effects=()):
+    def header_spy(self, icon, title, subtitle=None, flag=None, effects=(), **kwargs):
         subs["subtitle"] = subtitle
-        return original_header(self, icon, title, subtitle, flag, effects)
+        return original_header(self, icon, title, subtitle, flag, effects, **kwargs)
 
     sprite_popups.Card.header = header_spy
     try:
@@ -1029,9 +1065,9 @@ def main():
           == gm1anim.hero_portrait(148, 64).convert("RGB").tobytes(),
           "кадр 148")
     check("подписи подсказок берутся из sprite_popups",
-          sprite_popups.mine_title(MINE).startswith("шахта: ")
+          sprite_popups.mine_title(MINE) == "Золотая шахта"
           and sprite_popups.owner_line(0).startswith("владелец: ")
-          and sprite_popups.dwelling_title(DWELLING).startswith("жилище: "))
+          and sprite_popups.dwelling_title(DWELLING) == "Портал славы")
 
     print()
     if FAILS:
