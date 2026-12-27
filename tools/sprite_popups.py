@@ -45,7 +45,7 @@ HEADER_ICON = 64                  # слот картинки объекта в 
 ROW_ICON = 58                     # ширина клетки портрета в сетке
 ROW_CELL = 60                     # шаг клетки портрета
 ROW_H = 64                        # высота картинки в клетке
-ROW_BLOCK = ROW_H + 16            # клетка вместе с числом под портретом
+ROW_BLOCK = ROW_H + 24            # клетка вместе с числом под портретом
 REWARD_ICON = 32                  # иконка ресурса/артефакта в награде
 REWARD_CELL = 44
 RAIDED_ALPHA = 0.5                # награда разграбленной сокровищницы
@@ -472,21 +472,21 @@ class Card:
         count = item.get("count") or 0
         was = item.get("was")
         right = x + ROW_ICON - 1
-        bottom = y + ROW_H + 13
+        bottom = y + ROW_H + 21
         if item.get("died"):
-            popup_canvas.diff_text(draw, right, bottom, count, 0, size=12,
+            popup_canvas.diff_text(draw, right, bottom, count, 0, size=19,
                                    max_width=ROW_ICON - 4)
         elif was is None:
             if count:
                 popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
-                                  str(count), size=12, weight="semibold", number=True,
+                                  str(count), size=19, weight="semibold", number=True,
                                   anchor="ma", stroke=1)
         elif was != count:
-            popup_canvas.diff_text(draw, right, bottom, was, count, size=12,
+            popup_canvas.diff_text(draw, right, bottom, was, count, size=19,
                                    max_width=ROW_ICON - 4)
         else:
             popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
-                              str(count), size=12, weight="semibold", number=True,
+                              str(count), size=19, weight="semibold", number=True,
                               anchor="ma", stroke=1)
 
     def _draw_build_slot(self, canvas, draw, xy, slot):

@@ -126,7 +126,7 @@ ARMY_COUNT_Y = 547
 
 ART_SIZE = 38                     # иконка артефакта в слоте 44×43
 SKILL_ICON = 32                   # иконка вторичного навыка
-SKILL_TEXT_DX = 46                # подписи навыка — справа от иконки
+SKILL_TEXT_DX = 88                # подписи навыка — справа от иконки
 PSKILL_ICON = 30                  # иконка первичного навыка
 
 TEXT = gm1anim.TEXT
@@ -328,11 +328,11 @@ def hero_window(hero, spells_total=None, prev=None):
         if level:
             label = SKILL_LEVEL_WORDS.get(level, level)
             _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 9), label,
-                  size=11, fill=level_color, stroke=1)
+                  size=11, fill=level_color, anchor="ma", stroke=1)
         name = (skill.get("name") or "").strip()
         if name:
             _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 25), name,
-                  size=12, fill=name_color, stroke=1)
+                  size=12, fill=name_color, anchor="ma", stroke=1)
 
     # --- надетые артефакты, машины и книга заклинаний ---------------------
     # `slot` из сейва — это ArtifactPosition: 0 шлем … 12 слот 4, 13–16 машины,
@@ -409,14 +409,14 @@ def hero_window(hero, spells_total=None, prev=None):
             # отряда вчера не было — он новый: зачёркнутый 0 → число зелёным
             # (так же показывается отряд, пополнившийся с нуля)
             _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, 0, count,
-                       size=13, max_width=ARMY_STEP - 16)
+                       size=20, max_width=ARMY_STEP - 16)
         elif was is not None and was != count:
             # отряд изменился: зачёркнутое старое → новое (зелёное/красное)
             _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, was, count,
-                       size=13, max_width=ARMY_STEP - 16)
+                       size=20, max_width=ARMY_STEP - 16)
         elif count:
             _text(draw, (left + ARMY_STEP - 8, ARMY_COUNT_Y), str(count),
-                  size=13, weight="semibold", anchor="rb", number=True)
+                  size=20, weight="semibold", anchor="rb", number=True)
     # погибшие отряды: спрайт полупрозрачный и «старое → 0» красным
     died = [(old.get("creature"), old.get("count") or 0) for old in pool]
     for offset, (cid, cnt) in enumerate(died[:ARMY_COUNT - len(stacks)]):
@@ -428,7 +428,7 @@ def hero_window(hero, spells_total=None, prev=None):
             canvas.paste(ghost, (left + (ARMY_STEP - ghost.width) // 2,
                                  ARMY_TOP), ghost)
         _diff_text(draw, left + ARMY_STEP - 8, ARMY_COUNT_Y, cnt, 0,
-                   size=13, max_width=ARMY_STEP - 16)
+                   size=20, max_width=ARMY_STEP - 16)
     return canvas
 
 

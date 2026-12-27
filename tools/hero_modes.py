@@ -120,9 +120,9 @@ SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6)
 #: 7.7 — чтобы в колонке 77 px (пять столбцов) шёл шрифт 10, а не 11: при 11
 #: на строке уровня остаётся на 2–3 px больше, и медальон в ячейке 78 px
 #: сжимается сильнее (варианты 2026-12-09 показаны человеку, выбран этот).
-NAME_CHAR_PX = 7.7
+NAME_CHAR_PX = 5.2
 NAME_MIN = 9
-NAME_MAX = 18
+NAME_MAX = 27
 #: Иконка заклинания в `spells.png`: медальоны стоят вплотную, их орнамент
 #: («крылья») заходит в соседнюю клетку. Поэтому клетка режется не по
 #: `round(id * pitch)`, а по «швам» — столбцам с минимумом непрозрачных
@@ -403,7 +403,7 @@ def _entry_metrics(cw, scale=1.0, max_h=None):
     pad = _px(1)
     font = max(NAME_MIN, min(NAME_MAX,
                              int(round(cw * scale / NAME_CHAR_PX))))
-    word_font = max(8, int(round(font * 0.78)))
+    word_font = max(8, int(round(font * 0.85)))
     line_h = font + _px(1)
     icon_w = max(12, int(round((cw - 2 * pad) * scale)))
     icon_h = max(12, int(round(icon_w / ICON_ASPECT)))
@@ -535,7 +535,7 @@ def _draw_entry(canvas, draw, row, xy, size):
     for size_opt in range(base, 8, -1):
         need = _wrap(draw, name, size_opt, text_w)
         lines = need[:2] or [""]
-        word_font = max(8, int(round(size_opt * 0.78)))
+        word_font = max(8, int(round(size_opt * 0.85)))
         line_h = size_opt + _px(1)
         top, bottom = span_of(lines, size_opt, word_font, line_h)
         font = size_opt
