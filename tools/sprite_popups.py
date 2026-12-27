@@ -582,7 +582,13 @@ class Card:
         widths = []
         for kind, data in self.blocks:
             if kind == "header":
-                title = draw.textlength(data["title"], font=gm1anim._font(15, "semibold"))
+                font = gm1anim._font(15, "semibold")
+                words = data["title"].split()
+                title = draw.textlength(data["title"], font=font)
+                if data["effects"] and len(words) > 1:
+                    title = min(max(draw.textlength(" ".join(words[:i]), font=font),
+                                    draw.textlength(" ".join(words[i:]), font=font))
+                                for i in range(1, len(words)))
                 subtitle = draw.textlength(data["subtitle"] or "", font=gm1anim._font(12))
                 effects = EFFECT_CELL * len(data["effects"])
                 widths.append(HEADER_ICON + 8 + max(title, subtitle, effects))
