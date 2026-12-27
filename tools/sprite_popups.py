@@ -517,9 +517,7 @@ class Card:
         built = bool(slot.get("built"))
         sprite = slot.get("icon")
         if sprite is not None and built:
-            sprite = popup_canvas.fit(sprite, (w, h))
-            canvas.paste(sprite, (x + 1 + (w - sprite.width) // 2,
-                                  y + (h - sprite.height) // 2), sprite)
+            self._paste_building(canvas, sprite, (x + 2, y + 1))
         elif built:
             # постройка есть, а иконки для неё в атласе нет — клетка заметно
             # светлее пустой, чтобы «построено» не читалось как «не построено»
@@ -542,9 +540,7 @@ class Card:
         popup_canvas.slot(draw, (x + 1, y), (w, h))
         sprite = item.get("icon")
         if sprite is not None and item.get("built"):
-            sprite = popup_canvas.fit(sprite, (w, h))
-            canvas.paste(sprite, (x + 1 + (w - sprite.width) // 2,
-                                  y + (h - sprite.height) // 2), sprite)
+            self._paste_building(canvas, sprite, (x + 2, y + 1))
         if not item.get("built"):
             return
         growth = item.get("growth")
@@ -564,6 +560,15 @@ class Card:
             width = portrait.width if portrait else DWELL_PORTRAIT
             _portrait_count(draw, x + (DWELL_CELL + width) // 2 - 2,
                             y + h + DWELL_PORTRAIT - 2, available, width - 4, size=22)
+
+    @staticmethod
+    def _paste_building(canvas, sprite, xy):
+        """Заполняет внутреннюю область слота видимой частью спрайта."""
+        bounds = sprite.getbbox()
+        if bounds:
+            width, height = DWELL_ICON
+            icon = sprite.crop(bounds).resize((width - 2, height - 2), Image.Resampling.LANCZOS)
+            canvas.paste(icon, xy, icon)
 
     def _draw_icon_item(self, canvas, draw, item, xy):
         x, y = xy

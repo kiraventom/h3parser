@@ -134,22 +134,21 @@ def check_fonts():
         header = struct.pack("<4s4xI80x", b"LOD\0", 2)
         entries = (struct.pack("<16sIIII", b"smalfont.fnt", 156, len(raw),
                                0, len(compressed))
-                   + struct.pack("<16sIIII", b"TIMES08R.FNT", 156 + len(compressed),
+                   + struct.pack("<16sIIII", b"BIGFONT.FNT", 156 + len(compressed),
                                  len(raw), 0, 0))
         (root / "Data/H3Bitmap.lod").write_bytes(header + entries + compressed + raw)
         (root / "smalfont.fnt").write_bytes(fixture(4))
-        (root / "TIMES08R.FNT").write_bytes(fixture(5))
-        (root / "BIGFONT.FNT").write_bytes(b"bad")
+        (root / "BIGFONT.FNT").write_bytes(fixture(5))
         popup_fonts._font.cache_clear()
         try:
             face = popup_fonts.font(13)
             sample = "Ёё 0123456789 +15% -3 / (7)"
             check("FNT: кириллица, знаки и отступы",
                   face.getlength(sample) == 4 * len(sample))
-            check("FNT: количество отряда берётся из TIMES08R",
+            check("FNT: количество отряда берётся из BIGFONT",
                   popup_fonts.font(13, number=True).getlength("12") == 10)
-            check("FNT: битый файл и символ вне CP1251",
-                  popup_fonts.font(15) is gm1anim._font(15)
+            check("FNT: крупные подписи тоже используют SMALFONT",
+                  popup_fonts.font(30).getlength("12") == round(8 * 30 / 13)
                   and face.getlength("→") == gm1anim._font(13).getlength("→"))
             shades = [{alpha for _, alpha in
                        popup_fonts.font(size, number=True).mask("12").getcolors()}
