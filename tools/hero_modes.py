@@ -58,6 +58,7 @@ from PIL import Image, ImageDraw
 import gm1anim
 import popup_fonts
 import popup_canvas
+from h3parser.i18n import tr
 
 DIR = os.path.join(gm1anim.DATA_DIR, "hero_modes")
 META_PATH = os.path.join(DIR, "hero_modes.json")
@@ -350,7 +351,7 @@ def spell_rows(hero):
             "spell_level": level,
             "school": school,
             "school_level": rank,
-            "word": LEVEL_WORDS.get(rank, ""),
+            "word": tr(LEVEL_WORDS.get(rank, "")),
         })
     return rows
 
@@ -510,7 +511,7 @@ def _draw_entry(canvas, draw, row, xy, size):
     metrics = _entry_metrics_for(w, h)
     icon_w, icon_h = metrics["icon_w"], metrics["icon_h"]
     text_w = w - 2 * pad
-    name = row.get("name") or ""
+    name = tr(row.get("name")) or ""
     word = row.get("word") or ""
     base = metrics["font"]
 
@@ -586,7 +587,7 @@ def spellbook_image(hero):
     areas = _text_areas()
     if not rows:
         popup_canvas.text(draw, (areas[0][0], areas[0][1] + _px(4)),
-                          "заклинаний нет", size=_px(13), fill=INK, stroke=0)
+                          tr("заклинаний нет"), size=_px(13), fill=INK, stroke=0)
         return canvas
     for row, (x, y, w, h) in spellbook_entries(rows):
         _draw_entry(canvas, draw, row, (x, y), (w, h))
@@ -636,13 +637,13 @@ def backpack_image(hero):
     portrait = gm1anim.hero_portrait(hero.get("hero_id"), 64)
     if portrait is not None:
         canvas.paste(portrait, (x, y), portrait)
-    name = (hero.get("name") or "").strip() or "без имени"
+    name = (hero.get("name") or "").strip() or tr("без имени")
     items = hero.get("backpack") or []
     total = BACKPACK_CELLS * BACKPACK_CELLS
-    popup_canvas.text(draw, (x + 72, y + 6), name, size=17, weight="semibold",
+    popup_canvas.text(draw, (x + 72, y + 6), tr(name), size=17, weight="semibold",
                       stroke=1)
     popup_canvas.text(draw, (x + 72, y + 32),
-                      "рюкзак: %d из %d · надето: %d"
+                      tr("рюкзак: %d из %d · надето: %d")
                       % (len(items), total, len(hero.get("artifacts") or [])),
                       size=12, fill=popup_canvas.DIM, stroke=1)
     grid_y = y + header_h + 6

@@ -38,6 +38,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw
 
 import gm1anim
+from h3parser.i18n import tr
 # Общие примитивы попапов живут в `popup_canvas`: тем же кодом рисуются и
 # остальные попапы (`sprite_popups`). Имена с подчёркиванием оставлены
 # алиасами — на них смотрят тесты и `gm1gui`.
@@ -249,11 +250,11 @@ def hero_window(hero, spells_total=None, prev=None):
         canvas.paste(portrait, (PORTRAIT_POS[0], PORTRAIT_POS[1]), portrait)
     name = (hero.get("name") or "").strip()
     if name:
-        _text(draw, NAME_POS, name, size=21, weight="semibold")
+        _text(draw, NAME_POS, tr(name), size=21, weight="semibold")
     level = hero.get("level")
     if level:
-        cls = hero_class_name(hero)
-        label = "Уровень %d" % level + (", %s" % cls if cls else "")
+        cls = tr(hero_class_name(hero))
+        label = tr("Уровень %d") % level + (", %s" % cls if cls else "")
         _text(draw, LEVEL_POS, label, size=13, fill=DIM)
 
     # --- первичные навыки, опыт, мана ------------------------------------
@@ -262,7 +263,7 @@ def hero_window(hero, spells_total=None, prev=None):
     prev_prim = list(prev.get("prim") or []) if prev else []
     for i, slot in enumerate(STAT_SLOTS):
         if i < len(STAT_LABELS):
-            _text(draw, (slot[0] + CELL // 2, slot[1] - 13), STAT_LABELS[i],
+            _text(draw, (slot[0] + CELL // 2, slot[1] - 13), tr(STAT_LABELS[i]),
                   size=10, fill=DIM, anchor="mm", stroke=1)
         icon = _icon_cell(pskill, i, PSKILL_ICON)
         if icon is not None:
@@ -281,22 +282,22 @@ def hero_window(hero, spells_total=None, prev=None):
     specialty = gm1anim.hero_specialty(hero.get("hero_id"))
     if specialty:
         _paste(canvas, _specialty_icon(specialty), SPEC_SLOT)
-        _text(draw, SPEC_TEXT, "Специализация", size=11, fill=DIM)
-        _text(draw, (SPEC_TEXT[0], SPEC_TEXT[1] + 15), specialty, size=14)
+        _text(draw, SPEC_TEXT, tr("Специализация"), size=11, fill=DIM)
+        _text(draw, (SPEC_TEXT[0], SPEC_TEXT[1] + 15), tr(specialty), size=14)
 
     # опыт — слева, мана (с максимумом) — в правой колонке той же строки
     mana = hero.get("mana")
     mana_max = max_mana(hero)
     if mana is not None and mana_max is not None:
-        mana_text = "мана %d/%d" % (mana, mana_max)
+        mana_text = tr("мана %d/%d") % (mana, mana_max)
     elif mana is not None:
-        mana_text = "мана %d" % mana
+        mana_text = tr("мана %d") % mana
     else:
         mana_text = ""
     experience = hero.get("experience")
     for index, slot, text_pos, text in (
             (4, EXP_SLOT, EXP_TEXT,
-             "опыт %d" % experience if experience is not None else ""),
+             tr("опыт %d") % experience if experience is not None else ""),
             (5, MANA_SLOT, MANA_TEXT, mana_text)):
         icon = _icon_cell(pskill, index, PSKILL_ICON)
         if icon is not None:
@@ -326,10 +327,11 @@ def hero_window(hero, spells_total=None, prev=None):
         level_color = ADD if (new_skill or raised) else DIM
         name_color = ADD if new_skill else TEXT
         if level:
-            label = SKILL_LEVEL_WORDS.get(level, level)
+            label = tr(SKILL_LEVEL_WORDS.get(level, level))
             _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 9), label,
                   size=11, fill=level_color, anchor="ma", stroke=1)
         name = (skill.get("name") or "").strip()
+        name = tr(name)
         if name:
             _text(draw, (slot[0] + SKILL_TEXT_DX, slot[1] + 25), name,
                   size=12, fill=name_color, anchor="ma", stroke=1)

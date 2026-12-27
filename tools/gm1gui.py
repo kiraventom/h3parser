@@ -70,6 +70,7 @@ from html import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gm1anim                                                    # noqa: E402
+from h3parser.i18n import add_language, select_language, tr  # noqa: E402
 import gm1timeline                                                # noqa: E402
 import hero_modes                                                 # noqa: E402
 import hero_window                                                # noqa: E402
@@ -131,21 +132,21 @@ def hints_text(show=gm1anim.LAYERS_DEFAULT):
     интерфейс управляется одной мышью.
     """
     show = set(show or ())
-    parts = (("prev", "h — день назад"),
-             ("next", "l — день вперёд"),
-             ("first", "g — первый день"),
-             ("last", "G — последний день"),
-             ("levels", "b — уровни"),
-             ("obstacles", "o — препятствия: %s"
-              % ("вкл" if "obstacles" in show else "выкл")),
-             ("artifacts", "a — артефакты: %s"
-              % ("вкл" if "artifacts" in show else "выкл")),
-             ("monsters", "m — монстры: %s"
-              % ("вкл" if "monsters" in show else "выкл")),
-             ("objects", "v — сокровищницы: %s"
-              % ("вкл" if "objects" in show else "выкл")))
+    parts = (("prev", tr("h — день назад")),
+             ("next", tr("l — день вперёд")),
+             ("first", tr("g — первый день")),
+             ("last", tr("G — последний день")),
+             ("levels", tr("b — уровни")),
+             ("obstacles", tr("o — препятствия: %s")
+              % (tr("вкл") if "obstacles" in show else tr("выкл"))),
+             ("artifacts", tr("a — артефакты: %s")
+              % (tr("вкл") if "artifacts" in show else tr("выкл"))),
+             ("monsters", tr("m — монстры: %s")
+              % (tr("вкл") if "monsters" in show else tr("выкл"))),
+             ("objects", tr("v — сокровищницы: %s")
+              % (tr("вкл") if "objects" in show else tr("выкл"))))
     # без ссылки: это подсказка про мышь, а не переключатель
-    parts = parts + (("", "ПКМ по герою — рюкзак и книга"),)
+    parts = parts + (("", tr("ПКМ по герою — рюкзак и книга")),)
     return " · ".join(hint_link(href, text) if href else text
                       for href, text in parts)
 LEVEL_TITLES = {"both": "оба уровня", "0": "поверхность",
@@ -238,8 +239,8 @@ def _key3(obj):
 def stacks_text(stacks):
     """[{'name','count'}] -> '64 Nymph, 9 Sea Witch'; пусто — 'пусто'."""
     if not stacks:
-        return "пусто"
-    return ", ".join("%d %s" % (s.get("count") or 0, s.get("name"))
+        return tr("пусто")
+    return ", ".join("%d %s" % (s.get("count") or 0, tr(s.get("name")))
                      for s in stacks)
 
 
@@ -348,7 +349,7 @@ def wrap_segments(prefix, items, width=76):
 
 def stacked(prefix, items, width=76):
     """Тот же список строк, но на обычных строках (постройки и пр.)."""
-    return wrap_segments(prefix, [[seg(x)] for x in items if x], width)
+    return wrap_segments(prefix, [[seg(tr(x))] for x in items if x], width)
 
 
 def _by_name(items):
@@ -370,7 +371,7 @@ def stack_items(now, prev):
     """
     items = []
     for row in sprite_popups.stack_diff(now, prev):
-        name = row.get("name")
+        name = tr(row.get("name"))
         count = row.get("count") or 0
         if row.get("died"):
             items.append([seg("%d %s" % (count, name), GONE_COLOR, True)])
@@ -390,7 +391,7 @@ def stack_lines(prefix, now, prev):
     """Строки отряда с диффом; пустой отряд — «пусто», как раньше."""
     items = stack_items(now, prev)
     if not items:
-        return [[seg(prefix + "пусто")]]
+        return [[seg(prefix + tr("пусто"))]]
     return wrap_segments(prefix, items)
 
 
@@ -401,14 +402,14 @@ def artifact_items(now, prev):
     now_names = {a.get("name") for a in now}
     items = []
     for art in now:
-        text = "%s — %s" % (art.get("slot_name"), art.get("name"))
+        text = "%s — %s" % (tr(art.get("slot_name")), tr(art.get("name")))
         color = (ADD_COLOR if prev_names is not None
                  and art.get("name") not in prev_names else None)
         items.append([seg(text, color)])
     for art in prev or ():
         if art.get("name") in now_names:
             continue
-        items.append([seg("%s — %s" % (art.get("slot_name"), art.get("name")),
+        items.append([seg("%s — %s" % (tr(art.get("slot_name")), tr(art.get("name"))),
                           GONE_COLOR)])
     return items
 
@@ -431,11 +432,11 @@ def skill_items(now, prev):
                 grown = (SKILL_ORDER.get(level, 0)
                          > SKILL_ORDER.get(old.get("level"), 0))
                 color = ADD_COLOR if grown else GONE_COLOR
-        items.append([seg("%s (%s)" % (name, level), color)])
+        items.append([seg("%s (%s)" % (tr(name), tr(level)), color)])
     for skill in prev or ():
         if skill.get("name") in seen:
             continue
-        items.append([seg("%s (%s)" % (skill.get("name"), skill.get("level")),
+        items.append([seg("%s (%s)" % (tr(skill.get("name")), tr(skill.get("level"))),
                           GONE_COLOR)])
     return items
 
@@ -445,17 +446,16 @@ def spell_items(now, prev):
     now = now or []
     prev_names = None if prev is None else set(prev)
     now_names = set(now)
-    items = [[seg(name, ADD_COLOR if prev_names is not None
-                  and name not in prev_names else None)] for name in now]
-    for name in prev or ():
-        if name not in now_names:
-            items.append([seg(name, GONE_COLOR)])
-    return sorted(items, key=lambda item: hero_modes.spell_name_sort_key(line_text(item)))
+    items = [(name, ADD_COLOR if prev_names is not None
+              and name not in prev_names else None) for name in now]
+    items.extend((name, GONE_COLOR) for name in prev or () if name not in now_names)
+    items.sort(key=lambda item: hero_modes.spell_name_sort_key(item[0]))
+    return [[seg(tr(name), color)] for name, color in items]
 
 
 def stat_segments(now, prev):
     """«статы A/D/P/K: …» с цветом на каждом выросшем/упавшем числе."""
-    pieces = [seg("статы A/D/P/K: ")]
+    pieces = [seg(tr("статы A/D/P/K: "))]
     for i, value in enumerate(now):
         if i:
             pieces.append(seg("/"))
@@ -469,43 +469,43 @@ def stat_segments(now, prev):
 
 def hero_popup(hero, prev=None):
     """Подсказка героя: армия, статы, артефакты, навыки, заклинания."""
-    name = (hero["name"] or "").strip() or "без имени"
+    name = (hero["name"] or "").strip() or tr("без имени")
     prim = list(hero.get("prim") or [0, 0, 0, 0])
     prev_prim = None if prev is None else list(prev.get("prim") or [0, 0, 0, 0])
     popup = Popup()
-    popup.add(seg("герой %s (слот %d)" % (name, hero["hero_id"])))
-    popup.add(seg("владелец: %s · уровень %d · армия %d"
+    popup.add(seg(tr("герой %s (слот %d)") % (tr(name), hero["hero_id"])))
+    popup.add(seg(tr("владелец: %s · уровень %d · армия %d")
                   % (owner_name(hero["owner"]), hero["level"], hero["army"])))
     popup.add(*(stat_segments(prim, prev_prim)
-                + [seg(" · мощь %d" % sum(prim))]))
-    popup.extend(wrap_segments("армия: ", stack_items(
+                + [seg(tr(" · мощь %d") % sum(prim))]))
+    popup.extend(wrap_segments(tr("армия: "), stack_items(
         hero.get("army_stacks"),
         None if prev is None else prev.get("army_stacks"))))
-    popup.add(seg("артефакты: всего %d (надето %d, в рюкзаке %d)"
+    popup.add(seg(tr("артефакты: всего %d (надето %d, в рюкзаке %d)")
                   % (hero.get("artifacts_total", 0),
                      len(hero.get("artifacts") or []),
                      len(hero.get("backpack") or []))))
-    popup.extend(wrap_segments("надето: ", artifact_items(
+    popup.extend(wrap_segments(tr("надето: "), artifact_items(
         hero.get("artifacts"),
         None if prev is None else prev.get("artifacts"))))
-    popup.extend(wrap_segments("навыки: ", skill_items(
+    popup.extend(wrap_segments(tr("навыки: "), skill_items(
         hero.get("skills"), None if prev is None else prev.get("skills"))))
     spells = hero.get("spells") or []
-    popup.extend(wrap_segments("заклинания (%d): " % len(spells), spell_items(
+    popup.extend(wrap_segments(tr("заклинания (%d): ") % len(spells), spell_items(
         spells, None if prev is None else prev.get("spells"))))
     return popup
 
 
 def town_popup(town, prev=None):
     """Подсказка города: фракция, владелец, гарнизон, постройки."""
-    line = [seg("город: %s" % sprite_popups.town_title(town))]
-    line.append(seg(" · владелец: %s" % owner_name(town["owner"])))
+    line = [seg(tr("город: %s") % sprite_popups.town_title(town))]
+    line.append(seg(tr(" · владелец: %s") % owner_name(town["owner"])))
     if town.get("buildings_count"):
-        line.append(seg(" · зданий: %d" % town["buildings_count"]))
+        line.append(seg(tr(" · зданий: %d") % town["buildings_count"]))
     popup = Popup().add(*line)
-    popup.extend(stack_lines("гарнизон: ", town.get("garrison"),
+    popup.extend(stack_lines(tr("гарнизон: "), town.get("garrison"),
                              None if prev is None else prev.get("garrison")))
-    popup.extend(stacked("постройки: ", town.get("buildings_names") or []))
+    popup.extend(stacked(tr("постройки: "), town.get("buildings_names") or []))
     return popup
 
 
@@ -514,10 +514,10 @@ def mine_popup(mine, prev=None):
     popup = Popup().add(seg("%s · %s" % (sprite_popups.mine_title(mine),
                                           sprite_popups.owner_line(
                                               mine["owner"]))))
-    popup.extend(stack_lines("гарнизон: ", mine.get("guards"),
+    popup.extend(stack_lines(tr("гарнизон: "), mine.get("guards"),
                              None if prev is None else prev.get("guards")))
     if mine.get("abandoned"):
-        popup.append_last(seg(" · заброшена"))
+        popup.append_last(seg(tr(" · заброшена")))
     return popup
 
 
@@ -540,12 +540,12 @@ def reward_words(bank):
                                           item.get("resource"))
         if parts:
             parts.append(seg(", "))
-        parts.append(seg("%d %s" % (item.get("count") or 0, word)))
+        parts.append(seg("%d %s" % (item.get("count") or 0, tr(word))))
     creature = bank.get("creature_reward")
     if creature and creature.get("count"):
         if parts:
             parts.append(seg(", "))
-        parts.append(seg("%d %s" % (creature["count"], creature.get("name"))))
+        parts.append(seg("%d %s" % (creature["count"], tr(creature.get("name")))))
     return parts
 
 
@@ -565,29 +565,29 @@ def object_popup(obj, prev=None):
     # самоназванных (университет, древо знаний) — только имя.
     line = [seg(sprite_popups.object_title(obj))]
     if bank.get("level"):
-        line.append(seg(" · уровень %d" % bank["level"]))
+        line.append(seg(tr(" · уровень %d") % bank["level"]))
     if bank.get("cleared"):
-        line.append(seg(" · разграблена"))
+        line.append(seg(tr(" · разграблена")))
     popup = Popup().add(*line)
     if bank.get("guards"):
-        popup.extend(stack_lines("охрана: ", bank["guards"], None))
-        popup.append_last(seg(" (сила %d)" % bank.get("guards_ai")))
+        popup.extend(stack_lines(tr("охрана: "), bank["guards"], None))
+        popup.append_last(seg(tr(" (сила %d)") % bank.get("guards_ai")))
     reward = reward_words(bank)
     if reward:
-        popup.add(seg("награда: "), *reward)
+        popup.add(seg(tr("награда: ")), *reward)
     artifacts = bank.get("artifacts") or []
     if artifacts:
-        popup.extend(stacked("артефакты: ", [a.get("name") for a in artifacts]))
+        popup.extend(stacked(tr("артефакты: "), [a.get("name") for a in artifacts]))
     skills = obj.get("skills") or []
     if skills:
-        popup.extend(stacked("навыки: ", [s.get("name") for s in skills]))
+        popup.extend(stacked(tr("навыки: "), [s.get("name") for s in skills]))
     primary, choose = sprite_popups.booster_effect(obj)
     if primary:
-        bonuses = ["%s %+d" % (name, value)
+        bonuses = ["%s %+d" % (tr(name), value)
                    for name, value in zip(sprite_popups.ARTIFACT_STATS, primary) if value]
-        popup.add(seg(("на выбор: " if choose else "") + ", ".join(bonuses)))
+        popup.add(seg((tr("на выбор: ") if choose else "") + ", ".join(bonuses)))
     if obj.get("tree_cost"):
-        popup.add(seg("уровень даётся за: %s" % obj["tree_cost"]))
+        popup.add(seg(tr("уровень даётся за: %s") % tr(obj["tree_cost"])))
     return popup
 
 
@@ -604,7 +604,7 @@ def dwelling_popup(dwelling):
                         sprite_popups.owner_line(dwelling["owner"]))
     popup = Popup().add(seg(text))
     if hire:
-        popup.add(seg("доступно для найма: %d" % hire))
+        popup.add(seg(tr("доступно для найма: %d") % hire))
     return popup
 
 
@@ -612,11 +612,11 @@ def monster_popup(monster):
     """Подсказка отряда: существо, число, уровень и мощь (AI value × число)."""
     text = sprite_popups.monster_title(monster)
     if monster.get("count"):
-        text += " · %d существ" % monster["count"]
+        text += tr(" · %d существ") % monster["count"]
     if monster.get("level"):
-        text += " · уровень %d" % monster["level"]
+        text += tr(" · уровень %d") % monster["level"]
     if monster.get("power"):
-        text += " · мощь %d" % monster["power"]
+        text += tr(" · мощь %d") % monster["power"]
     return Popup().add(seg(text))
 
 
@@ -636,7 +636,7 @@ class HeroDialog(QDialog):
     def __init__(self, parent, hero, image):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(hero.get("name") or "Герой")
+        self.setWindowTitle(tr(hero.get("name")) or tr("Герой"))
         self.setCursor(adventure_cursor())
         self.hero = hero
         self.picture = QLabel()
@@ -652,24 +652,24 @@ class HeroDialog(QDialog):
                 self.artifact_hint(art, hero_window.SLOT_POS[slot])
         for skill, (x, y) in zip(hero.get("skills") or (), hero_window.SKILL_SLOTS):
             level = skill.get("level")
-            text = "%s · %s" % (skill.get("name") or "", hero_window.SKILL_LEVEL_WORDS.get(level, level))
+            text = "%s · %s" % (tr(skill.get("name")) or "", tr(hero_window.SKILL_LEVEL_WORDS.get(level, level)))
             self.add_hint(self.picture, (x, y, 132, hero_window.CELL), text)
 
         if hero_modes.enumerate_spells(hero) or any(
                 art.get("slot") == 17 for art in hero.get("machines") or ()):
             book = QPushButton(self.picture)
-            book.setAccessibleName("Книга заклинаний")
-            book.setToolTip("Книга заклинаний")
+            book.setAccessibleName(tr("Книга заклинаний"))
+            book.setToolTip(tr("Книга заклинаний"))
             book.setStyleSheet("background: transparent; border: 0;")
             book.setGeometry(*hero_window.SLOT_POS[17], hero_window.CELL, hero_window.CELL)
             book.clicked.connect(self.open_book)
 
-        self.back = QPushButton("К герою")
+        self.back = QPushButton(tr("К герою"))
         self.back.clicked.connect(self.show_hero)
         self.back.hide()
-        close = QPushButton("ОК", self.picture)
-        close.setAccessibleName("Закрыть окно героя")
-        close.setToolTip("Закрыть окно героя")
+        close = QPushButton(tr("ОК"), self.picture)
+        close.setAccessibleName(tr("Закрыть окно героя"))
+        close.setToolTip(tr("Закрыть окно героя"))
         sheet = QPixmap(os.path.join(gm1anim.HERO_UI_DIR, "Iokay32.png"))
         if not sheet.isNull():
             close.setText("")
@@ -703,7 +703,7 @@ class HeroDialog(QDialog):
 
     def artifact_hint(self, art, pos):
         name = art.get("name") or gm1anim.artifact_name(art.get("artifact"))
-        lines = [name, *sprite_popups.artifact_effect_lines(art)]
+        lines = [tr(name), *sprite_popups.artifact_effect_lines(art)]
         self.add_hint(self.picture, (*pos, hero_window.CELL, hero_window.CELL),
                       "\n".join(lines))
 
@@ -715,7 +715,7 @@ class HeroDialog(QDialog):
             label = QLabel()
             self.book_page = self.add_page(label, image)
             for row, rect in hero_modes.spellbook_entries(hero_modes.spell_rows(self.hero)):
-                text = "%s · уровень %s" % (row["name"], row["spell_level"])
+                text = tr("%s · уровень %s") % (tr(row["name"]), row["spell_level"])
                 if row["word"]:
                     text += " · " + row["word"]
                 self.add_hint(label, rect, text)
@@ -1559,7 +1559,7 @@ class PlayerView(QWidget):
             shown = "%d" % int(round(value))
         else:
             shown = "%.1f" % value
-        return "%s\nдень %d · %s: %s" % (hit["chart"]["label"], hit["day"],
+        return tr("%s\nдень %d · %s: %s") % (hit["chart"]["label"], hit["day"],
                                          owner_name(hit["player"]), shown)
 
     def _show_tooltip(self, event, text):
@@ -1917,16 +1917,16 @@ class EmptyView(QWidget):
         layout.addStretch(1)
         layout.setSpacing(10)
 
-        title = QLabel("Таймлапс партии HoMM3")
+        title = QLabel(tr("Таймлапс партии HoMM3"))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("color: #ebebf0; font-size: 22px;")
 
-        subtitle = QLabel("нужна папка с сейвами .GM1/.GM2 — по файлу на день")
+        subtitle = QLabel(tr("нужна папка с сейвами .GM1/.GM2 — по файлу на день"))
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("color: #9696a4; font-size: 13px;")
 
-        self.button = QPushButton("Import folder")
+        self.button = QPushButton(tr("Import folder"))
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.setFixedSize(220, 42)
         self.button.setStyleSheet(
@@ -1944,8 +1944,8 @@ class EmptyView(QWidget):
         self.status.setStyleSheet("color: #9696a4; font-size: 12px;")
         self.status.hide()
 
-        hint = QLabel("…или запусти с путём к папке: "
-                      "python3 tools/gm1gui.py /путь/к/сейвам")
+        hint = QLabel(tr("…или запусти с путём к папке: "
+                      "python3 tools/gm1gui.py /путь/к/сейвам"))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #6f6f7c; font-size: 11px;")
@@ -1987,7 +1987,7 @@ class DaySlider(QWidget):
         self.setFixedHeight(10)
         self.setMinimumWidth(120)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("клик — перейти на день, колесо — листать дни")
+        self.setToolTip(tr("клик — перейти на день, колесо — листать дни"))
 
     def setMaximum(self, value):
         self._maximum = max(1, int(value))
@@ -2100,12 +2100,12 @@ class BottomBar(QWidget):
         self.hints.setText(hints_text(show))
 
     def set_state(self, idx, total, turn, playing, levels=None):
-        self.day.setText("день %d / %d · ход %d" % (idx, total, turn))
+        self.day.setText(tr("день %d / %d · ход %d") % (idx, total, turn))
         self.progress.setMaximum(max(1, total))
         self.progress.setValue(idx)
-        self.state.setText("играет" if playing
-                           else ("по дням" if not PLAYBACK_ENABLED else "пауза"))
-        self.levels.setText(LEVEL_TITLES.get(levels, "") if levels else "")
+        self.state.setText(tr("играет") if playing
+                           else (tr("по дням") if not PLAYBACK_ENABLED else tr("пауза")))
+        self.levels.setText(tr(LEVEL_TITLES.get(levels, "")) if levels else "")
         self.levels.setVisible(bool(levels))
 
 
@@ -2117,7 +2117,7 @@ class MainWindow(QMainWindow):
                  scale=None, play=False, speed=DAY_SPEED, hold=DAY_HOLD,
                  show=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Таймлапс HoMM3")
+        self.setWindowTitle(tr("Таймлапс HoMM3"))
         self.setStyleSheet("QMainWindow { background: #18181c; }")
 
         self.player = PlayerView(fps=fps, level=level, scale=scale,
@@ -2217,7 +2217,7 @@ class MainWindow(QMainWindow):
         if self.player.days:
             start = os.path.dirname(self.player.days[0]["file"])
         folder = QFileDialog.getExistingDirectory(
-            self, "Папка с сейвами .GM1/.GM2", start,
+            self, tr("Папка с сейвами .GM1/.GM2"), start,
             QFileDialog.Option.ShowDirsOnly)
         if folder:
             self.load_folder(folder)
@@ -2225,22 +2225,22 @@ class MainWindow(QMainWindow):
     def load_folder(self, folder):
         folder = os.path.abspath(os.path.expanduser(folder))
         if not os.path.isdir(folder):
-            self._error("Папки нет:\n%s" % folder)
+            self._error(tr("Папки нет:\n%s") % folder)
             return False
         paths = list_saves(folder)
         if len(paths) < 2:
-            self._error("В папке %s меньше двух сейвов .GM1/.GM2 — таймлапс "
+            self._error(tr("В папке %s меньше двух сейвов .GM1/.GM2 — таймлапс "
                         "строить не из чего.\n\nБерутся только файлы по схеме "
                         "«месяц-неделя-день»: 111.GM1 (месяц 1, неделя 1, "
                         "день 1), 342.GM1, а для 10–12-го месяца — "
-                        "1011.GM1; остальные имена пропускаются." % folder)
+                        "1011.GM1; остальные имена пропускаются.") % folder)
             return False
 
         if self.loader is not None and self.loader.isRunning():
             self.loader.cancel()
             self.loader.wait(5000)
 
-        self.empty.set_busy("Читаю сейвы 0 / %d" % len(paths))
+        self.empty.set_busy(tr("Читаю сейвы 0 / %d") % len(paths))
         self.stack.setCurrentWidget(self.empty)
         self.bar.hide()
 
@@ -2252,22 +2252,22 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_progress(self, done, total):
-        self.empty.set_busy("Читаю сейвы %d / %d" % (done, total))
+        self.empty.set_busy(tr("Читаю сейвы %d / %d") % (done, total))
 
     def _on_failed(self, text):
         self.empty.set_busy(None)
-        self._error("Не удалось разобрать сейвы:\n\n%s" % text.strip()[-800:])
+        self._error(tr("Не удалось разобрать сейвы:\n\n%s") % text.strip()[-800:])
 
     def _on_loaded(self, days):
         self.empty.set_busy(None)
         if len(days) < 2:
-            self._error("Прочитано меньше двух дней — таймлапса не будет.")
+            self._error(tr("Прочитано меньше двух дней — таймлапса не будет."))
             return
         shapes = {(d["map_size"], d["levels"]) for d in days}
         if len(shapes) > 1:
-            self._error("В папке сейвы с разных карт (%s) — положи сейвы "
-                        "одной партии." % ", ".join(
-                            "%d×%d/уровней %d" % (w, w, lv)
+            self._error(tr("В папке сейвы с разных карт (%s) — положи сейвы "
+                        "одной партии.") % ", ".join(
+                            tr("%d×%d/уровней %d") % (w, w, lv)
                             for w, lv in sorted(shapes)))
             return
 
@@ -2287,7 +2287,7 @@ class MainWindow(QMainWindow):
         if self.autoplay:
             self.player.play()
         title = days[0]["map_name"] or "HoMM3"
-        self.setWindowTitle("Таймлапс HoMM3 — %s · %d дней" %
+        self.setWindowTitle(tr("Таймлапс HoMM3 — %s · %d дней") %
                             (title, len(days)))
         self._sync_bar()
 
@@ -2315,7 +2315,7 @@ class MainWindow(QMainWindow):
                            self.player.playing, levels=levels)
 
     def _error(self, text):
-        QMessageBox.critical(self, "Таймлапс HoMM3", text)
+        QMessageBox.critical(self, tr("Таймлапс HoMM3"), text)
 
     def closeEvent(self, event):
         if self.loader is not None and self.loader.isRunning():
@@ -2355,39 +2355,41 @@ def apply_dark_theme(app):
 
 def build_parser():
     ap = argparse.ArgumentParser(
-        description="Плеер таймлапса партии HoMM3/HotA по папке с .GM1/.GM2")
+        description=tr("Плеер таймлапса партии HoMM3/HotA по папке с .GM1/.GM2"))
+    add_language(ap)
     ap.add_argument("folder", nargs="?",
-                    help="папка с сейвами .GM1/.GM2 (если не указана — пустое окно)")
+                    help=tr("папка с сейвами .GM1/.GM2 (если не указана — пустое окно)"))
     ap.add_argument("--fps", type=int, default=ANIM_FPS,
-                    help="кадров в секунду при проигрывании, то есть как "
-                         "часто перерисовывается кадр (по умолчанию %d)"
+                    help=tr("кадров в секунду при проигрывании, то есть как "
+                         "часто перерисовывается кадр (по умолчанию %d)")
                          % ANIM_FPS)
     ap.add_argument("--speed", type=float, default=DAY_SPEED,
-                    help="скорость героев в клетках за секунду (по умолчанию "
-                         "%.0f): от неё зависит, сколько длится день" % DAY_SPEED)
+                    help=tr("скорость героев в клетках за секунду (по умолчанию "
+                         "%.0f): от неё зависит, сколько длится день") % DAY_SPEED)
     ap.add_argument("--hold", type=float, default=DAY_HOLD,
-                    help="пауза на итоговом кадре дня, секунд (по умолчанию "
-                         "%.2f)" % DAY_HOLD)
+                    help=tr("пауза на итоговом кадре дня, секунд (по умолчанию "
+                         "%.2f)") % DAY_HOLD)
     ap.add_argument("--level", default="both", choices=["0", "1", "both"],
-                    help="какие уровни карты показывать")
+                    help=tr("какие уровни карты показывать"))
     ap.add_argument("--player", default=None, metavar="all|0..7",
-                    help="оставлен для совместимости и ни на что не влияет: "
-                         "тумана войны в кадре больше нет")
+                    help=tr("оставлен для совместимости и ни на что не влияет: "
+                         "тумана войны в кадре больше нет"))
     ap.add_argument("--scale", type=int, default=None,
-                    help="пикселей на клетку (по умолчанию — по размеру окна)")
+                    help=tr("пикселей на клетку (по умолчанию — по размеру окна)"))
     ap.add_argument("--play", action="store_true",
-                    help="оставлен для совместимости и ни на что не влияет: "
+                    help=tr("оставлен для совместимости и ни на что не влияет: "
                          "проигрывание по времени (пробел) выключено, окно "
-                         "показывает день за днём")
+                         "показывает день за днём"))
     ap.add_argument("--show", default=",".join(gm1anim.LAYERS_DEFAULT),
-                    help="слои карты через запятую: obstacles (непроходимые "
+                    help=tr("слои карты через запятую: obstacles (непроходимые "
                          "клетки), artifacts, monsters (отряды), objects "
                          "(сокровищницы); none — выключить всё "
-                         "(по умолчанию включены все)")
+                         "(по умолчанию включены все)"))
     return ap
 
 
 def main(argv=None):
+    select_language(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

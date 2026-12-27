@@ -1,6 +1,8 @@
 """Серии метрик по дням, переломные точки и эвристические «флаги» ошибок."""
+from ._report_locale import ui
 from .events import day_label
-from .parse import totals, COLOR_RU
+from .i18n import tr
+from .parse import totals
 
 # Навыки, которые на Jebus Outcast либо вырезаны, либо почти бесполезны:
 # ману возвращает город/Таун-портал, потери Ресом не лечатся.
@@ -196,8 +198,11 @@ def flags(days, self_color=0, gold_hoard_threshold=100_000, expansion_gap=10):
         out["missing_key_skills"] = sorted(KEY_SKILLS - skills)
         if "Armorer" not in skills:
             out["notes"].append(
-                "Armorer не взят: на JO потери армий не лечатся (нет Resurrection/Cure), "
-                "поэтому −15 % физического урона стоят дороже обычного.")
+                ui("{armorer} не взят: на JO потери армий не лечатся (нет {resurrection}/{cure}), "
+                   "поэтому −15 % физического урона стоят дороже обычного.",
+                   "The hero lacks {armorer}. JO has no {resurrection} or {cure}, so reducing "
+                   "physical damage by 15% is more valuable than usual.")
+                .format(armorer=tr("Armorer"), resurrection=tr("Resurrection"), cure=tr("Cure")))
 
     # города без гарнизонов при большом числе городов
     risky = 0
