@@ -358,7 +358,8 @@ def main():
           and sprite_popups.mine_image(dict(MINE, guards=[])).height
           == sprite_popups.Card().header(None, "Золотая шахта").image().height)
     check("шрифт: точки убраны, десятичные доли сохранены",
-          popup_canvas.display_text("Продв. +2.5%") == "Продв +2,5%")
+          popup_canvas.display_text("Продв. · +2.5% • уровень 3")
+          == "Продв / +2,5% / уровень 3")
     check("названия без категорий",
           sprite_popups.object_title(BANK) == BANK["name"]
           and sprite_popups.object_title(BOOSTER) == BOOSTER["name"]

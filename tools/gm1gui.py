@@ -739,7 +739,7 @@ class HeroOverlay(QWidget):
                     image = sprite_popups.popup_image(kind, data)
                 if image is not None:
                     self.cards[self.active] = pil_to_qimage(image)
-        self.setToolTip(hint)
+        self.setToolTip(popup_canvas.display_text(hint))
         self.update()
 
     def leaveEvent(self, event):

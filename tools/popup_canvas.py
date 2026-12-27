@@ -238,8 +238,9 @@ def fit(img, box, crisp=False):
 
 
 def display_text(value):
-    """Точка в игровом шрифте похожа на меч. Сохраняем десятичные доли."""
-    return re.sub(r"(?<=\d)\.(?=\d)", ",", str(value)).replace(".", "")
+    """Убирает знаки, которые игровой шрифт рисует мечом."""
+    value = re.sub(r"(?<=\d)\.(?=\d)", ",", str(value))
+    return value.replace(".", "").replace("·", "/").replace("•", "/")
 
 
 def text(draw, xy, value, size=13, fill=TEXT, weight="regular", anchor=None,
