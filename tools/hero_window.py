@@ -115,6 +115,7 @@ SLOT_POS = {
 }
 # рюкзак — ряд под куклой: в игре видно пять слотов, остальное за стрелками
 BACKPACK_SLOTS = tuple((338 + 46 * i, 357) for i in range(5))
+BACKPACK_BUTTON = (427, 426, 52, 36)
 BACKPACK_BADGE = (521, 404)       # «+N», если предметов в рюкзаке больше пяти
 
 # армия: семь слотов 68×72 с шагом 72, начиная с x=12 (геометрия фона)
@@ -398,6 +399,10 @@ def hero_window(hero, spells_total=None, prev=None):
                 _paste(canvas, icon, pos)
 
     # --- рюкзак -----------------------------------------------------------
+    buttons = _sheet(os.path.join(gm1anim.HERO_UI_DIR, "Bckpck.png"))
+    if buttons is not None:
+        x, y, w, h = BACKPACK_BUTTON
+        canvas.paste(buttons.crop((0, 0, w, h)), (x, y))
     backpack = hero.get("backpack") or []
     for art, slot in zip(backpack, BACKPACK_SLOTS):
         _paste(canvas, gm1anim.artifact_icon(art.get("artifact"), ART_SIZE,

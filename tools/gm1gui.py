@@ -635,7 +635,7 @@ def adventure_cursor(hero=False):
 class HeroOverlay(QWidget):
     """Постоянная карточка внутри PlayerView. Координаты слотов — в пикселях фона."""
 
-    CLOSE = QRect(504, 501, 66, 32)
+    CLOSE = QRect(526, 501, 66, 32)
 
     def __init__(self, parent, hero, image, prev=None):
         super().__init__(parent)
@@ -643,13 +643,11 @@ class HeroOverlay(QWidget):
         self.setMouseTracking(True)
         self.setCursor(adventure_cursor())
         self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
-        self.hero = hero
         self.picture = pil_to_qimage(image)
         self.close_icon = QPixmap(os.path.join(gm1anim.HERO_UI_DIR, "Iokay32.png"))
         self.regions = []
         self.cards = {}
         self.active = None
-        self.book_open = False
         self.pointer = QPoint()
         esc = QShortcut(QKeySequence("Esc"), self)
         esc.activated.connect(parent.close_hero)
@@ -670,6 +668,7 @@ class HeroOverlay(QWidget):
         if hero_modes.enumerate_spells(hero) or any(
                 art.get("slot") == 17 for art in hero.get("machines") or ()):
             self.add_slot(hero_window.SLOT_POS[17], "book", hero)
+        self.regions.append((QRect(*hero_window.BACKPACK_BUTTON), "backpack", hero))
         for skill, (x, y) in zip(hero.get("skills") or (), hero_window.SKILL_SLOTS):
             level = skill.get("level")
             text = "%s · %s" % (tr(skill.get("name")) or "",
@@ -679,8 +678,8 @@ class HeroOverlay(QWidget):
     def add_slot(self, pos, kind, data):
         self.regions.append((QRect(*pos, hero_window.CELL, hero_window.CELL), kind, data))
 
-    def fitted(self, image):
-        size = (image.size() * 2).boundedTo(self.size())
+    def fitted(self, image, max_scale=2):
+        size = (image.size() * max_scale).boundedTo(self.size())
         rect = QRect(QPoint(), image.size().scaled(size, Qt.AspectRatioMode.KeepAspectRatio))
         rect.moveCenter(self.rect().center())
         return rect
@@ -710,18 +709,23 @@ class HeroOverlay(QWidget):
         painter.restore()
         card = self.cards.get(self.active)
         if card is not None:
-            rect = self.fitted(card)
-            # У края переносим карточку на другую сторону курсора.
-            for pos, length, limit, move in (
-                    (self.pointer.x(), rect.width(), self.width(), rect.moveLeft),
-                    (self.pointer.y(), rect.height(), self.height(), rect.moveTop)):
-                start = pos + 18 if pos + 18 + length <= limit else pos - 18 - length
-                move(max(0, min(limit - length, start)))
-            painter.drawImage(rect, card)
+            painter.drawImage(self.card_rect(card), card)
+
+    def card_rect(self, card):
+        kind = self.regions[self.active][1]
+        rect = self.fitted(card, 2 if kind in ("book", "backpack") else 1)
+        # У края переносим карточку на другую сторону курсора.
+        # Если ни одна сторона не подходит, оставляем её по центру.
+        for pos, length, limit, move in (
+                (self.pointer.x(), rect.width(), self.width(), rect.moveLeft),
+                (self.pointer.y(), rect.height(), self.height(), rect.moveTop)):
+            if pos + 18 + length <= limit:
+                move(pos + 18)
+            elif pos - 18 >= length:
+                move(pos - 18 - length)
+        return rect
 
     def mouseMoveEvent(self, event):
-        if self.book_open:
-            return
         self.pointer = event.position().toPoint()
         point = self.local_point(self.pointer)
         self.active = self.region_at(point)
@@ -730,37 +734,27 @@ class HeroOverlay(QWidget):
             _, kind, data = self.regions[self.active]
             if kind == "skill":
                 hint = data
-            elif kind == "book":
-                hint = tr("Книга заклинаний")
             elif self.active not in self.cards:
-                image = sprite_popups.popup_image(kind, data)
+                if kind == "book":
+                    image = hero_modes.spellbook_image(data)
+                elif kind == "backpack":
+                    image = hero_modes.backpack_image(data)
+                else:
+                    image = sprite_popups.popup_image(kind, data)
                 if image is not None:
                     self.cards[self.active] = pil_to_qimage(image)
         self.setToolTip(hint)
         self.update()
 
     def leaveEvent(self, event):
-        if not self.book_open:
-            self.active = None
-            self.update()
+        self.active = None
+        self.update()
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.local_point(event.position().toPoint())
-        index = self.region_at(point)
-        if self.book_open:
-            self.book_open = False
-            self.active = None
-            self.update()
-        elif index is not None and self.regions[index][1] == "book":
-            image = hero_modes.spellbook_image(self.hero)
-            if image is not None:
-                self.book_open = True
-                self.cards[index] = pil_to_qimage(image)
-                self.active = index
-                self.update()
-        elif self.CLOSE.contains(point) or not self.picture.rect().contains(point):
+        if self.CLOSE.contains(point) or not self.picture.rect().contains(point):
             self.parentWidget().close_hero()
 
     def wheelEvent(self, event):

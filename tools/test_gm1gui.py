@@ -315,6 +315,9 @@ def shape_point(item):
 def test_hero_overlay():
     hero = {"hero_id": 0, "army_stacks": [{"creature": 0, "name": "Pikeman", "count": 12}],
             "artifacts": [{"slot": 0, "artifact": 7, "name": "Centaur's Axe"}]}
+    hero["backpack"] = [dict(hero["artifacts"][0])]
+    hero["machines"] = [{"slot": 17, "artifact": 0, "name": "Spell Book"}]
+    hero["spellbook_ids"] = [15]
     player = gm1gui.PlayerView()
     player._hit = lambda point: {"kind": "hero", "hero": hero}
     player.resize(1000, 750)
@@ -338,7 +341,12 @@ def test_hero_overlay():
             QTest.mouseMove(overlay, screen(rect))
             APP.processEvents()
             check("Вложенный попап %s при %s" % (kind, size),
-                  index == overlay.active and overlay.cards.get(index) is not None)
+                  index == overlay.active and overlay.cards.get(index) is not None
+                  and player.rect().contains(overlay.card_rect(overlay.cards[index])))
+            if kind in ("book", "backpack"):
+                QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=screen(rect))
+                check("ЛКМ на %s не переключает страницу" % kind,
+                      player._hero_overlay is overlay and overlay.active == index)
         QTest.mouseMove(overlay, screen(overlay.CLOSE))
         check("Уход со слота сохраняет героя", overlay.active is None and overlay.isVisible())
     QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=screen(overlay.CLOSE))
