@@ -445,6 +445,13 @@ def main():
           fresh is not None and has_color(fresh, popup_canvas.ADD))
 
     # --- 5. содержимое меняет картинку -----------------------------------
+    portrait = Image.new("RGBA", (1, 1), (96, 123, 164, 255))
+    sold_out = sprite_popups._hire_portrait(portrait, 0)
+    check("найм: только нулевой запас делает портрет полупрозрачным",
+          sold_out.getpixel((0, 0)) == (96, 123, 164, 127)
+          and portrait.getpixel((0, 0)) == (96, 123, 164, 255)
+          and sprite_popups._hire_portrait(portrait, 1) is portrait
+          and sprite_popups._hire_portrait(portrait, None) is portrait)
     empty_dwell = dict(DWELLING, available=0)
     with_hire = sprite_popups.popup_image("dwelling", DWELLING)
     no_hire = sprite_popups.popup_image("dwelling", empty_dwell)

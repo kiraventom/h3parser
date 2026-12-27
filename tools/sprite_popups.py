@@ -550,7 +550,7 @@ class Card:
             popup_canvas.text(draw, (x + DWELL_CELL // 2, y + h - 27),
                               "+%d" % growth, size=22, fill=color,
                               weight="semibold", anchor="ma", stroke=1)
-        portrait = item.get("creature")
+        portrait = _hire_portrait(item.get("creature"), item.get("available"))
         if portrait is not None:
             py = y + h + 1
             canvas.paste(portrait, (x + (DWELL_CELL - portrait.width) // 2,
@@ -865,9 +865,19 @@ def dwelling_image(dwelling):
         name = " · ".join(filter(None, (name, tr("уровень %d") % dwelling["creature_level"])))
     owner = dwelling.get("owner")
     flag = popup_canvas.owner_flag(owner, 40) if owner in gm1anim.PLAYER_NAMES else None
-    card = Card().header(icon, dwelling_title(dwelling), name, flag=flag,
-                         count=dwelling.get("available"))
+    available = dwelling.get("available")
+    card = Card().header(_hire_portrait(icon, available), dwelling_title(dwelling),
+                         name, flag=flag, count=available)
     return card.image()
+
+
+def _hire_portrait(portrait, available):
+    """Половинная непрозрачность у полностью выкупленного отряда."""
+    if portrait is None or available != 0:
+        return portrait
+    faded = portrait.copy()
+    faded.putalpha(portrait.getchannel("A").point(lambda alpha: alpha // 2))
+    return faded
 
 
 def _dim(img, alpha=0.7, brightness=0.6):
