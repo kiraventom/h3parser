@@ -1287,6 +1287,17 @@ def run_gm2_names():
         print("      ", b)
 
 
+def test_bulwark_map_sprites():
+    for name in ("AVCBlwr0", "AVCBulF0", "AVCbulC0", "AVCbulX0", "AVCbulZ0"):
+        sprite = gm1anim.town_map_sprite(name + ".def", 1.0, owner=0)
+        check("Кронверк: %s и флаг владельца" % name,
+              sprite is not None
+              and (*gm1anim.flag_color(0), 255) in set(sprite.getdata()))
+    units = [gm1anim.creature_map_sprite(cid, 1.0) for cid in range(186, 200)]
+    check("Кронверк: у всех 14 отрядов полноразмерные спрайты",
+          all(sprite is not None and sprite.height > 32 for sprite in units))
+
+
 def main():
     if not os.path.isdir(WORK):
         os.makedirs(WORK)
@@ -1296,6 +1307,7 @@ def main():
             continue
         run_corpus(label, saves_dir)
         test_draw_order(label, saves_dir)
+    test_bulwark_map_sprites()
     test_buried_grail()
     test_trail_levels()
     run_gm2_names()

@@ -322,13 +322,10 @@ python3 tools/gen_flag_masks.py --report   # только посчитать, б
   фракции Bulwark. Ключ — имя файла в нижнем регистре, у улучшений
   `upg._` заменено на `upg_`. Широкие изображения вписаны по центру
   в прозрачную клетку 58×64 с сохранением пропорций.
-* **У Bulwark (Кронверк, HotA 1.8) спрайтов на карте вики не выложила вообще** —
-  ни страницы `UnitsMap/bulwark`, ни `(adventure map)` webpок на страницах
-  существ. Взяты их мини-портреты (`Mini_Portrait_<существо>.png`, 32×32:
-  Kobold, Mountain Ram, Argali, Snow Elf (HotA), Steel Elf, Yeti, Shaman,
-  Mammoth (HotA), Jotunn и их апгрейды). В raw они лежат под именами
-  `raw/units_map_bulwark/Avw<существо>.png`, чтобы `UNITS_MAP` оставался
-  «id → имя файла»; в игре таких дефов нет — имена взяты с вики.
+* **Отряды Кронверка на карте** — первый кадр каждого `AVW*.def` из
+  [VCMI Horn of the Abyss](https://github.com/vcmi-mods/horn-of-the-abyss/tree/79b254eba22f85d44a5f81ca22ba85ae8ca9a1ce/mods/bulwark/content/sprites/hota/bulwark/creatures/adventureMap).
+  Для пересборки экспортируйте кадры в `raw/units_map_bulwark/Avw*.png`
+  по именам из `units_map.json` и запустите `gen_sprites.py --only units_map`.
 * **Спрайты героев на карте** (`AdventureHero`) — это листы анимаций: 10 строк
   по равному шагу, в каждой — кадры движения по восьми направлениям и виды
   спереди. Нам нужен один кадр — единственный в третьей строке (герой сидит
@@ -346,6 +343,10 @@ python3 tools/gen_flag_masks.py --report   # только посчитать, б
   объект города в сейве уже несёт тот .def, который выбрала игра
   (`AVCcasf0` — форт, `AVCdunc0` — цитадель, `AVCcasx0`/`AVCcasz0` — замок),
   так что пересчитывать по постройкам нечего.
+* **Кронверк на карте** — первые кадры пяти DEF из [VCMI Horn of the Abyss](https://github.com/vcmi-mods/horn-of-the-abyss/tree/79b254eba22f85d44a5f81ca22ba85ae8ca9a1ce/mods/bulwark/content/sprites/hota/bulwark/town/adventureMap).
+  Для пересборки экспортируйте кадры целиком в `raw/town/Avc*.png`, затем
+  запустите `gen_sprites.py --only town_sprites` и `gen_flag_masks.py`.
+  Кадр выбирается по исходному DEF, полотно перекрашивается цветом владельца.
 * **Часть файлов городов — полосы кадров** (флаг машет): у Inferno 9 кадров
   по 192 px, у Fortress 7 по 160. Ширина кадра = конец первой группы
   прозрачных колонок; у большинства файлов прозрачных колонок нет — это и
