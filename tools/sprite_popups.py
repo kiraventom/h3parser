@@ -34,6 +34,7 @@ import os
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 import gm1anim
+import popup_fonts
 import hero_modes
 import popup_canvas
 import town_buildings
@@ -478,14 +479,14 @@ class Card:
         elif was is None:
             if count:
                 popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
-                                  str(count), size=12, weight="semibold",
+                                  str(count), size=12, weight="semibold", number=True,
                                   anchor="ma", stroke=1)
         elif was != count:
             popup_canvas.diff_text(draw, right, bottom, was, count, size=12,
                                    max_width=ROW_ICON - 4)
         else:
             popup_canvas.text(draw, (x + ROW_ICON // 2, y + ROW_H + 1),
-                              str(count), size=12, weight="semibold",
+                              str(count), size=12, weight="semibold", number=True,
                               anchor="ma", stroke=1)
 
     def _draw_build_slot(self, canvas, draw, xy, slot):
@@ -582,26 +583,26 @@ class Card:
         widths = []
         for kind, data in self.blocks:
             if kind == "header":
-                font = gm1anim._font(15, "semibold")
+                font = popup_fonts.font(15, "semibold")
                 words = data["title"].split()
-                title = draw.textlength(data["title"], font=font)
+                title = font.getlength(data["title"])
                 if data["effects"] and len(words) > 1:
-                    title = min(max(draw.textlength(" ".join(words[:i]), font=font),
-                                    draw.textlength(" ".join(words[i:]), font=font))
+                    title = min(max(font.getlength(" ".join(words[:i])),
+                                    font.getlength(" ".join(words[i:])))
                                 for i in range(1, len(words)))
-                subtitle = draw.textlength(data["subtitle"] or "", font=gm1anim._font(12))
+                subtitle = popup_fonts.font(12).getlength(data["subtitle"] or "")
                 effects = EFFECT_CELL * len(data["effects"])
                 widths.append(HEADER_ICON + 8 + max(title, subtitle, effects))
             elif kind in ("grid", "icons"):
                 step = ROW_CELL if kind == "grid" else REWARD_CELL
-                label = draw.textlength(data["label"] or "", font=gm1anim._font(12))
+                label = popup_fonts.font(12).getlength(data["label"] or "")
                 widths.append(max(step * len(data["items"]), label))
             elif kind == "components":
                 widths.append(len(data) * (REWARD_ICON + COMPONENT_GAP) - COMPONENT_GAP)
             elif kind == "skills":
                 widths.append(inner)
             else:
-                widths.append(draw.textlength(data["text"], font=gm1anim._font(12)))
+                widths.append(popup_fonts.font(12).getlength(data["text"]))
         self.width = math.ceil(min(inner, max(widths))) + 2 * self.x
         self.right = self.width - self.x
 
@@ -634,8 +635,8 @@ def _fit_label(draw, value, width):
     """
     size = BUILD_LABEL_SIZE
     while size > 6:
-        font = gm1anim._font(size)
-        longest = max((draw.textlength(w, font=font)
+        font = popup_fonts.font(size)
+        longest = max((font.getlength(w)
                        for w in str(value).split()), default=0)
         if longest <= width:
             break
@@ -650,20 +651,7 @@ def _wrap(draw, value, size, width, weight="regular"):
     semibold, и мерять его обычным шрифтом значит ошибиться на пару букв и
     оставить одну строку вместо двух.
     """
-    font = gm1anim._font(size, weight)
-    words = str(value).split()
-    lines = []
-    current = ""
-    for word in words:
-        probe = word if not current else current + " " + word
-        if draw.textlength(probe, font=font) <= width or not current:
-            current = probe
-        else:
-            lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return lines or [""]
+    return popup_fonts.wrap(value, size, width, weight)
 
 
 # ---------------------------------------------------------------------------

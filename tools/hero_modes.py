@@ -56,6 +56,7 @@ import os
 from PIL import Image, ImageDraw
 
 import gm1anim
+import popup_fonts
 import popup_canvas
 
 DIR = os.path.join(gm1anim.DATA_DIR, "hero_modes")
@@ -382,13 +383,6 @@ def name_ids():
     return _TABLES["names"]
 
 
-def _scratch():
-    """Пустой ImageDraw под замеры текста (кеш на процесс, 1×1 пикселя)."""
-    if "scratch" not in _TABLES:
-        _TABLES["scratch"] = ImageDraw.Draw(Image.new("L", (1, 1)))
-    return _TABLES["scratch"]
-
-
 def _entry_metrics(cw, scale=1.0, max_h=None):
     """Геометрия записи от ширины колонки: шрифты, медальон, высота ячейки.
 
@@ -406,7 +400,6 @@ def _entry_metrics(cw, scale=1.0, max_h=None):
     ужимается только медальон, а шрифты остаются крупными: текст читается
     важнее, чем лишние пиксели иконки.
     """
-    draw = _scratch()
     pad = _px(1)
     font = max(NAME_MIN, min(NAME_MAX,
                              int(round(cw * scale / NAME_CHAR_PX))))
@@ -414,8 +407,8 @@ def _entry_metrics(cw, scale=1.0, max_h=None):
     line_h = font + _px(1)
     icon_w = max(12, int(round((cw - 2 * pad) * scale)))
     icon_h = max(12, int(round(icon_w / ICON_ASPECT)))
-    cap = draw.textbbox((0, 0), "Ag", font=gm1anim._font(font))
-    word = draw.textbbox((0, 0), "Эксп.", font=gm1anim._font(word_font))
+    cap = popup_fonts.font(font).getbbox("Ag")
+    word = popup_fonts.font(word_font).getbbox("Эксп.")
     # чернила блока: две строки названия, под ними уровень; `pad` снизу —
     # чтобы последняя строка не липла к медальону следующей строки
     text_h = max(line_h + cap[3], 2 * line_h + word[3]) - cap[1]
@@ -527,13 +520,12 @@ def _draw_entry(canvas, draw, row, xy, size):
         Считаются ровно те y, по которым потом рисуются строки: `i * line_h`
         для названия и `len(lines) * line_h` для уровня.
         """
-        boxes = [draw.textbbox((0, 0), part, font=gm1anim._font(font))
+        boxes = [popup_fonts.font(font).getbbox(part)
                  for part in lines]
         top = boxes[0][1]
         bottom = (len(lines) - 1) * line_h + max(b[3] for b in boxes)
         if word:
-            bottom = max(bottom, len(lines) * line_h + draw.textbbox(
-                (0, 0), word, font=gm1anim._font(word_font))[3])
+            bottom = max(bottom, len(lines) * line_h + popup_fonts.font(word_font).getbbox(word)[3])
         return top, bottom
 
     # название — до двух строк; шрифт от базового к мелкому, пока блок
@@ -558,14 +550,12 @@ def _draw_entry(canvas, draw, row, xy, size):
     text_y = y + icon_h + pad - top
     for i, part in enumerate(lines):
         popup_canvas.text(draw,
-                          (x + (w - draw.textlength(
-                              part, font=gm1anim._font(font))) / 2.0,
+                          (x + (w - popup_fonts.font(font).getlength(part)) / 2.0,
                            text_y + i * line_h),
                           part, size=font, fill=INK, stroke=0)
     if word:
         popup_canvas.text(draw,
-                          (x + (w - draw.textlength(
-                              word, font=gm1anim._font(word_font))) / 2.0,
+                          (x + (w - popup_fonts.font(word_font).getlength(word)) / 2.0,
                            text_y + len(lines) * line_h),
                           word, size=word_font, fill=INK, stroke=0)
 
@@ -673,29 +663,16 @@ def backpack_image(hero):
 
 def _ellipsis(draw, value, size, width):
     """Обрезать строку по ширине и поставить многоточие."""
-    font = gm1anim._font(size)
+    font = popup_fonts.font(size)
     text = value
-    while text and draw.textlength(text + "…", font=font) > width:
+    while text and font.getlength(text + "…") > width:
         text = text[:-1]
     return (text.rstrip() + "…") if text else "…"
 
 
 def _wrap(draw, value, size, width):
     """Разбить строку по ширине (по словам) — как в `sprite_popups._wrap`."""
-    font = gm1anim._font(size)
-    words = str(value).split()
-    lines = []
-    current = ""
-    for word in words:
-        probe = word if not current else current + " " + word
-        if draw.textlength(probe, font=font) <= width or not current:
-            current = probe
-        else:
-            lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return lines or [""]
+    return popup_fonts.wrap(value, size, width)
 
 
 def popup_image(hero, mode):

@@ -29,6 +29,7 @@ import gm1anim                                                    # noqa: E402
 import hero_modes                                                 # noqa: E402
 import hero_window                                                # noqa: E402
 import popup_canvas                                               # noqa: E402
+import popup_fonts
 import sprite_popups                                              # noqa: E402
 import town_buildings                                            # noqa: E402
 
@@ -44,10 +45,10 @@ def check(name, ok, detail=""):
 
 
 def has_color(img, color, tol=34):
-    """Есть ли на картинке пиксель близко к `color` (шаг 2 — быстро)."""
+    """Есть ли на картинке пиксель близко к `color`."""
     px = img.convert("RGB").load()
-    for y in range(0, img.height, 2):
-        for x in range(0, img.width, 2):
+    for y in range(img.height):
+        for x in range(img.width):
             r, g, b = px[x, y][:3]
             if (abs(r - color[0]) <= tol and abs(g - color[1]) <= tol
                     and abs(b - color[2]) <= tol):
@@ -102,7 +103,56 @@ BOOSTER = {"kind": "booster", "def": "avsuniv0", "name": "университет
            "bank": {}}
 
 
+def check_fonts():
+    """Компактный искусственный FNT, без ресурсов игры."""
+    import struct
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from PIL import Image, ImageDraw
+
+    def fixture(step):
+        data = bytearray(4128)
+        data[5] = 13
+        for code in " Ёё0123456789+-%/()…".encode("cp1251"):
+            struct.pack_into("<iii", data, 32 + 12 * code, 1, 2, step - 3)
+            struct.pack_into("<I", data, 3104 + 4 * code, len(data) - 4128)
+            data.extend(bytes(26) if code == 32 else bytes([255, 1]) * 13)
+        return data
+
+    with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, H3_FONT_DIR=directory, H3_FONT_LANG="ru"):
+        root = Path(directory)
+        (root / "smalfont.fnt").write_bytes(fixture(4))
+        (root / "TIMES08R.FNT").write_bytes(fixture(5))
+        (root / "BIGFONT.FNT").write_bytes(b"bad")
+        popup_fonts.font.cache_clear()
+        try:
+            face = popup_fonts.font(13)
+            sample = "Ёё 0123456789 +15% -3 / (7)"
+            check("FNT: кириллица, знаки и отступы",
+                  face.getlength(sample) == 4 * len(sample))
+            check("FNT: количество отряда берётся из TIMES08R",
+                  popup_fonts.font(13, number=True).getlength("12") == 10)
+            check("FNT: битый файл и символ вне CP1251",
+                  popup_fonts.font(15) is gm1anim._font(15)
+                  and face.getlength("→") == gm1anim._font(13).getlength("→"))
+            image = Image.new("L", (40, 30))
+            draw = ImageDraw.Draw(image)
+            popup_canvas.text(draw, (20, 20), "Ёё", fill=255, anchor="rb", stroke=0)
+            check("FNT: правый нижний якорь и границы рисунка",
+                  image.getbbox() == (13, 7, 18, 20)
+                  and face.getbbox("Ёё") == (1, 0, 6, 13))
+            check("FNT: перенос и многоточие по фактической ширине",
+                  sprite_popups._wrap(draw, "Ёё Ёё", 13, 16) == ["Ёё", "Ёё"]
+                  and hero_modes._wrap(draw, "ЁёЁёЁё", 13, 16) == ["ЁёЁё", "Ёё"]
+                  and hero_modes._ellipsis(draw, "ЁёЁёЁё", 13, 16) == "ЁёЁ…")
+        finally:
+            popup_fonts.font.cache_clear()
+
+
 def main():
+    check_fonts()
     # --- 1. подложка ------------------------------------------------------
     bg = popup_canvas.background(300, 200)
     check("подложка: 9-slice даёт картинку нужного размера",
@@ -265,7 +315,7 @@ def main():
                   "subtitle": None, "flag": None})
     right = card.x + sprite_popups.HEADER_ICON + 8
     avail = card.right - right
-    widths = [scratch.textlength(part, font=gm1anim._font(size, "semibold"))
+    widths = [popup_fonts.font(size, "semibold").getlength(part)
               for part in lines]
     check("заголовок: переносится без уменьшения шрифта",
           all(w <= avail for w in widths) and size == 15 and len(lines) > 1,
@@ -275,8 +325,7 @@ def main():
     lines2, size2, _ = card._header_layout(
         scratch, {"title": sprite_popups.artifact_title(ARTIFACT),
                   "subtitle": None, "flag": flag})
-    widths2 = [scratch.textlength(part,
-                                 font=gm1anim._font(size2, "semibold"))
+    widths2 = [popup_fonts.font(size2, "semibold").getlength(part)
                for part in lines2]
     check("заголовок: флаг владельца отнимает место у текста",
           max(widths2) <= avail - (flag.width + 8),

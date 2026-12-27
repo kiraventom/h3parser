@@ -416,7 +416,7 @@ def hero_window(hero, spells_total=None, prev=None):
                        size=13, max_width=ARMY_STEP - 16)
         elif count:
             _text(draw, (left + ARMY_STEP - 8, ARMY_COUNT_Y), str(count),
-                  size=13, weight="semibold", anchor="rb")
+                  size=13, weight="semibold", anchor="rb", number=True)
     # погибшие отряды: спрайт полупрозрачный и «старое → 0» красным
     died = [(old.get("creature"), old.get("count") or 0) for old in pool]
     for offset, (cid, cnt) in enumerate(died[:ARMY_COUNT - len(stacks)]):
