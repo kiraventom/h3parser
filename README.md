@@ -73,6 +73,35 @@ python3 tools/gm1gui.py examples/saves/old
 ./run.sh analyze examples/saves/old -o out/my-game
 ```
 
+## Язык интерфейса и отчёта
+
+У плеера, кадров, отчётов и команд разбора сейва есть параметр `--lang ru`
+или `--lang en`. Для запуска двойным кликом можно задать переменную
+`H3PARSER_LANG`. Параметр команды имеет приоритет. Без обоих параметров
+сохраняются прежние подписи, в том числе английские названия в русских карточках.
+
+```bash
+python3 tools/gm1gui.py examples/saves/new --lang ru
+python3 tools/gm1anim.py examples/saves/new --lang en --frames out/frames
+python3 tools/gm1map.py examples/saves/new/111.GM1 --lang en --summary
+python3 tools/gm1parse.py examples/saves/new/111.GM1 --lang ru --heroes
+python3 -m h3parser.cli analyze examples/saves/new -o out/report --lang en
+```
+
+Перевод применяется при выводе. Названия из сейва переводятся по точному
+совпадению со словарём. Произвольный текст карты и неизвестные имена
+остаются исходными. JSON и CSV сохраняют формат и значения при смене языка.
+
+В `data/ui_en.json` лежат переводы подписей плеера и эффектов артефактов.
+Словарь игровых названий `data/translations.json` уже входит в проект.
+Для его пересборки нужны две установки HotA одной версии с английскими
+и русскими `Data/HotA_lng.lod` и `HotA.dat`.
+
+```bash
+python3 tools/gen_translations.py /path/to/English /path/to/Russian
+python3 -m unittest tools.test_localization h3parser.test_report_locale
+```
+
 ## Тесты
 
 ```bash

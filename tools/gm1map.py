@@ -34,8 +34,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gm1parse import (gunzip_save, find_def_table, TILE_STATE_TRANS,
-                      parse_header as parse_header_basic, TOWN_DEF_RX)  # noqa: E402
+                      parse_header as parse_header_basic)  # noqa: E402
 import gm1props                                                 # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from h3parser.i18n import add_language, select_language, tr  # noqa: E402
+from h3parser._diagnostics import section_label, terrain_label, ui  # noqa: E402
 
 __version__ = "2.0"
 
@@ -883,30 +887,35 @@ def tile_objects(res):
 # 4. Печать
 # ---------------------------------------------------------------------------
 def print_sections(res):
-    print("# %s: %d байт после распаковки, карта — %d клеток"
+    print(ui("# %s: %d байт после распаковки, карта — %d клеток",
+             "# %s: %d uncompressed bytes, %d map tiles")
           % (os.path.basename(res["file"]), res["raw_size"], res["cells"]))
-    print("%-10s %10s %10s  %-26s %-8s %s" % ("offset", "end", "size", "секция",
-                                              "уверен.", "назначение"))
+    print("%-10s %10s %10s  %-26s %-8s %s" % ("offset", "end", "size", ui("секция", "section"),
+                                              ui("уверен.", "conf."), ui("назначение", "purpose")))
     total = 0
     for s in res["sections"]:
         total += s["size"]
         print("%#010x %#10x %10d  %-26s %-8s %s"
               % (s["offset"], s["offset"] + s["size"], s["size"], s["name"],
-                 s["confidence"], s["purpose"]))
-    print("# сумма секций: %d = размер файла %d: %s"
-          % (total, res["raw_size"], "OK" if total == res["raw_size"] else "РАСХОЖДЕНИЕ"))
+                 s["confidence"], section_label(s)))
+    print(ui("# сумма секций: %d = размер файла %d: %s", "# section total: %d = file size %d: %s")
+          % (total, res["raw_size"], "OK" if total == res["raw_size"] else ui("РАСХОЖДЕНИЕ",
+                                                                              "MISMATCH")))
     low = sum(s["size"] for s in res["sections"] if s["confidence"] == "low")
     resid = sum(s.get("residual", 0) for s in res["sections"])
-    print("# доля секций с низкой уверенностью: %.2f %% (%d байт)"
+    print(ui("# доля секций с низкой уверенностью: %.2f %% (%d байт)",
+             "# low-confidence sections: %.2f %% (%d bytes)")
           % (100.0 * low / res["raw_size"], low))
-    print("# не идентифицировано по полям: %.3f %% (%d байт)"
+    print(ui("# не идентифицировано по полям: %.3f %% (%d байт)",
+             "# unidentified fields: %.3f %% (%d bytes)")
           % (100.0 * resid / res["raw_size"], resid))
 
 
 def print_props(res):
     """Сводка по object_properties: таблицы, счётчики, примеры записей."""
     op = res["object_properties"]
-    print("# object_properties %#x..%#x (%d байт) — 13 таблиц"
+    print(ui("# object_properties %#x..%#x (%d байт) — 13 таблиц",
+             "# object_properties %#x..%#x (%d bytes) — 13 tables")
           % (op["offset"], op["offset"] + op["size"], op["size"]))
     for key, title in (("events", "events/Pandora"), ("treasures", "treasures"),
                        ("monsters", "monsters"), ("seers_huts", "seers_huts"),
@@ -916,28 +925,34 @@ def print_props(res):
                        ("mines", "mines"), ("dwellings", "dwellings"),
                        ("garrisons", "garrisons"), ("boats", "boats")):
         t = op[key]
-        print("  %-14s offset %#08x  count %-5d  ширина счётчика %d"
+        print(ui("  %-14s offset %#08x  count %-5d  ширина счётчика %d",
+                 "  %-14s offset %#08x  count %-5d  counter width %d")
               % (title, t["offset"], t["count"], t["count_width"]))
     ob = op["obelisks"]
-    print("  %-14s offset %#08x  count %-5d  + 48 байт Obelisk[]"
+    print(ui("  %-14s offset %#08x  count %-5d  + 48 байт Obelisk[]",
+             "  %-14s offset %#08x  count %-5d  + 48 bytes Obelisk[]")
           % ("obelisks", ob["offset"], ob["count"]))
     sh = op["seers_huts"]["entries"]
     if sh:
         e = sh[0]
-        print("  хижина провидца: миссий %d, типы %s, награда type=%d"
+        print(ui("  хижина провидца: миссий %d, типы %s, награда type=%d",
+                 "  seer's hut: %d quests, types %s, reward type=%d")
               % (e["quest_count"], [q["type_name"] for q in e["quests"]],
                  e["reward"]["type"]))
         q = e["quests"][0]
-        print("    миссия: %s, дедлайн %d, строки %d/%d/%d символов"
+        print(ui("    миссия: %s, дедлайн %d, строки %d/%d/%d символов",
+                 "    quest: %s, deadline %d, strings %d/%d/%d characters")
               % (q["type_name"], q["deadline"], len(q["proposal"]),
                  len(q["progress"]), len(q["completion"])))
     if op["mines"]["entries"]:
         m = op["mines"]["entries"][0]
-        print("  первая шахта: owner=%d type=%d coords=(%d,%d,%d)"
+        print(ui("  первая шахта: owner=%d type=%d coords=(%d,%d,%d)",
+                 "  first mine: owner=%d type=%d coords=(%d,%d,%d)")
               % (m["owner"], m["type"], m["x"], m["y"], m["z"]))
     if op["dwellings"]["entries"]:
         d = op["dwellings"]["entries"][0]
-        print("  первое жилище: class=%d subclass=%d существа=%s запасы=%s (%d,%d)"
+        print(ui("  первое жилище: class=%d subclass=%d существа=%s запасы=%s (%d,%d)",
+                 "  first dwelling: class=%d subclass=%d creatures=%s stock=%s (%d,%d)")
               % (d["object_class"], d["object_subclass"], d["creature_types"],
                  d["creature_counts"], d["x"], d["y"]))
 
@@ -945,66 +960,74 @@ def print_props(res):
 def print_settings(res):
     """Сводка по map_settings."""
     ms = res["map_settings"]
-    print("# map_settings %#x..%#x (%d байт)"
+    print(ui("# map_settings %#x..%#x (%d байт)", "# map_settings %#x..%#x (%d bytes)")
           % (ms["offset"], ms["offset"] + ms["size"], ms["size"]))
-    raw = res["raw"]
-    name = raw[ms["offset"]:ms["offset"] + 0x200]
-    print("  версия карты        %#x (HotA), HotA-поля %s"
+    print(ui("  версия карты        %#x (HotA), HotA-поля %s",
+             "  map version         %#x (HotA), HotA fields %s")
           % (ms["version"], ms["hota"]))
-    print("  размер              %d x %d, два уровня: %s"
+    print(ui("  размер              %d x %d, два уровня: %s",
+             "  size                %d x %d, two levels: %s")
           % (ms["map_size"], ms["map_size"], ms["two_levels"]))
-    print("  имя карты           %r" % ms["name"])
-    print("  описание            %r" % (ms["description"][:80] + "…"
+    print(ui("  имя карты           %r", "  map name            %r") % ms["name"])
+    print(ui("  описание            %r", "  description         %r") % (ms["description"][:80] + "…"
                                        if len(ms["description"]) > 80
                                        else ms["description"]))
-    print("  сложность/лимит     %d / %d" % (ms["difficulty"], ms["max_hero_level"]))
-    print("  игроки              %s"
+    print(ui("  сложность/лимит     %d / %d", "  difficulty/limit    %d / %d") % (ms["difficulty"], ms["max_hero_level"]))
+    print(ui("  игроки              %s", "  players             %s")
           % ", ".join("%d:%s%s" % (s["index"],
                                    "H" if s["can_be_human"] else "",
                                    "C" if s["can_be_computer"] else "")
                       for s in ms["player_specs"]))
-    print("  победа/поражение    type %#x / %#x"
+    print(ui("  победа/поражение    type %#x / %#x", "  victory/loss        type %#x / %#x")
           % (ms["victory"]["type"], ms["loss"]["type"]))
-    print("  команд              %d, доступных героев %d"
+    print(ui("  команд              %d, доступных героев %d",
+             "  teams               %d, available heroes %d")
           % (ms["num_teams"], len(ms["allowed_heroes"])))
     ss = ms["starting_info"]
-    print("  .h3m-файл           %r в %r (difficulty %d, %d байт)"
+    print(ui("  .h3m-файл           %r в %r (difficulty %d, %d байт)",
+             "  .h3m file           %r in %r (difficulty %d, %d bytes)")
           % (ss["map_filename"], ss["maps_directory"], ss["game_difficulty"], ss["size"]))
-    print("  кампания            %s" % ("есть" if ms["header_tail"]["has_campaign"] else "нет"))
-    print("  путь сохранения     %r, seed %#x"
+    print(ui("  кампания            %s", "  campaign            %s") % (ui("есть", "yes") if ms["header_tail"]["has_campaign"] else ui("нет",
+                                                                                                        "no")))
+    print(ui("  путь сохранения     %r, seed %#x", "  save path           %r, seed %#x")
           % (ms["header_tail"]["save_path"], ms["header_tail"]["random_seed"]))
-    print("  флаги карты         %d байт: %d не разобрано (из них маркеры ff 10/a6/a6) "
-          "+ %d флагов артефактов"
+    print(ui("  флаги карты         %d байт: %d не разобрано (из них маркеры ff 10/a6/a6) "
+          "+ %d флагов артефактов",
+             "  map flags           %d bytes: %d unknown (including markers ff 10/a6/a6) + %d artifact flags")
           % (ms["flags_block_size"], ms["flags_head_size"],
              len(ms["placed_artifacts"])))
-    print("  текущая сплетня     %d байт: %r"
+    print(ui("  текущая сплетня     %d байт: %r", "  current rumor       %d bytes: %r")
           % (len(ms["current_rumor"]), ms["current_rumor"][:60]))
     if ms.get("black_market_count") is not None:
-        print("  хвост (%s)     запрещено артефактов %d, резерв %d, "
-              "чёрных рынков %d"
+        print(ui("  хвост (%s)     запрещено артефактов %d, резерв %d, "
+              "чёрных рынков %d",
+                 "  tail (%s)     banned artifacts %d, reserved %d, black markets %d")
               % (ms.get("tail_model"),
                  sum(bin(b).count("1") for b in ms["banned_artifacts"]),
                  len(ms["reserved_zeros"]), ms["black_market_count"]))
     elif ms.get("tail_1704") is not None:
-        print("  хвост (%s)     %d байт (не разобрано), рынков артефактов %d"
+        print(ui("  хвост (%s)     %d байт (не разобрано), рынков артефактов %d",
+                 "  tail (%s)     %d bytes (unknown), artifact markets %d")
               % (ms.get("tail_model"), len(ms["tail_1704"]),
                  ms["artifact_markets_count"]))
     else:
-        print("  хвост               %d байт, модель %s (байты в map_tail)"
-              % (ms["tail_size"], ms.get("tail_model") or "не опознана"))
+        print(ui("  хвост               %d байт, модель %s (байты в map_tail)",
+                 "  tail                %d bytes, model %s (bytes in map_tail)")
+              % (ms["tail_size"], ms.get("tail_model") or ui("не опознана", "unknown")))
 
 
 def print_players(res):
     """Сводка по игрокам: цвет, герои, города, ресурсы."""
     pl = res["players"]
-    print("# players %#x..%#x (%d × %d байт)"
+    print(ui("# players %#x..%#x (%d × %d байт)", "# players %#x..%#x (%d × %d bytes)")
           % (pl["offset"], pl["offset"] + pl["count"] * pl["size"],
              pl["count"], pl["size"]))
     for p in pl["list"]:
         if not (p["num_heroes"] or p["num_towns"] or any(p["resources"])):
             continue
-        print("  игрок %d: героев %d %s, городов %d %s, дней без города %d, "
-              "ресурсы %s"
+        print(ui("  игрок %d: героев %d %s, городов %d %s, дней без города %d, "
+              "ресурсы %s",
+                 "  player %d: heroes %d %s, towns %d %s, days without a town %d, resources %s")
               % (p["index"], p["num_heroes"],
                  [h for h in p["heroes"] if h != 0xFF],
                  p["num_towns"], p["towns"], p["days_left"], p["resources"]))
@@ -1013,57 +1036,63 @@ def print_players(res):
 def print_tail(res):
     """Сводка по хвосту HotA."""
     t = res["tail"]
-    print("# хвост HotA %#x..%#x (%d байт)"
+    print(ui("# хвост HotA %#x..%#x (%d байт)", "# HotA tail %#x..%#x (%d bytes)")
           % (t["offset"], t["offset"] + t["size"], t["size"]))
     p = t["portals"]
     used = [(v["index"], v["count"]) for v in p["vectors"] if v["count"]]
-    print("  порталы             каналов %d, фракций %d, векторов 40, "
-          "непустых %d %s" % (p["monolith_channels"], p["faction_count"],
+    print(ui("  порталы             каналов %d, фракций %d, векторов 40, "
+          "непустых %d %s",
+             "  portals             channels %d, factions %d, vectors 40, nonempty %d %s") % (p["monolith_channels"], p["faction_count"],
                               len(used), used[:8]))
     u = t["universities"]
-    print("  университеты        %d" % u["count"])
+    print(ui("  университеты        %d", "  universities        %d") % u["count"])
     b = t["creature_banks"]
     filled = sum(1 for e in b["entries"] if e["guards"]["stacks"])
-    print("  банки существ       %d записей (с охраной %d)" % (b["count"], filled))
+    print(ui("  банки существ       %d записей (с охраной %d)",
+             "  creature banks      %d entries (%d guarded)") % (b["count"], filled))
     st = t["state"]
     ev = st["replay_events"]
-    print("  журнал хода         событий %d (%s)"
+    print(ui("  журнал хода         событий %d (%s)", "  turn log            %d events (%s)")
           % (ev["count"], ", ".join("%s=%d" % kv for kv in sorted(ev["tags"].items()))))
     print("  coords/pandora/monsters/resources  %d/%d/%d/%d"
           % (st["coords"]["count"], st["pandora"]["count"],
              st["monsters"]["count"], st["resources"]["count"]))
-    print("  блоки игроков       %d x %s байт, финальный блок %d байт"
+    print(ui("  блоки игроков       %d x %s байт, финальный блок %d байт",
+             "  player blocks       %d x %s bytes, final block %d bytes")
           % (len(st["players"]), st["players"][0]["size"], st["final_block"]["size"]))
-    print("  трейлер HD+         %d байт ('HD3', u32=%s)"
+    print(ui("  трейлер HD+         %d байт ('HD3', u32=%s)",
+             "  HD+ trailer         %d bytes ('HD3', u32=%s)")
           % (t["hd_trailer"]["size"], t["hd_trailer"]["payload_u32"]))
 
 
 def print_summary(res):
     hdr = res["header"]
-    print("файл:      %s" % res["file"])
-    print("распакован:%d байт" % res["raw_size"])
-    print("версия:    %s.%s  карта: %s, %dx%d"
+    print(ui("файл:      %s", "file:      %s") % res["file"])
+    print(ui("распакован:%d байт", "unpacked:  %d bytes") % res["raw_size"])
+    print(ui("версия:    %s.%s  карта: %s, %dx%d", "version:   %s.%s  map: %s, %dx%d")
           % (hdr.get("version_major"), hdr.get("version_minor"),
              hdr.get("map"), res["map_size"], res["map_size"]))
-    print("дата:      день %d неделя %d месяц %d (номер хода %d)"
+    print(ui("дата:      день %d неделя %d месяц %d (номер хода %d)",
+             "date:      day %d week %d month %d (turn %d)")
           % (res["turn"]["day"], res["turn"]["week"], res["turn"]["month"],
              res["turn"]["number"]))
-    print("секции:    %d (%d байт, покрытие 100 %%)"
+    print(ui("секции:    %d (%d байт, покрытие 100 %%)", "sections:  %d (%d bytes, coverage 100 %%)")
           % (len(res["sections"]), res["raw_size"]))
-    print("террейн:   %d клеток из секции tiles (offset %#x), значения %s"
+    print(ui("террейн:   %d клеток из секции tiles (offset %#x), значения %s",
+             "terrain:   %d tiles from tiles section (offset %#x), values %s")
           % (len(res["terrain"]), res["tiles"]["offset"],
              sorted(set(res["terrain"]))))
     hist = {}
     for t in res["terrain"]:
         hist[t] = hist.get(t, 0) + 1
-    print("           " + ", ".join("%s=%d" % (TERRAIN_NAMES.get(k, k), v)
+    print("           " + ", ".join("%s=%d" % (terrain_label(TERRAIN_NAMES.get(k, k)), v)
                                     for k, v in sorted(hist.items())))
-    print("шаблоны:   %d" % res["templates"]["count"])
-    print("объекты:   %d" % res["objects"]["count"])
-    print("города:    %d" % res["towns"]["count"])
-    print("герои:     %d слотов%s" % (res["heroes"]["count"],
+    print(ui("шаблоны:   %d", "templates: %d") % res["templates"]["count"])
+    print(ui("объекты:   %d", "objects:   %d") % res["objects"]["count"])
+    print(ui("города:    %d", "towns:     %d") % res["towns"]["count"])
+    print(ui("герои:     %d слотов%s", "heroes:    %d slots%s") % (res["heroes"]["count"],
           "" if res["heroes"]["size"] is None
-          else " по %d байт" % res["heroes"]["size"]))
+          else ui(" по %d байт", " of %d bytes each") % res["heroes"]["size"]))
 
 
 def print_terrain(res, names=False):
@@ -1072,7 +1101,7 @@ def print_terrain(res, names=False):
     for y in range(w):
         row = grid[y * w:(y + 1) * w]
         if names:
-            print(" ".join(TERRAIN_NAMES.get(v, str(v))[:3] for v in row))
+            print(" ".join(terrain_label(TERRAIN_NAMES.get(v, str(v)))[:3] for v in row))
         else:
             print(" ".join("%2d" % v for v in row))
 
@@ -1129,8 +1158,8 @@ def diff_saves(pa, pb):
     def line(txt=""):
         out.append(txt)
 
-    line("A: %s (ход %d)" % (os.path.basename(a["file"]), a["turn"]["number"]))
-    line("B: %s (ход %d)" % (os.path.basename(b["file"]), b["turn"]["number"]))
+    line(ui("A: %s (ход %d)", "A: %s (turn %d)") % (os.path.basename(a["file"]), a["turn"]["number"]))
+    line(ui("B: %s (ход %d)", "B: %s (turn %d)") % (os.path.basename(b["file"]), b["turn"]["number"]))
     line()
 
     # заголовок
@@ -1140,7 +1169,8 @@ def diff_saves(pa, pb):
         if ha.get(key) != hb.get(key):
             line("  %s: %r -> %r" % (key, ha.get(key), hb.get(key)))
     if ha.get("description") != hb.get("description"):
-        line("  description: изменилось (%d -> %d символов)"
+        line(ui("  description: изменилось (%d -> %d символов)",
+                "  description: changed (%d -> %d characters)")
              % (len(ha.get("description") or ""), len(hb.get("description") or "")))
 
     # шаблоны
@@ -1149,9 +1179,9 @@ def diff_saves(pa, pb):
     only_a = [n for n in na if n.lower() not in {x.lower() for x in nb}]
     only_b = [n for n in nb if n.lower() not in {x.lower() for x in na}]
     if only_a:
-        line("  исчезли: %s" % ", ".join(sorted(set(only_a))[:12]))
+        line(ui("  исчезли: %s", "  removed: %s") % ", ".join(sorted(set(only_a))[:12]))
     if only_b:
-        line("  появились: %s" % ", ".join(sorted(set(only_b))[:12]))
+        line(ui("  появились: %s", "  added: %s") % ", ".join(sorted(set(only_b))[:12]))
 
     # объекты
     oa, ob = a["objects"]["list"], b["objects"]["list"]
@@ -1167,40 +1197,44 @@ def diff_saves(pa, pb):
             if (x["x"], x["y"], x["z"]) != (y["x"], y["y"], y["z"]):
                 moved += 1
                 if moved <= 8:
-                    line("  объект #%d: (%d,%d,%d) -> (%d,%d,%d)"
+                    line(ui("  объект #%d: (%d,%d,%d) -> (%d,%d,%d)",
+                            "  object #%d: (%d,%d,%d) -> (%d,%d,%d)")
                          % (i, x["x"], x["y"], x["z"], y["x"], y["y"], y["z"]))
             da, db = tnames_a[x["def"]], tnames_b[y["def"]]
             if da != db:
                 changed += 1
                 if changed <= 40:
-                    line("  объект #%d %s: def '%s' -> '%s'"
+                    line(ui("  объект #%d %s: def '%s' -> '%s'", "  object #%d %s: def '%s' -> '%s'")
                          % (i, (x["x"], x["y"]), da, db))
-    line("  сдвинулось: %d, сменило деф: %d" % (moved, changed))
+    line(ui("  сдвинулось: %d, сменило деф: %d", "  moved: %d, changed def: %d") % (moved, changed))
 
     # террейн (должен быть неизменен)
     ta, tb = a["terrain"], b["terrain"]
     if len(ta) == len(tb):
         diff = [(i, ta[i], tb[i]) for i in range(len(ta)) if ta[i] != tb[i]]
-        line("== terrain: %d клеток, расхождений %d%s"
+        line(ui("== terrain: %d клеток, расхождений %d%s", "== terrain: %d tiles, differences %d%s")
              % (len(ta), len(diff),
-                "" if not diff else " (ВНИМАНИЕ: карта не должна меняться)"))
+                "" if not diff else ui(" (ВНИМАНИЕ: карта не должна меняться)",
+                                       " (WARNING: map should stay unchanged)")))
         for i, x, y in diff[:8]:
-            line("  клетка (%d,%d): %s -> %s"
+            line(ui("  клетка (%d,%d): %s -> %s", "  tile (%d,%d): %s -> %s")
                  % (i % a["map_size"], i // a["map_size"],
-                    TERRAIN_NAMES.get(x, x), TERRAIN_NAMES.get(y, y)))
+                    terrain_label(TERRAIN_NAMES.get(x, x)), terrain_label(TERRAIN_NAMES.get(y, y))))
     else:
-        line("== terrain: разные размеры карты (%d vs %d)" % (len(ta), len(tb)))
+        line(ui("== terrain: разные размеры карты (%d vs %d)",
+                "== terrain: different map sizes (%d vs %d)") % (len(ta), len(tb)))
 
     # города
     line("== towns: %d -> %d" % (a["towns"]["count"], b["towns"]["count"]))
     for x, y in zip(a["towns"]["list"], b["towns"]["list"]):
         if (x["name"], x["owner"], x["type"], x["x"], x["y"]) != \
            (y["name"], y["owner"], y["type"], y["x"], y["y"]):
-            line("  '%s' (%d,%d): owner %d->%d, type %d->%d, имя '%s'->'%s'"
+            line(ui("  '%s' (%d,%d): owner %d->%d, type %d->%d, имя '%s'->'%s'",
+                    "  '%s' (%d,%d): owner %d->%d, type %d->%d, name '%s'->'%s'")
                  % (x["name"], x["x"], x["y"], x["owner"], y["owner"],
                     x["type"], y["type"], x["name"], y["name"]))
         if x.get("buildings_count") != y.get("buildings_count"):
-            line("  '%s' (%d,%d): зданий %d->%d"
+            line(ui("  '%s' (%d,%d): зданий %d->%d", "  '%s' (%d,%d): buildings %d->%d")
                  % (x["name"], x["x"], x["y"],
                     x.get("buildings_count", 0), y.get("buildings_count", 0)))
 
@@ -1212,19 +1246,21 @@ def diff_saves(pa, pb):
         ra = [struct.unpack_from("<i", a["raw"], pa_off + 98 + 4 * k)[0] for k in range(7)]
         rb = [struct.unpack_from("<i", b["raw"], pb_off + 98 + 4 * k)[0] for k in range(7)]
         if ra != rb:
-            line("  игрок %d ресурсы %s -> %s" % (i, ra, rb))
+            line(ui("  игрок %d ресурсы %s -> %s", "  player %d resources %s -> %s") % (i, ra, rb))
 
     # маска (смещение может съехать: записи переменной длины до тумана)
     fa, fb = a["fog"]["state"], b["fog"]["state"]
     if len(fa) == len(fb):
         same = sum(1 for i in range(len(fa)) if fa[i] == fb[i])
-        line("== fog_of_war: %#x -> %#x, совпадает %d из %d клеток (%.1f %%)"
+        line(ui("== fog_of_war: %#x -> %#x, совпадает %d из %d клеток (%.1f %%)",
+                "== fog_of_war: %#x -> %#x, %d of %d tiles match (%.1f %%)")
              % (a["fog"]["offset"], b["fog"]["offset"], same, len(fa),
                 100.0 * same / len(fa)))
     else:
-        line("== fog_of_war: разные размеры (%d vs %d)" % (len(fa), len(fb)))
+        line(ui("== fog_of_war: разные размеры (%d vs %d)",
+                "== fog_of_war: different sizes (%d vs %d)") % (len(fa), len(fb)))
 
-    line("== дата: ход %d -> %d" % (a["turn"]["number"], b["turn"]["number"]))
+    line(ui("== дата: ход %d -> %d", "== date: turn %d -> %d") % (a["turn"]["number"], b["turn"]["number"]))
     return "\n".join(out)
 
 
@@ -1232,23 +1268,32 @@ def diff_saves(pa, pb):
 # 6. CLI
 # ---------------------------------------------------------------------------
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Карта байтов и террейн сейва .GM1/.GM2")
+    select_language(argv)
+    ap = argparse.ArgumentParser(description=ui("Карта байтов и террейн сейва .GM1/.GM2",
+                                                "Byte layout and terrain of a .GM1/.GM2 save"))
+    add_language(ap)
     ap.add_argument("save")
-    ap.add_argument("--sections", action="store_true", help="карта секций")
-    ap.add_argument("--summary", action="store_true", help="краткая сводка")
-    ap.add_argument("--terrain", action="store_true", help="террейн числами")
-    ap.add_argument("--terrain-names", action="store_true", help="террейн именами")
-    ap.add_argument("--terrain-json", metavar="FILE", help="террейн с трассировкой в JSON")
-    ap.add_argument("--terrain-png", metavar="FILE", help="PNG-карта террейна из файла")
+    ap.add_argument("--sections", action="store_true", help=ui("карта секций", "section layout"))
+    ap.add_argument("--summary", action="store_true", help=ui("краткая сводка", "short summary"))
+    ap.add_argument("--terrain", action="store_true", help=ui("террейн числами", "terrain codes"))
+    ap.add_argument("--terrain-names", action="store_true", help=ui("террейн именами",
+                                                                    "terrain names"))
+    ap.add_argument("--terrain-json", metavar="FILE", help=ui("террейн с трассировкой в JSON",
+                                                              "write terrain with offsets to JSON"))
+    ap.add_argument("--terrain-png", metavar="FILE", help=ui("PNG-карта террейна из файла",
+                                                             "write a terrain map to PNG"))
     ap.add_argument("--props", action="store_true",
-                    help="таблицы свойств объектов")
-    ap.add_argument("--settings", action="store_true", help="настройки карты")
-    ap.add_argument("--tail", action="store_true", help="хвост HotA (порталы/банки/журнал)")
-    ap.add_argument("--heroes", action="store_true", help="все слоты героев")
+                    help=ui("таблицы свойств объектов", "object property tables"))
+    ap.add_argument("--settings", action="store_true", help=ui("настройки карты", "map settings"))
+    ap.add_argument("--tail", action="store_true", help=ui("хвост HotA (порталы/банки/журнал)",
+                                                           "HotA tail (portals/banks/turn log)"))
+    ap.add_argument("--heroes", action="store_true", help=ui("все слоты героев", "all hero slots"))
     ap.add_argument("--players", action="store_true",
-                    help="игроки: герои, города, ресурсы")
-    ap.add_argument("--json", metavar="FILE", help="полный разбор в JSON")
-    ap.add_argument("--diff", metavar="OTHER", help="различия с другим сейвом")
+                    help=ui("игроки: герои, города, ресурсы", "players: heroes, towns, resources"))
+    ap.add_argument("--json", metavar="FILE", help=ui("полный разбор в JSON",
+                                                      "write full parse results to JSON"))
+    ap.add_argument("--diff", metavar="OTHER", help=ui("различия с другим сейвом",
+                                                       "compare with another save"))
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
 
@@ -1275,7 +1320,7 @@ def main(argv=None):
             if h["on_map"] or h["name"]:
                 print("  %3d  %-14s owner=%-3d (%3d,%3d) L%-2d exp=%-8d "
                       "move=%d/%d mana=%-3d A/D/P/K=%s army=%s"
-                      % (h["slot"], h["name"], h["owner"], h["x"], h["y"],
+                      % (h["slot"], tr(h["name"]), h["owner"], h["x"], h["y"],
                          h["level"], h["experience"], h["move_points"],
                          h["move_points_max"], h["spell_points"],
                          "/".join(str(v) for v in h["primary_skills"]),
@@ -1286,9 +1331,9 @@ def main(argv=None):
     if args.terrain_names:
         print_terrain(res, names=True)
     if args.terrain_json:
-        print("террейн с трассировкой: %s" % terrain_json(res, args.terrain_json))
+        print(ui("террейн с трассировкой: %s", "terrain with offsets: %s") % terrain_json(res, args.terrain_json))
     if args.terrain_png:
-        print("карта террейна: %s" % terrain_png(res, args.terrain_png))
+        print(ui("карта террейна: %s", "terrain map: %s") % terrain_png(res, args.terrain_png))
     if args.json:
         doc = dict(res)
         doc.pop("raw", None)
@@ -1299,7 +1344,7 @@ def main(argv=None):
                       "info": res["fog"]["info"]}
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
-        print("разбор: %s" % args.json)
+        print(ui("разбор: %s", "parse results: %s") % args.json)
     return 0
 
 

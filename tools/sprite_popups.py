@@ -36,6 +36,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 import gm1anim
 import hero_modes
 import popup_canvas
+from h3parser.i18n import language, tr
 import town_buildings
 
 WIDTH = 360                       # ширина попапа (рамка + поля)
@@ -89,49 +90,51 @@ SELF_NAMED_OBJECTS = {"avsuniv0", "avxtrek0", "avsutop0", "avsutopw", "avxtwngt"
 
 def owner_name(owner):
     """Имя владельца по номеру цвета: «красный», «нейтральный», …"""
-    return gm1anim.PLAYER_NAMES.get(owner, "нейтральный")
+    return tr(gm1anim.PLAYER_NAMES.get(owner, tr("нейтральный")))
 
 
 def mine_title(mine):
-    return "шахта: %s" % (mine.get("resource") or "?")
+    return tr("шахта: %s") % (tr(mine.get("resource")) or "?")
 
 
 def owner_line(owner):
-    return "владелец: %s" % owner_name(owner)
+    return tr("владелец: %s") % owner_name(owner)
 
 
 def dwelling_title(dwelling):
-    name = dwelling.get("creature_name")
+    name = tr(dwelling.get("creature_name"))
     level = dwelling.get("creature_level")
     if name and level:
-        return "жилище: %s (уровень %d)" % (name, level)
+        return tr("жилище: %s (уровень %d)") % (name, level)
     if name:
-        return "жилище: %s" % name
-    return "жилище"
+        return tr("жилище: %s") % name
+    return tr("жилище")
 
 
 def monster_title(monster):
-    return "монстр: %s" % monster.get("name")
+    return tr("монстр: %s") % tr(monster.get("name"))
 
 
 def artifact_title(artifact):
-    return "артефакт: %s" % artifact.get("name")
+    return tr("артефакт: %s") % tr(artifact.get("name"))
 
 
 def town_title(town):
     """Заголовок города: имя и фракция (как в текстовой подсказке)."""
     name = (town.get("name") or "").strip()
     faction = town.get("faction") or gm1anim.town_faction(town.get("type"))
+    name, faction = tr(name), tr(faction)
     if name and faction:
         return "%s (%s)" % (name, faction)
-    return name or faction or "город"
+    return name or faction or tr("город")
 
 
 def object_title(obj):
     """Заголовок важного объекта: вид, имя и уровень (как в тексте)."""
-    kind = OBJECT_KIND_WORDS.get(obj.get("kind"), "объект")
+    kind = tr(OBJECT_KIND_WORDS.get(obj.get("kind"), tr("объект")))
     name = (obj.get("name") or obj.get("bank_type") or obj.get("name_en")
             or obj.get("def") or "?")
+    name = (obj.get("name_en") if language() == "en" else None) or tr(name)
     if obj.get("kind") == "portal" or obj.get("def") in SELF_NAMED_OBJECTS:
         return name
     return "%s: %s" % (kind, name)
@@ -343,7 +346,7 @@ class Card:
                 if icon is not None:
                     canvas.paste(icon, (cx, cy), icon)
                 popup_canvas.text(draw, (cx + SKILL_ICON + 6, cy + 9),
-                                  item.get("name") or "", size=12, stroke=1)
+                                  tr(item.get("name")) or "", size=12, stroke=1)
             rows = int(math.ceil(len(data["items"]) / 2.0))
             return y + rows * (SKILL_ICON + 6)
         if kind == "buildings":
@@ -391,7 +394,7 @@ class Card:
             icon_y = effect_y + (LINE_H if any(item[3] == "enemy" for item in row) else 0)
             for x, icon, labels, mark in row:
                 if mark == "enemy":
-                    popup_canvas.text(draw, (x + EFFECT_ICON // 2, effect_y), "враг",
+                    popup_canvas.text(draw, (x + EFFECT_ICON // 2, effect_y), tr("враг"),
                                       size=12, anchor="mt", fill=GONE, stroke=1)
                 if icon is not None:
                     left = x + (EFFECT_ICON - icon.width) // 2
@@ -424,7 +427,7 @@ class Card:
                     effects[start:start + columns]):
                 label = name if icon is None or mark is None else ""
                 if icon is None and mark in ("spells", "immunity"):
-                    prefix = "Даёт" if mark == "spells" else "Иммунитет:"
+                    prefix = tr("Даёт") if mark == "spells" else tr("Иммунитет:")
                     label = "%s %s" % (prefix, name)
                 labels = [value] if value else []
                 labels.extend(_wrap(draw, label, 12, cell - 5) if label else ())
@@ -508,7 +511,7 @@ class Card:
             # светлее пустой, чтобы «построено» не читалось как «не построено»
             draw.rectangle([x + 2, y + 1, x + w - 1, y + h - 1],
                            fill=(66, 50, 32))
-        name = slot.get("name")
+        name = tr(slot.get("name"))
         if built and name:
             lines, size = _fit_label(draw, name, BUILD_CELL - 4)
             for i, part in enumerate(lines[:2]):
@@ -703,11 +706,11 @@ def monster_image(monster):
         icon = gm1anim.creature_map_icon(cid, HEADER_ICON)
     parts = []
     if monster.get("count"):
-        parts.append("%d существ" % monster["count"])
+        parts.append(tr("%d существ") % monster["count"])
     if monster.get("level"):
-        parts.append("уровень %d" % monster["level"])
+        parts.append(tr("уровень %d") % monster["level"])
     if monster.get("power"):
-        parts.append("мощь %d" % monster["power"])
+        parts.append(tr("мощь %d") % monster["power"])
     card = Card().header(icon, monster_title(monster), " · ".join(parts))
     return card.image()
 
@@ -740,32 +743,32 @@ def _status_effects(effect):
         for key, (label, positive, negative) in STATUS_ICONS.items():
             value = effect.get(prefix + key)
             if value:
-                yield (label + (" врага" if prefix else ""), value,
+                yield (tr(label) + (tr(" врага") if prefix else ""), value,
                        positive if value > 0 else negative, bool(prefix))
 
 
 def artifact_effect_lines(artifact):
     """Текстовый вариант карточки для QToolTip."""
     effect = _artifact_effect(artifact)
-    modifiers = ["%+d %s" % (value, label)
+    modifiers = ["%+d %s" % (value, tr(label))
                  for label, value in zip(ARTIFACT_STATS, effect.get("primary", ()))
                  if value]
-    modifiers.extend("%+d %s" % (value, label)
+    modifiers.extend("%+d %s" % (value, tr(label))
                      for label, value, _, _ in _status_effects(effect))
     lines = [", ".join(modifiers)] if modifiers else []
     spells = effect.get("spells")
     if spells:
-        label = "Даёт заклинание: " if len(spells) == 1 else "Даёт заклинания: "
-        lines.append(label + ", ".join(spells))
+        label = tr("Даёт заклинание: ") if len(spells) == 1 else tr("Даёт заклинания: ")
+        lines.append(label + ", ".join(map(tr, spells)))
     if effect.get("immunity"):
-        lines.append("Иммунитет: " + ", ".join(effect["immunity"]))
+        lines.append(tr("Иммунитет: ") + ", ".join(map(tr, effect["immunity"])))
     for name, value in effect.get("skills", {}).items():
-        lines.append("%s %+.3g%%" % (name, value))
+        lines.append("%s %+.3g%%" % (tr(name), value))
     for name, value in effect.get("resources", {}).items():
-        lines.append("%s %+d в день" % (RESOURCE_LABELS[name], value))
+        lines.append(tr("%s %+d в день") % (tr(RESOURCE_LABELS[name]), value))
     if effect.get("components"):
-        lines.append(" + ".join(gm1anim.artifact_name(aid) for aid in effect["components"]))
-    return lines + effect.get("text", [])
+        lines.append(" + ".join(tr(gm1anim.artifact_name(aid)) for aid in effect["components"]))
+    return lines + [tr(line) for line in effect.get("text", [])]
 
 
 def _effect_tile(filename, index):
@@ -781,7 +784,7 @@ def _artifact_effect_icons(effect):
     for index, value in enumerate(effect.get("primary", ())):
         if value:
             icon = _effect_tile("Pskill.png", index)
-            icons.append((icon, ARTIFACT_STATS[index], "%+d" % value, "primary"))
+            icons.append((icon, tr(ARTIFACT_STATS[index]), "%+d" % value, "primary"))
     for label, value, filename, enemy in _status_effects(effect):
         icon = popup_canvas.sheet(os.path.join(popup_canvas.UI_DIR, filename))
         icons.append((icon, label, "%+d" % value, "enemy" if enemy else "status"))
@@ -791,7 +794,7 @@ def _artifact_effect_icons(effect):
             for name in effect.get(kind, ()):
                 ids = spell_ids.get(name)
                 icon = hero_modes.spell_icon(ids[0] if ids else None, EFFECT_ICON)
-                icons.append((icon, name, None, kind))
+                icons.append((icon, tr(name), None, kind))
     if effect.get("skills"):
         skill_ids = {name: sid for sid, name in gm1anim._json_table("skills.json").items()}
         for name, value in effect["skills"].items():
@@ -803,10 +806,10 @@ def _artifact_effect_icons(effect):
                 icon = (_effect_tile("Secsk82.png", index)
                         if sheet is not None and (index + 1) * 82 <= sheet.width
                         else _skill_icon(sid))
-            icons.append((icon, name, "%+.3g%%" % value, "skill"))
+            icons.append((icon, tr(name), "%+.3g%%" % value, "skill"))
     for name, value in effect.get("resources", {}).items():
         icon = _effect_tile("Resour82.png", RESOURCE_ORDER.index(name))
-        icons.append((icon, RESOURCE_LABELS[name] + " в день", "%+d" % value, "resource"))
+        icons.append((icon, tr(RESOURCE_LABELS[name]) + tr(" в день"), "%+d" % value, "resource"))
     return icons
 
 
@@ -823,7 +826,7 @@ def artifact_image(artifact):
         row_width = len(components) * (REWARD_ICON + COMPONENT_GAP) - COMPONENT_GAP
         width = max(width, row_width + 2 * (popup_canvas.meta()["border"] + PAD))
     card = Card(width).header(icon, artifact_title(artifact),
-                              " · ".join(effect.get("text", ())),
+                              " · ".join(map(tr, effect.get("text", ()))),
                               effects=_artifact_effect_icons(effect))
     if components:
         card.components(components)
@@ -831,18 +834,18 @@ def artifact_image(artifact):
 
 
 def mine_image(mine, prev=None):
-    icon = gm1anim.resource_icon(mine.get("resource"), HEADER_ICON)
+    icon = gm1anim.resource_icon(tr(mine.get("resource")), HEADER_ICON)
     flag = popup_canvas.owner_flag(mine.get("owner"), 20)
     card = Card().header(icon, mine_title(mine), owner_line(mine.get("owner")),
                          flag=flag)
     guards = mine.get("guards") or []
     rows = stack_diff(guards, None if prev is None else prev.get("guards"))
     if rows:
-        card.grid(_diff_stack_items(rows), "гарнизон:")
+        card.grid(_diff_stack_items(rows), tr("гарнизон:"))
     else:
-        card.line("гарнизон: пусто")
+        card.line(tr("гарнизон: пусто"))
     if mine.get("abandoned"):
-        card.line("заброшена", GONE)
+        card.line(tr("заброшена"), GONE)
     return card.image()
 
 
@@ -855,7 +858,7 @@ def dwelling_image(dwelling):
     card = Card().header(icon, dwelling_title(dwelling),
                          owner_line(dwelling.get("owner")))
     if dwelling.get("available"):
-        card.line("доступно для найма: %d" % dwelling["available"], TEXT)
+        card.line(tr("доступно для найма: %d") % dwelling["available"], TEXT)
     return card.image()
 
 
@@ -923,18 +926,18 @@ def town_image(town, prev=None, screen=0):
         icon = popup_canvas.fit(icon, (HEADER_ICON - 6, HEADER_ICON - 6))
     parts = [owner_line(town.get("owner"))]
     if town.get("buildings_count"):
-        parts.append("построек: %d" % town["buildings_count"])
+        parts.append(tr("построек: %d") % town["buildings_count"])
     card = Card(TOWN_WIDTH).header(icon, town_title(town), " · ".join(parts),
                                    flag=popup_canvas.owner_flag(
                                        town.get("owner"), 20))
     if screen:
-        card.label(TOWN_SCREENS[screen])
+        card.label(tr(TOWN_SCREENS[screen]))
         if screen == 1:
             guild = town.get("guild_spells") or ()
             if not guild:
-                card.line("Гильдия не построена")
+                card.line(tr("Гильдия не построена"))
             for level, spell_ids in enumerate(guild, 1):
-                label = "Уровень %d" % level
+                label = tr("Уровень %d") % level
                 if spell_ids:
                     spell_ids = sorted(spell_ids, key=lambda sid: hero_modes.spell_sort_key(
                         sid, gm1anim.spell_name(sid)))
@@ -942,14 +945,14 @@ def town_image(town, prev=None, screen=0):
                                   "name": gm1anim.spell_name(sid) or "№%d" % sid}
                                  for sid in spell_ids], label)
                 else:
-                    card.line("%s — нет заклинаний" % label)
+                    card.line(tr("%s — нет заклинаний") % label)
         elif screen == 2:
             _town_garrison(card, town, prev)
-            for key, label in (("garrisoned_hero", "Герой в гарнизоне"),
-                               ("visiting_hero", "Герой у ворот")):
+            for key, label in (("garrisoned_hero", tr("Герой в гарнизоне")),
+                               ("visiting_hero", tr("Герой у ворот"))):
                 hero_id = town.get(key, 255)
                 if hero_id == 255:
-                    card.line("%s — нет" % label)
+                    card.line(tr("%s — нет") % label)
                 else:
                     name = town.get(key + "_name") or "#%d" % hero_id
                     card.skills([{"icon": gm1anim.hero_portrait(hero_id, SKILL_ICON),
@@ -964,10 +967,10 @@ def town_image(town, prev=None, screen=0):
             hall = next((slot for slot in economy if slot["key"] == "hall"), None)
             if hall:
                 income = (500, 1000, 2000, 4000)[hall["level"] - 1]
-                card.line("Доход от ратуши — %d золота в день" % income)
+                card.line(tr("Доход от ратуши — %d золота в день") % income)
             if "built_this_turn" in town:
-                card.line("Постройка в этот ход — %s" %
-                          ("уже сделана" if town["built_this_turn"] else "ещё не сделана"))
+                card.line(tr("Постройка в этот ход — %s") %
+                          (tr("уже сделана") if town["built_this_turn"] else tr("ещё не сделана")))
         return card.image()
     _town_garrison(card, town, prev)
     # строки, где ни одна постройка не сделана, не рисуем: три пустых
@@ -986,9 +989,9 @@ def _town_garrison(card, town, prev):
     rows = stack_diff(town.get("garrison"),
                       None if prev is None else prev.get("garrison"))
     if rows:
-        card.grid(_diff_stack_items(rows), "гарнизон:")
+        card.grid(_diff_stack_items(rows), tr("гарнизон:"))
     else:
-        card.line("гарнизон: пусто")
+        card.line(tr("гарнизон: пусто"))
 
 
 def _resources_items(resources, alpha=None):
@@ -1036,20 +1039,20 @@ def object_image(obj, prev=None):
     # без флага: сокровищницы, утопии и качалки не захватываются
     parts = []
     if bank.get("level"):
-        parts.append("уровень %d" % bank["level"])
+        parts.append(tr("уровень %d") % bank["level"])
     if bank.get("cleared"):
-        parts.append("разграблена")
+        parts.append(tr("разграблена"))
     primary, choose = booster_effect(obj)
     if choose:
-        parts.append("одна характеристика на выбор")
+        parts.append(tr("одна характеристика на выбор"))
     card = Card(WIDTH + EFFECT_CELL if sum(map(bool, primary)) == 4 else WIDTH)
     card.header(icon, object_title(obj), " · ".join(parts),
                 effects=_artifact_effect_icons({"primary": primary}))
     guards = bank.get("guards") or []
     if guards:
-        card.grid(_stack_items(guards), "охрана:")
+        card.grid(_stack_items(guards), tr("охрана:"))
         if bank.get("guards_ai"):
-            card.line("сила %d" % bank["guards_ai"])
+            card.line(tr("сила %d") % bank["guards_ai"])
     # Разграбленная сокровищница награду уже не отдаст, но в сейве она ещё
     # лежит: рисуем её наградой с прозрачностью 50 %, чтобы не читалось как
     # «ещё можно взять».
@@ -1064,19 +1067,19 @@ def object_image(obj, prev=None):
         reward.append({"icon": portrait, "count": creature["count"],
                        "alpha": alpha})
     if reward:
-        card.icons(reward, "награда:")
+        card.icons(reward, tr("награда:"))
     artifacts = bank.get("artifacts") or []
     if artifacts:
         card.icons([{"icon": gm1anim.artifact_icon(a.get("id"), REWARD_ICON),
                      "count": 0, "alpha": alpha} for a in artifacts],
-                   "артефакты:")
+                   tr("артефакты:"))
     skills = obj.get("skills") or []
     if skills:
         card.skills([{"icon": _skill_icon(s.get("id")),
                       "name": s.get("name") or ""} for s in skills],
-                    "навыки:")
+                    tr("навыки:"))
     if obj.get("tree_cost"):
-        card.line("уровень даётся за: %s" % obj["tree_cost"], TEXT)
+        card.line(tr("уровень даётся за: %s") % tr(obj["tree_cost"]), TEXT)
     return card.image(vertical_pad=card.x, fit_width=True)
 
 

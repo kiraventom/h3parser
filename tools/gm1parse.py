@@ -46,6 +46,10 @@ import struct
 import sys
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from h3parser.i18n import add_language, select_language, tr as translate  # noqa: E402
+from h3parser._diagnostics import terrain_label, ui  # noqa: E402
+
 __version__ = "1.1"
 
 # --------------------------------------------------------------------------
@@ -707,21 +711,29 @@ def parse_save(path, want_terrain=True, reconstruct_only=False):
 # CLI
 # --------------------------------------------------------------------------
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Парсер сейвов HoMM3/HotA (.GM1)")
-    ap.add_argument("save", help="файл .GM1")
-    ap.add_argument("--json", metavar="FILE", help="сохранить полный разбор в JSON")
-    ap.add_argument("--terrain", action="store_true", help="напечатать сетку террейна")
+    select_language(argv)
+    ap = argparse.ArgumentParser(description=ui("Парсер сейвов HoMM3/HotA (.GM1)",
+                                                "HoMM3/HotA save parser (.GM1)"))
+    add_language(ap)
+    ap.add_argument("save", help=ui("файл .GM1", ".GM1 file"))
+    ap.add_argument("--json", metavar="FILE", help=ui("сохранить полный разбор в JSON",
+                                                      "write full parse results to JSON"))
+    ap.add_argument("--terrain", action="store_true", help=ui("напечатать сетку террейна",
+                                                              "print the terrain grid"))
     ap.add_argument("--terrain-names", action="store_true",
-                    help="печатать имена террейнов вместо кодов")
-    ap.add_argument("--objects", action="store_true", help="напечатать объекты")
-    ap.add_argument("--masks", action="store_true", help="напечатать маску клеток")
-    ap.add_argument("--heroes", action="store_true", help="напечатать героев")
-    ap.add_argument("--summary", action="store_true", help="краткая сводка")
+                    help=ui("печатать имена террейнов вместо кодов",
+                            "show terrain names instead of codes"))
+    ap.add_argument("--objects", action="store_true", help=ui("напечатать объекты", "print objects"))
+    ap.add_argument("--masks", action="store_true", help=ui("напечатать маску клеток",
+                                                            "print the tile mask"))
+    ap.add_argument("--heroes", action="store_true", help=ui("напечатать героев", "print heroes"))
+    ap.add_argument("--summary", action="store_true", help=ui("краткая сводка", "short summary"))
     ap.add_argument("--no-terrain", action="store_true",
-                    help="не строить сетку террейна (быстрее)")
+                    help=ui("не строить сетку террейна (быстрее)", "skip the terrain grid (faster)"))
     ap.add_argument("--terrain-reconstructed", action="store_true",
-                    help="только для сравнения: сетка, восстановленная из декора "
-                         "(не результат, см. SAVE_FORMAT.md)")
+                    help=ui("только для сравнения: сетка, восстановленная из декора "
+                         "(не результат, см. SAVE_FORMAT.md)",
+                            "for comparison only: reconstruct terrain from decorations (see SAVE_FORMAT.md)"))
     args = ap.parse_args(argv)
 
     data, raw = parse_save(args.save, want_terrain=not args.no_terrain,
@@ -730,32 +742,34 @@ def main(argv=None):
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
-        print("записано: %s (%d байт)" % (args.json, os.path.getsize(args.json)),
+        print(ui("записано: %s (%d байт)", "wrote: %s (%d bytes)") % (args.json, os.path.getsize(args.json)),
               file=sys.stderr)
 
     if args.summary or not (args.terrain or args.terrain_names or args.objects
                             or args.masks or args.heroes or args.json):
         h = data["header"]
-        print("файл:      %s" % data["file"])
-        print("распакован:%d байт" % data["raw_size"])
-        print("версия:    major %s minor %s" % (h["version_major"], h["version_minor"]))
-        print("карта:     %s (%dx%d)" % (h.get("map"), data["map"]["width"],
+        print(ui("файл:      %s", "file:      %s") % data["file"])
+        print(ui("распакован:%d байт", "unpacked:  %d bytes") % data["raw_size"])
+        print(ui("версия:    major %s minor %s", "version:   major %s minor %s") % (h["version_major"], h["version_minor"]))
+        print(ui("карта:     %s (%dx%d)", "map:       %s (%dx%d)") % (h.get("map"), data["map"]["width"],
                                          data["map"]["height"]))
-        print("прототипы: %d записей @ %#x" % (data["def_table"]["count"],
+        print(ui("прототипы: %d записей @ %#x", "templates: %d entries @ %#x") % (data["def_table"]["count"],
                                                data["def_table"]["offset"]))
-        print("объекты:   %d @ %#x" % (data["objects"]["count"],
+        print(ui("объекты:   %d @ %#x", "objects:   %d @ %#x") % (data["objects"]["count"],
                                        data["objects"]["offset"]))
-        print("города:    %d" % len(data["towns"]))
-        print("маска:     %d клеток @ %#x" % (data["tile_state"]["count"],
+        print(ui("города:    %d", "towns:     %d") % len(data["towns"]))
+        print(ui("маска:     %d клеток @ %#x", "mask:      %d tiles @ %#x") % (data["tile_state"]["count"],
                                               data["tile_state"]["offset"] or 0))
         if "terrain" in data:
             tr = data["terrain"]
             if "stats" in tr:
-                print("террейн:   %s (direct %d, region %d, default %d)"
+                print(ui("террейн:   %s (direct %d, region %d, default %d)",
+                         "terrain:   %s (direct %d, region %d, default %d)")
                       % (tr["source"], tr["stats"]["direct"], tr["stats"]["region"],
                          tr["stats"]["default"]))
             else:
-                print("террейн:   %s (%d клеток, значения %s)"
+                print(ui("террейн:   %s (%d клеток, значения %s)",
+                         "terrain:   %s (%d tiles, values %s)")
                       % (tr["source"],
                          data["map"]["width"] * data["map"]["height"],
                          sorted({v for row in tr["codes"] for v in row})))
@@ -763,7 +777,7 @@ def main(argv=None):
     if args.terrain or args.terrain_names:
         if args.terrain_names:
             for row in data["terrain"]["codes"]:
-                print(" ".join(TERRAIN_NAMES[v] for v in row))
+                print(" ".join(terrain_label(TERRAIN_NAMES[v]) for v in row))
         else:
             for row in data["terrain"]["codes"]:
                 print(" ".join("%d" % v for v in row))
@@ -784,10 +798,11 @@ def main(argv=None):
     if args.heroes:
         heroes, err = parse_heroes(args.save)
         if err:
-            print("h3sed недоступен: %s" % err, file=sys.stderr)
+            print(ui("h3sed недоступен: %s", "h3sed unavailable: %s") % err, file=sys.stderr)
         for hp in heroes:
-            print("%2d %3d %d  lvl %s  %s" % (hp["x"], hp["y"], hp["z"],
-                                              hp["level"], hp["name"]))
+            # h3sed leaves coordinates unset for heroes outside the map.
+            x, y, z = (hp[k] if hp[k] is not None else "-" for k in ("x", "y", "z"))
+            print("%2s %3s %s  lvl %s  %s" % (x, y, z, hp["level"], translate(hp["name"])))
     return 0
 
 
